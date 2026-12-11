@@ -1,0 +1,130 @@
+/**
+ * 자동 대응 (사람이 지켜보는 자율 동작).
+ * 비상 경고에 붙어 있는 "바로 누를 대응 명령"을, 운용자가 정한 시간 안에 손을 쓰지 않으면 GCS 가 대신 보낸다.
+ *  - 기본은 꺼짐. 켜도 종류별로 고를 수 있다
+ *  - 실행 전 남은 시간을 경고에 보여 주고, 운용자는 언제든 취소할 수 있다
+ *  - 같은 경고에는 한 번만 실행한다 (경고가 풀렸다가 다시 생기면 다시 센다)
+ *  - 수동 조종 중이거나 연결이 끊긴 기체에는 보내지 않는다
+ * 기체 자체의 페일세이프(링크 두절·배터리)는 GCS 가 없어도 동작해야 하므로 이것과 별개다.
+ */
+import type { Alert } from './alerts';
+import type { VehicleCommand } from './types';
+
+export type AutoKind = 'fence' | 'zone' | 'terrain' | 'separation' | 'battery';
+
+export const AUTO_KINDS: { kind: AutoKind; label: string; response: string }[] = [
+  { kind: 'fence', label: '지오펜스 이탈', response: '복귀' },
+  { kind: 'zone', label: '금지·제한 구역 진입', response: '일시 정지' },
+  { kind: 'terrain', label: '지면·지형 충돌 임박', response: '일시 정지' },
+  { kind: 'separation', label: '다른 기체·비행체 근접', response: '일시 정지' },
+  { kind: 'battery', label: '배터리 위험', response: '즉시 착륙' },
+];
+
+export interface AutoConfig {
+  enabled: boolean;
+  /** 경고가 뜬 뒤 실행까지 기다리는 시간 (초) */
+  delayS: number;
+  kinds: Record<AutoKind, boolean>;
+}
+
+export const DEFAULT_AUTO_CONFIG: AutoConfig = {
+  enabled: false,
+  delayS: 10,
+  // 배터리는 기체의 페일세이프가 맡는 것이 기본이라 꺼 둔다 (착륙 지점을 GCS 가 고를 수 없다)
+  kinds: { fence: true, zone: true, terrain: true, separation: true, battery: false },
+};
+
+export const AUTO_DELAYS_S = [5, 10, 20, 30];
+
+export interface AutoPending {
+  alertId: string;
+  sysId: number;
+  title: string;
+  label: string;
+  command: VehicleCommand;
+  dueMs: number;
+}
+
+export interface AutoState {
+  pending: Record<string, AutoPending>;
+  /** 이미 실행했거나 운용자가 취소한 경고 (경고가 풀릴 때까지 다시 세지 않는다) */
+  handled: string[];
+}
+
+export const EMPTY_AUTO_STATE: AutoState = { pending: {}, handled: [] };
+
+export function autoKindOf(alertId: string): AutoKind | null {
+  if (alertId.startsWith('sep:') || alertId.startsWith('traffic:')) return 'separation';
+  const key = alertId.slice(alertId.indexOf(':') + 1);
+  if (key === 'fence') return 'fence';
+  if (key === 'zone') return 'zone';
+  if (key === 'terrain' || key === 'terrain-ahead') return 'terrain';
+  if (key === 'battery') return 'battery';
+  return null;
+}
+
+export function parseAutoConfig(value: unknown): AutoConfig {
+  const v = (value && typeof value === 'object' ? value : {}) as Partial<AutoConfig>;
+  const kinds = { ...DEFAULT_AUTO_CONFIG.kinds };
+  for (const { kind } of AUTO_KINDS) {
+    const saved = (v.kinds as Record<string, unknown> | undefined)?.[kind];
+    if (typeof saved === 'boolean') kinds[kind] = saved;
+  }
+  return {
+    enabled: v.enabled === true,
+    delayS: AUTO_DELAYS_S.includes(v.delayS as number) ? (v.delayS as number) : DEFAULT_AUTO_CONFIG.delayS,
+    kinds,
+  };
+}
+
+/**
+ * 한 주기 진행. blocked = 지금 자동 명령을 보내면 안 되는 기체 (수동 조종 중, 연결 끊김).
+ * fire 에 담긴 것은 이번에 보내야 하는 명령이다.
+ */
+export function stepAuto(
+  state: AutoState,
+  alerts: readonly Alert[],
+  config: AutoConfig,
+  nowMs: number,
+  blocked: ReadonlySet<number>,
+  /** 이미 복귀·착륙 중인 기체. 여기에 '일시 정지'를 보내면 복귀가 끊기므로 보내지 않는다 */
+  returning: ReadonlySet<number> = new Set(),
+): { state: AutoState; fire: AutoPending[]; armed: AutoPending[] } {
+  const live = new Map(alerts.filter((a) => a.active).map((a) => [a.id, a]));
+  const handled = state.handled.filter((id) => live.has(id));
+  const pending: Record<string, AutoPending> = {};
+  const fire: AutoPending[] = [];
+  const armed: AutoPending[] = [];
+  if (!config.enabled) return { state: { pending, handled }, fire, armed };
+
+  for (const alert of live.values()) {
+    if (alert.level !== 'emergency' || !alert.command || alert.sysId === null) continue;
+    const kind = autoKindOf(alert.id);
+    if (!kind || !config.kinds[kind] || handled.includes(alert.id) || blocked.has(alert.sysId)) continue;
+    if (alert.command.command.type === 'HOLD' && returning.has(alert.sysId)) continue;
+    const before = state.pending[alert.id];
+    const item: AutoPending = {
+      alertId: alert.id,
+      sysId: alert.sysId,
+      title: alert.title,
+      label: alert.command.label,
+      command: alert.command.command,
+      dueMs: before ? before.dueMs : nowMs + config.delayS * 1000,
+    };
+    if (!before) armed.push(item);
+    if (nowMs >= item.dueMs) {
+      fire.push(item);
+      handled.push(alert.id);
+    } else {
+      pending[alert.id] = item;
+    }
+  }
+  return { state: { pending, handled }, fire, armed };
+}
+
+/** 운용자가 취소했거나 직접 조치했다: 이 경고에는 더 자동으로 보내지 않는다 */
+export function cancelAuto(state: AutoState, alertId: string): AutoState {
+  const pending = { ...state.pending };
+  delete pending[alertId];
+  return { pending, handled: state.handled.includes(alertId) ? state.handled : [...state.handled, alertId] };
+}

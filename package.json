@@ -1,0 +1,30 @@
+{
+  "name": "gcs-twin",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "predev": "node scripts/copy-cesium.mjs",
+    "dev": "vite",
+    "predev:sim": "node scripts/copy-cesium.mjs",
+    "dev:sim": "vite --mode sim",
+    "predev:swarm": "node scripts/copy-cesium.mjs",
+    "dev:swarm": "vite --mode swarm",
+    "prebuild": "node scripts/copy-cesium.mjs",
+    "build": "tsc --noEmit && vite build",
+    "start": "node server/main.ts",
+    "start:sim": "node server/main.ts --sim",
+    "start:swarm": "node server/main.ts --swarm",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "cesium": "^1.148.1"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.2",
+    "vitest": "^5.1.2"
+  }
+}

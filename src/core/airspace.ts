@@ -1,0 +1,182 @@
+/**
+ * 공역: 지오펜스(비행 허용 범위), 금지·제한 구역, 랠리 포인트(대체 복귀·착륙 지점).
+ * 여기 있는 것은 전부 순수 계산이다. 높이는 모두 이륙 지점 기준(m).
+ *
+ * 주의: 이 설정은 GCS 가 감시하는 값이다. 기체(오토파일럿)에 올려 두는 펜스가 아니므로
+ * 링크가 끊긴 동안에는 지켜지지 않는다.
+ */
+import { distanceM } from './geo';
+import type { GeoPoint, HomePosition } from './types';
+
+export interface Fence {
+  enabled: boolean;
+  /** 이륙 지점에서 허용하는 수평 거리 */
+  radiusM: number;
+  /** 허용하는 최대 높이 */
+  maxAltM: number;
+}
+
+/** prohibited = 들어가면 안 됨, restricted = 승인·주의가 필요함 */
+export type ZoneKind = 'prohibited' | 'restricted';
+
+export interface Zone {
+  id: string;
+  name: string;
+  kind: ZoneKind;
+  center: GeoPoint;
+  radiusM: number;
+  floorM: number;
+  ceilingM: number;
+}
+
+export interface RallyPoint extends GeoPoint {
+  id: string;
+  name: string;
+}
+
+export interface AirspaceConfig {
+  fence: Fence;
+  zones: Zone[];
+  rally: RallyPoint[];
+  /** 아군으로 등록한 비행체의 호출부호·식별 번호 (피아 식별용) */
+  friends: string[];
+}
+
+export const DEFAULT_AIRSPACE: AirspaceConfig = {
+  fence: { enabled: true, radiusM: 500, maxAltM: 120 },
+  zones: [],
+  rally: [],
+  friends: [],
+};
+
+/** 경계에 이만큼 다가가면 미리 알린다 */
+export const AIRSPACE_MARGIN = { horizontalM: 30, verticalM: 10 } as const;
+
+export const ZONE_KIND_LABEL: Record<ZoneKind, string> = { prohibited: '금지 구역', restricted: '제한 구역' };
+
+export interface FenceState {
+  /** 수평 경계까지 남은 거리 (음수 = 밖) */
+  edgeM: number;
+  /** 높이 상한까지 남은 높이 (음수 = 넘음) */
+  ceilingM: number;
+  breached: boolean;
+  near: boolean;
+}
+
+export function fenceState(point: GeoPoint, altRelM: number, home: GeoPoint, fence: Fence): FenceState | null {
+  if (!fence.enabled) return null;
+  const edgeM = fence.radiusM - distanceM(home, point);
+  const ceilingM = fence.maxAltM - altRelM;
+  const breached = edgeM < 0 || ceilingM < 0;
+  return {
+    edgeM, ceilingM, breached,
+    near: !breached && (edgeM < AIRSPACE_MARGIN.horizontalM || ceilingM < AIRSPACE_MARGIN.verticalM),
+  };
+}
+
+export interface ZoneState {
+  zone: Zone;
+  /** 구역 가장자리까지 수평 거리 (음수 = 안쪽) */
+  edgeM: number;
+  inside: boolean;
+}
+
+/** 지금 들어가 있거나 곧 닿을 구역. 가까운 순서 */
+export function zoneStates(point: GeoPoint, altRelM: number, zones: Zone[]): ZoneState[] {
+  const out: ZoneState[] = [];
+  for (const zone of zones) {
+    const edgeM = distanceM(zone.center, point) - zone.radiusM;
+    const inBand = altRelM >= zone.floorM && altRelM <= zone.ceilingM;
+    const nearBand = altRelM >= zone.floorM - AIRSPACE_MARGIN.verticalM && altRelM <= zone.ceilingM + AIRSPACE_MARGIN.verticalM;
+    if (edgeM < 0 && inBand) out.push({ zone, edgeM, inside: true });
+    else if (edgeM < AIRSPACE_MARGIN.horizontalM && nearBand) out.push({ zone, edgeM, inside: false });
+  }
+  return out.sort((a, b) => a.edgeM - b.edgeM);
+}
+
+export interface PathSample {
+  point: GeoPoint;
+  altRelM: number;
+  /** 사람이 읽는 위치 이름 (예: "구간 3") */
+  where: string;
+}
+
+/** 두 지점 사이를 간격마다 나눈 표본 (높이는 곧게 변한다고 본다) */
+export function sampleLeg(
+  from: GeoPoint, fromAltM: number, to: GeoPoint, toAltM: number, where: string, stepM = 10,
+): PathSample[] {
+  const n = Math.max(1, Math.ceil(distanceM(from, to) / stepM));
+  const out: PathSample[] = [];
+  for (let k = 0; k <= n; k++) {
+    const t = k / n;
+    out.push({
+      point: { latDeg: from.latDeg + (to.latDeg - from.latDeg) * t, lonDeg: from.lonDeg + (to.lonDeg - from.lonDeg) * t },
+      altRelM: fromAltM + (toAltM - fromAltM) * t,
+      where,
+    });
+  }
+  return out;
+}
+
+/** 경로가 공역 설정을 어기는지. problems = 막아야 하는 것, notes = 알려 줄 것 */
+export function checkPath(
+  samples: PathSample[], home: GeoPoint, config: AirspaceConfig,
+): { problems: string[]; notes: string[] } {
+  const problems = new Set<string>();
+  const notes = new Set<string>();
+  for (const s of samples) {
+    const fence = fenceState(s.point, s.altRelM, home, config.fence);
+    if (fence?.breached) {
+      if (fence.edgeM < 0) problems.add(`${s.where}: 지오펜스 밖 (허용 반경 ${config.fence.radiusM} m)`);
+      if (fence.ceilingM < 0) problems.add(`${s.where}: 지오펜스 높이 상한 ${config.fence.maxAltM} m 초과`);
+    }
+    for (const z of zoneStates(s.point, s.altRelM, config.zones)) {
+      if (!z.inside) continue;
+      if (z.zone.kind === 'prohibited') problems.add(`${s.where}: ${ZONE_KIND_LABEL.prohibited} "${z.zone.name}" 통과`);
+      else notes.add(`${s.where}: ${ZONE_KIND_LABEL.restricted} "${z.zone.name}" 통과 — 승인 여부 확인`);
+    }
+  }
+  return { problems: [...problems], notes: [...notes] };
+}
+
+export interface RallyChoice {
+  point: GeoPoint;
+  name: string;
+  distanceM: number;
+  /** 랠리 포인트가 아니라 이륙 지점이 가장 가까운 경우 */
+  isHome: boolean;
+}
+
+/** 지금 위치에서 가장 가까운 대체 지점 (랠리 포인트와 이륙 지점 중) */
+export function nearestRally(point: GeoPoint, home: HomePosition | null, rally: RallyPoint[]): RallyChoice | null {
+  let best: RallyChoice | null = home
+    ? { point: home, name: '이륙 지점', distanceM: distanceM(point, home), isHome: true }
+    : null;
+  for (const r of rally) {
+    const d = distanceM(point, r);
+    if (!best || d < best.distanceM) best = { point: r, name: r.name, distanceM: d, isHome: false };
+  }
+  return best;
+}
+
+/** 저장된 값을 읽을 때: 모양이 다르면 기본값 */
+export function parseAirspace(raw: unknown): AirspaceConfig {
+  const fallback = (): AirspaceConfig => ({ fence: { ...DEFAULT_AIRSPACE.fence }, zones: [], rally: [], friends: [] });
+  if (!raw || typeof raw !== 'object') return fallback();
+  const r = raw as Partial<AirspaceConfig>;
+  const num = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+  const point = (p: unknown): p is GeoPoint =>
+    !!p && typeof p === 'object' && num((p as GeoPoint).latDeg) && num((p as GeoPoint).lonDeg);
+  const f = r.fence;
+  if (!f || typeof f.enabled !== 'boolean' || !num(f.radiusM) || !num(f.maxAltM)) return fallback();
+  const zones = Array.isArray(r.zones)
+    ? r.zones.filter((z) => z && typeof z.id === 'string' && typeof z.name === 'string'
+      && (z.kind === 'prohibited' || z.kind === 'restricted') && point(z.center)
+      && num(z.radiusM) && num(z.floorM) && num(z.ceilingM))
+    : [];
+  const rally = Array.isArray(r.rally)
+    ? r.rally.filter((p) => point(p) && typeof p.id === 'string' && typeof p.name === 'string')
+    : [];
+  const friends = Array.isArray(r.friends) ? r.friends.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 200) : [];
+  return { fence: { enabled: f.enabled, radiusM: f.radiusM, maxAltM: f.maxAltM }, zones, rally, friends };
+}

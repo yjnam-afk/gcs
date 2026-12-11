@@ -1,0 +1,17 @@
+{
+  "name": "single",
+  "description": "모니터 1대. 위: 상태 바 / 가운데: 지도(가장 넓게) + 지도 위 영상 창(누르면 서로 바뀜) / 오른쪽: 자세계 · 계기 · 메시지 · 명령",
+  "windows": {
+    "1": {
+      "top": { "panel": "TopBar" },
+      "main": { "panel": "MapView" },
+      "pip": { "panel": "DroneView" },
+      "right": [
+        { "panel": "AttitudePanel" },
+        { "panel": "InstrumentPanel" },
+        { "panel": "MessagePanel" },
+        { "panel": "CommandPanel" }
+      ]
+    }
+  }
+}

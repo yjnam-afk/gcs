@@ -1,0 +1,19 @@
+{
+  "name": "dual",
+  "description": "모니터 2대. 창 1: 상태 바 + 지도 + 자세계 · 계기 · 메시지 · 명령 / 창 2: 기체 시점 전체 화면",
+  "windows": {
+    "1": {
+      "top": { "panel": "TopBar" },
+      "main": { "panel": "MapView" },
+      "right": [
+        { "panel": "AttitudePanel" },
+        { "panel": "InstrumentPanel" },
+        { "panel": "MessagePanel" },
+        { "panel": "CommandPanel" }
+      ]
+    },
+    "2": {
+      "main": { "panel": "DroneView" }
+    }
+  }
+}

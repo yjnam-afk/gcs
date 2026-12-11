@@ -1,0 +1,260 @@
+/**
+ * 화면(브라우저)과 링크 사이의 HTTP 계층.
+ *   GET  /link/events   서버 → 화면 이벤트 스트림 (SSE)
+ *   POST /link/command  { sysId, command }  → CommandResult (기체 ACK까지 기다린 결과)
+ *   POST /link/mission  { sysId, mission }  → CommandResult
+ *   POST /link/sim      { sysId, injection } 내장 시뮬레이터 시험 주입 (시뮬레이터를 띄웠을 때만)
+ *
+ * Vite 개발 서버의 미들웨어로도, 단독 서버(server/main.ts)로도 쓴다.
+ */
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { CommandResult, LinkEvent } from '../src/core/types.ts';
+import type { ServerConfig } from './config.ts';
+import { followDetector, relayWhep } from './video.ts';
+import { VehicleLink } from './link/VehicleLink.ts';
+import { SimVehicle } from './sim/SimVehicle.ts';
+
+export interface LinkServer {
+  /** 처리했으면 true. /link/ 가 아닌 요청은 false */
+  handle(req: IncomingMessage, res: ServerResponse): boolean;
+  close(): void;
+}
+
+function readJson(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    let body = '';
+    req.on('data', (chunk: Buffer) => {
+      body += chunk.toString('utf8');
+      if (body.length > 1_000_000) reject(new Error('요청이 너무 큼'));
+    });
+    req.on('end', () => {
+      try {
+        resolve(JSON.parse(body));
+      } catch {
+        reject(new Error('JSON 형식이 아님'));
+      }
+    });
+    req.on('error', reject);
+  });
+}
+
+function sendJson(res: ServerResponse, status: number, body: unknown): void {
+  res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
+  res.end(JSON.stringify(body));
+}
+
+/** 다른 사이트의 페이지가 이 서버로 명령을 보내는 것을 막는다 */
+function sameOrigin(req: IncomingMessage): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return true;
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
+}
+
+export async function createLinkServer(config: ServerConfig): Promise<LinkServer> {
+  const link = new VehicleLink({
+    udpPort: config.udpPort, bindAddress: config.udpBind, gcsSysId: config.gcsSysId, simulated: config.sim,
+    video: !!config.video.whepUrl, detector: !!config.video.detectorWsUrl,
+  });
+  try {
+    await link.start();
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code;
+    if (code === 'EADDRINUSE') {
+      throw new Error(`UDP ${config.udpPort} 포트를 다른 프로그램(다른 GCS 등)이 쓰고 있습니다. 그 프로그램을 끄거나 GCS_UDP_PORT 로 다른 포트를 지정하세요.`);
+    }
+    throw err;
+  }
+  console.log(`[link] MAVLink 수신 대기: UDP ${config.udpBind}:${config.udpPort} (GCS System ID ${config.gcsSysId})`);
+
+  const sims = new Map<number, SimVehicle>();
+  if (config.sim) {
+    // 기체마다 System ID 를 다르게 주고, 이륙 지점을 동쪽으로 12 m 씩 떨어뜨려 놓는다
+    const mPerDegLon = 111_320 * Math.cos((config.simHome.latDeg * Math.PI) / 180);
+    for (let i = 0; i < config.simCount; i++) {
+      const sysId = i + 1;
+      const home = { ...config.simHome, lonDeg: config.simHome.lonDeg + (i * 12) / mPerDegLon };
+      const kind = config.simTypes[i % config.simTypes.length];
+      const sim = new SimVehicle({ sysId, home, gcsHost: '127.0.0.1', gcsPort: config.udpPort, kind });
+      await sim.start();
+      sims.set(sysId, sim);
+    }
+    console.log(`[sim] 내장 시뮬레이션 기체 ${config.simCount}대 시작 (ArduCopter 흉내, 실제 MAVLink 사용)`);
+  }
+
+  const clients = new Set<ServerResponse>();
+  const write = (res: ServerResponse, event: LinkEvent): void => {
+    res.write(`data: ${JSON.stringify(event)}\n\n`);
+  };
+  link.on('event', (event: LinkEvent) => {
+    for (const res of clients) write(res, event);
+  });
+  const stopDetector = followDetector(config.video, (result) => {
+    const event: LinkEvent = { type: 'detections', result };
+    for (const res of clients) write(res, event);
+  });
+  const ping = setInterval(() => {
+    const event: LinkEvent = { type: 'ping', timeMs: Date.now() };
+    for (const res of clients) write(res, event);
+  }, 1000);
+
+  const post = async (req: IncomingMessage, res: ServerResponse, run: (body: Record<string, unknown>) => Promise<CommandResult>): Promise<void> => {
+    if (!sameOrigin(req) || !String(req.headers['content-type'] ?? '').startsWith('application/json')) {
+      sendJson(res, 403, { ok: false, message: '허용되지 않은 요청' });
+      return;
+    }
+    try {
+      const body = (await readJson(req)) as Record<string, unknown>;
+      sendJson(res, 200, await run(body));
+    } catch (err) {
+      sendJson(res, 400, { ok: false, message: (err as Error).message });
+    }
+  };
+
+  // ───── 공간분석 서버(terrain_engine) 중계 ─────
+  // 주소는 서버 설정에서만 받는다 (화면이 임의의 주소로 요청을 보내게 하지 않는다)
+  const spatialStatus = async (): Promise<Record<string, unknown>> => {
+    const base = config.terrainEngineUrl;
+    const region = config.terrainRegion;
+    if (!base) return { ok: false, configured: false, message: '공간분석 서버 주소가 설정되지 않음 (GCS_TERRAIN_ENGINE_URL)' };
+    try {
+      const r = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) return { ok: false, configured: true, region, message: `공간분석 서버 응답 ${r.status}` };
+      const body = (await r.json()) as { drone?: unknown; regions_ready?: unknown };
+      const ready = Array.isArray(body.regions_ready) ? body.regions_ready.map(String) : [];
+      if (!region) return { ok: false, configured: true, regions: ready, message: '분석 지역이 설정되지 않음 (GCS_TERRAIN_REGION)' };
+      if (body.drone === false) return { ok: false, configured: true, region, regions: ready, message: '공간분석 서버의 드론 가시권 기능이 꺼져 있음' };
+      return { ok: true, configured: true, region, regions: ready };
+    } catch {
+      return { ok: false, configured: true, region, message: '공간분석 서버에 닿지 않음' };
+    }
+  };
+  const spatialViewshed = async (b: Record<string, unknown>): Promise<CommandResult & { geojson?: unknown }> => {
+    const base = config.terrainEngineUrl;
+    if (!base || !config.terrainRegion) return { ok: false, message: '공간분석 서버 주소 또는 지역이 설정되지 않음' };
+    const num = (k: string): number | undefined => (typeof b[k] === 'number' && Number.isFinite(b[k]) ? (b[k] as number) : undefined);
+    const lng = num('lng'); const lat = num('lat'); const altitude = num('altitude_m');
+    if (lng === undefined || lat === undefined || altitude === undefined) return { ok: false, message: 'lng, lat, altitude_m 이 필요함' };
+    const body: Record<string, unknown> = {
+      region: config.terrainRegion, lng, lat, altitude_m: altitude,
+      altitude_ref: b.altitude_ref === 'MSL' ? 'MSL' : 'AGL',
+      radius_m: Math.min(5000, Math.max(50, num('radius_m') ?? 1000)),
+      fov_deg: num('fov_deg') ?? 360, target_height_m: num('target_height_m') ?? 0,
+    };
+    for (const k of ['heading_deg', 'vertical_fov_deg', 'pitch_deg']) if (num(k) !== undefined) body[k] = num(k);
+    try {
+      const r = await fetch(`${base}/drone-viewshed`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: AbortSignal.timeout(60_000),
+      });
+      const text = await r.text();
+      let parsed: unknown = null;
+      try { parsed = JSON.parse(text); } catch { /* 본문이 JSON 이 아니면 아래에서 상태 코드로 알린다 */ }
+      if (!r.ok) {
+        const detail = parsed && typeof parsed === 'object' && 'detail' in parsed ? JSON.stringify((parsed as { detail: unknown }).detail) : text.slice(0, 200);
+        return { ok: false, message: `공간분석 서버 응답 ${r.status}: ${detail}` };
+      }
+      return { ok: true, geojson: parsed };
+    } catch (err) {
+      return { ok: false, message: `공간분석 서버 요청 실패: ${(err as Error).name === 'TimeoutError' ? '시간 초과' : '연결할 수 없음'}` };
+    }
+  };
+
+  return {
+    handle(req, res) {
+      const path = (req.url ?? '').split('?')[0];
+      if (!path.startsWith('/link/')) return false;
+
+      if (req.method === 'GET' && path === '/link/events') {
+        res.writeHead(200, {
+          'Content-Type': 'text/event-stream; charset=utf-8', 'Cache-Control': 'no-store', Connection: 'keep-alive',
+          'X-Accel-Buffering': 'no',
+        });
+        res.write('retry: 1000\n\n');
+        for (const event of link.snapshot()) write(res, event);
+        clients.add(res);
+        req.on('close', () => clients.delete(res));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/command') {
+        void post(req, res, (b) => link.command(Number(b.sysId), b.command as never));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/mission') {
+        void post(req, res, (b) => link.uploadMission(Number(b.sysId), b.mission as never));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/video/whep') {
+        if (!sameOrigin(req)) {
+          sendJson(res, 403, { ok: false, message: '허용되지 않은 요청' });
+          return true;
+        }
+        const chunks: Buffer[] = [];
+        let size = 0;
+        req.on('data', (c: Buffer) => { size += c.length; if (size <= 64_000) chunks.push(c); });
+        req.on('end', () => {
+          void relayWhep(config.video, Buffer.concat(chunks).toString('utf8')).then((r) => {
+            res.writeHead(r.status, { 'Content-Type': r.status < 300 ? 'application/sdp' : 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+            res.end(r.body);
+          });
+        });
+        return true;
+      }
+      if (req.method === 'GET' && path === '/link/spatial/status') {
+        void spatialStatus().then((body) => sendJson(res, 200, body));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/spatial/viewshed') {
+        void post(req, res, (b) => spatialViewshed(b));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/params') {
+        void post(req, res, (b) => link.getParams(Number(b.sysId), Array.isArray(b.names) ? b.names.map(String) : []));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/param') {
+        void post(req, res, (b) => link.setParam(Number(b.sysId), String(b.name), Number(b.value)));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/traffic') {
+        // 레이더·RF 탐지기 같은 외부 장비가 주변 비행체를 알려 주는 입구
+        void post(req, res, async (b) => {
+          const c = b.contact as Record<string, unknown> | undefined;
+          const n = (k: string): number => Number(c?.[k]);
+          if (!c || typeof c.id !== 'string' || !c.id || ![n('latDeg'), n('lonDeg'), n('altMslM')].every(Number.isFinite)) {
+            return { ok: false, message: 'contact.id, latDeg, lonDeg, altMslM 이 필요함' };
+          }
+          link.reportTraffic({
+            id: c.id.slice(0, 24), callsign: typeof c.callsign === 'string' ? c.callsign.slice(0, 12) : '',
+            latDeg: n('latDeg'), lonDeg: n('lonDeg'), altMslM: n('altMslM'),
+            headingDeg: Number.isFinite(n('headingDeg')) ? n('headingDeg') : 0, speedMs: Number.isFinite(n('speedMs')) ? n('speedMs') : 0,
+            climbMs: Number.isFinite(n('climbMs')) ? n('climbMs') : 0, squawk: null,
+            emitter: typeof c.emitter === 'string' ? c.emitter.slice(0, 20) : '종류 미상', source: 'sensor', timeMs: Date.now(),
+          });
+          return { ok: true };
+        });
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/sim') {
+        void post(req, res, async (b) => {
+          const sim = sims.get(Number(b.sysId));
+          if (!sim) return { ok: false, message: '시뮬레이션 기체가 아님' };
+          sim.inject(b.injection as never);
+          return { ok: true };
+        });
+        return true;
+      }
+      sendJson(res, 404, { ok: false, message: '없는 경로' });
+      return true;
+    },
+    close() {
+      clearInterval(ping);
+      stopDetector();
+      for (const res of clients) res.end();
+      for (const sim of sims.values()) sim.stop();
+      link.stop();
+    },
+  };
+}

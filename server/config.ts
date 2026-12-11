@@ -1,0 +1,55 @@
+import type { HomePosition } from '../src/core/types.ts';
+import { loadVideoConfig, type VideoConfig } from './video.ts';
+
+export interface ServerConfig {
+  udpPort: number;
+  udpBind: string;
+  gcsSysId: number;
+  /** 내장 시뮬레이션 기체를 함께 띄울지 */
+  sim: boolean;
+  /** 내장 시뮬레이션 기체 대수 (System ID 1부터) */
+  simCount: number;
+  simHome: HomePosition;
+  /** 시뮬레이션 기체 종류 (대수보다 적으면 돌아가며 쓴다) */
+  simTypes: SimKind[];
+  /** 공간분석 서버(terrain_engine) 주소. 비어 있으면 연동하지 않는다 */
+  terrainEngineUrl: string;
+  /** 공간분석 서버에 등록된 지역 이름 */
+  terrainRegion: string;
+  video: VideoConfig;
+}
+
+export type SimKind = 'quad' | 'hexa' | 'vtol';
+
+/**
+ * 내장 시뮬레이터 출발 지점: 경기 남양주시 다산동 부근 (고도는 화면 쪽에서 지면에 맞춘다).
+ * 다른 곳에서 시작하려면 GCS_SIM_LAT / GCS_SIM_LON 환경 변수로 바꾼다. (예: 여의도 한강공원 37.5283, 126.9327)
+ */
+const SIM_HOME: HomePosition = { latDeg: 37.6185, lonDeg: 127.156, altMslM: 0 };
+
+export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): ServerConfig {
+  const numberOr = (value: string | undefined, fallback: number): number => {
+    const parsed = Number(value);
+    return value !== undefined && value !== '' && Number.isFinite(parsed) ? parsed : fallback;
+  };
+  return {
+    udpPort: numberOr(env.GCS_UDP_PORT, 14550),
+    udpBind: env.GCS_UDP_BIND || '0.0.0.0',
+    gcsSysId: numberOr(env.GCS_SYSID, 255),
+    sim: sim || env.GCS_SIM === '1',
+    simCount: Math.max(1, Math.min(10, Math.round(numberOr(env.GCS_SIM_COUNT, simCount)))),
+    simTypes: ((): SimKind[] => {
+      const list = (env.GCS_SIM_TYPES ?? 'quad,hexa,vtol').split(',').map((t) => t.trim())
+        .filter((t): t is SimKind => t === 'quad' || t === 'hexa' || t === 'vtol');
+      return list.length ? list : ['quad'];
+    })(),
+    terrainEngineUrl: (env.GCS_TERRAIN_ENGINE_URL ?? '').replace(/\/+$/, ''),
+    terrainRegion: env.GCS_TERRAIN_REGION ?? '',
+    video: loadVideoConfig(env),
+    simHome: {
+      latDeg: numberOr(env.GCS_SIM_LAT, SIM_HOME.latDeg),
+      lonDeg: numberOr(env.GCS_SIM_LON, SIM_HOME.lonDeg),
+      altMslM: numberOr(env.GCS_SIM_ALT, SIM_HOME.altMslM),
+    },
+  };
+}

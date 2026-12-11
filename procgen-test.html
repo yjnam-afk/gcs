@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>GCS Twin · 건물 생성 시험</title>
+    <style>
+      html, body { margin: 0; height: 100%; background: #0d1117; color: #e6edf3; font: 13px/1.45 "Pretendard", "Malgun Gothic", system-ui, sans-serif; }
+      #map { position: fixed; inset: 0; }
+      .map-credit { position: absolute; right: 8px; bottom: 4px; font-size: 10px; opacity: 0.7; z-index: 2; }
+      .map-credit a { color: #c9d1d9; }
+      .map-credit img { height: 14px; vertical-align: middle; }
+      #panel { position: fixed; left: 12px; top: 12px; bottom: 12px; width: 292px; overflow-y: auto; z-index: 5;
+        background: rgba(16, 20, 28, 0.92); border: 1px solid #30363d; border-radius: 12px; padding: 12px 14px; box-sizing: border-box; }
+      #panel.collapsed { bottom: auto; }
+      #panel.collapsed > :not(h1) { display: none; }
+      h1 { font-size: 15px; margin: 0 0 2px; display: flex; justify-content: space-between; align-items: center; }
+      h2 { font-size: 12px; margin: 12px 0 6px; color: #8b949e; font-weight: 600; border-top: 1px solid #21262d; padding-top: 10px; }
+      p.note { margin: 0 0 4px; color: #8b949e; font-size: 12px; }
+      label.row { display: flex; align-items: center; gap: 8px; padding: 3px 0; cursor: pointer; }
+      label.row input[type="checkbox"] { width: 16px; height: 16px; margin: 0; }
+      label.field { display: grid; grid-template-columns: 78px 1fr 44px; align-items: center; gap: 8px; padding: 3px 0; }
+      label.field output { text-align: right; font-variant-numeric: tabular-nums; color: #c9d1d9; }
+      select, input[type="text"] { background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 4px 6px; font: inherit; min-width: 0; }
+      label.field select, label.field input[type="text"] { grid-column: 2 / 4; }
+      input[type="range"] { width: 100%; margin: 0; }
+      .buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+      button { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 5px 9px; font: inherit; cursor: pointer; }
+      button:hover { background: #30363d; }
+      button.primary { background: #1f6feb; border-color: #1f6feb; }
+      table { width: 100%; border-collapse: collapse; font-size: 12px; }
+      th, td { text-align: right; padding: 2px 4px; font-variant-numeric: tabular-nums; }
+      th:first-child, td:first-child { text-align: left; color: #8b949e; font-weight: 400; }
+      thead th { color: #c9d1d9; font-weight: 600; border-bottom: 1px solid #21262d; }
+      #status { color: #d29922; min-height: 18px; }
+    </style>
+  </head>
+  <body>
+    <div id="map"></div>
+    <aside id="panel"></aside>
+    <script type="module" src="/src/pages/procgen-test.ts"></script>
+  </body>
+</html>

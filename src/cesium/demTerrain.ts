@@ -1,0 +1,119 @@
+import { Credit, CustomHeightmapTerrainProvider, WebMercatorTilingScheme, type TerrainProvider } from 'cesium';
+import { ancestorWindow, sampleTile, terrariumHeightM, tilePosition, tileUrl } from '../core/terrarium';
+
+interface DemTile {
+  size: number;
+  heights: Float32Array;
+}
+
+/** Cesium 지형 타일 한 장의 격자 수 (가로·세로) */
+const GRID = 65;
+const CACHE_LIMIT = 320;
+
+/**
+ * 사내 타일 서버의 DEM (Terrarium PNG, {z}/{x}/{y}) 을 읽는다.
+ * 3D 지형 표시와 지면 높이 조회가 같은 타일을 함께 쓴다.
+ */
+export class DemSource {
+  private cache = new Map<string, Promise<DemTile | null>>();
+  /** 마지막으로 타일을 받지 못한 이유 (화면 표기·진단용) */
+  lastError: string | null = null;
+  loaded = 0;
+
+  readonly template: string;
+  readonly minZoom: number;
+  readonly maxZoom: number;
+
+  constructor(template: string, minZoom: number, maxZoom: number) {
+    this.template = template;
+    this.minZoom = minZoom;
+    this.maxZoom = maxZoom;
+  }
+
+  /** 타일 한 장. 서버에 없으면 null */
+  private tile(z: number, x: number, y: number): Promise<DemTile | null> {
+    const key = `${z}/${x}/${y}`;
+    const hit = this.cache.get(key);
+    if (hit) {
+      // 최근에 쓴 타일을 뒤로 보내 오래 안 쓴 것부터 버린다
+      this.cache.delete(key);
+      this.cache.set(key, hit);
+      return hit;
+    }
+    const loading = this.load(z, x, y).catch((err: unknown) => {
+      // 통신 실패는 기억하지 않는다 (다음에 다시 받는다)
+      this.cache.delete(key);
+      this.lastError = err instanceof Error ? err.message : String(err);
+      return null;
+    });
+    this.cache.set(key, loading);
+    if (this.cache.size > CACHE_LIMIT) {
+      const oldest = this.cache.keys().next().value;
+      if (oldest !== undefined) this.cache.delete(oldest);
+    }
+    return loading;
+  }
+
+  private async load(z: number, x: number, y: number): Promise<DemTile | null> {
+    const res = await fetch(tileUrl(this.template, z, x, y));
+    if (res.status === 404 || res.status === 204) return null;
+    if (!res.ok) throw new Error(`DEM 타일 응답 ${res.status}`);
+    // 색 보정·알파 곱이 들어가면 높이 값이 틀어진다
+    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const size = bitmap.width;
+    const canvas = new OffscreenCanvas(size, bitmap.height);
+    const g = canvas.getContext('2d', { willReadFrequently: true });
+    if (!g) throw new Error('DEM 타일을 풀 수 없습니다');
+    g.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const rgba = g.getImageData(0, 0, size, size).data;
+    const heights = new Float32Array(size * size);
+    for (let i = 0; i < heights.length; i += 1) heights[i] = terrariumHeightM(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
+    this.loaded += 1;
+    this.lastError = null;
+    return { size, heights };
+  }
+
+  /** 지형 타일(x, y, level)의 높이 격자. 자료가 없는 곳은 0 */
+  async grid(x: number, y: number, level: number): Promise<Float32Array> {
+    const out = new Float32Array(GRID * GRID);
+    if (level < this.minZoom) return out;
+    // 가장 자세한 단계부터 내려가며 있는 타일을 쓴다 (서버에 없는 단계는 위 단계를 늘려 쓴다)
+    for (let z = Math.min(level, this.maxZoom); z >= this.minZoom; z -= 1) {
+      const w = ancestorWindow(x, y, level, z);
+      const tile = await this.tile(z, w.x, w.y);
+      if (!tile) continue;
+      for (let j = 0; j < GRID; j += 1) {
+        const v = w.offsetV + (j / (GRID - 1)) * w.scale;
+        for (let i = 0; i < GRID; i += 1) {
+          out[j * GRID + i] = sampleTile(tile.heights, tile.size, w.offsetU + (i / (GRID - 1)) * w.scale, v);
+        }
+      }
+      return out;
+    }
+    return out;
+  }
+
+  /** 한 지점의 지면 높이 (m). 자료가 없으면 null */
+  async heightAt(lonDeg: number, latDeg: number): Promise<number | null> {
+    for (let z = this.maxZoom; z >= this.minZoom; z -= 1) {
+      const p = tilePosition(lonDeg, latDeg, z);
+      const tx = Math.floor(p.x);
+      const ty = Math.floor(p.y);
+      const tile = await this.tile(z, tx, ty);
+      if (tile) return sampleTile(tile.heights, tile.size, p.x - tx, p.y - ty);
+    }
+    return null;
+  }
+}
+
+/** DEM 타일을 3D 지형으로 보여주는 공급자 */
+export function createDemTerrainProvider(source: DemSource): TerrainProvider {
+  return new CustomHeightmapTerrainProvider({
+    width: GRID,
+    height: GRID,
+    tilingScheme: new WebMercatorTilingScheme(),
+    credit: new Credit('사내 DEM'),
+    callback: (x, y, level) => source.grid(x, y, level),
+  });
+}
