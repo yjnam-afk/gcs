@@ -74,7 +74,7 @@ export function mountLayout(
 
   if (layout.pip) {
     const pipSlot = h('div', 'slot-pip');
-    const swap = h('button', 'pip-swap');
+    const swap = h('button', 'pip-swap', '⤢');
     swap.title = '눌러서 큰 화면과 바꾸기';
     swap.setAttribute('aria-label', '작은 화면과 큰 화면 바꾸기');
     let pipPanel = make(layout.pip);

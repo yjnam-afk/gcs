@@ -10,11 +10,31 @@ export interface PanelContext {
   windowId: number;
 }
 
+/** 지도 카메라 자세 (지도 ↔ 디지털 트윈이 같은 자리를 보게 맞출 때 주고받는다). 방위는 북쪽 기준 시계 방향, 피치는 아래가 음수 */
+export interface MapPose {
+  lonDeg: number;
+  latDeg: number;
+  heightM: number;
+  headingDeg: number;
+  pitchDeg: number;
+  /** 세로 화각 (도). 모르면 0 */
+  fovYDeg: number;
+}
+
 /** 패널은 자기가 어느 창·어느 자리에 놓이는지 모른다. 놓는 일은 LayoutManager 가 한다 */
 export interface Panel {
   el: HTMLElement;
   /** 작은 자리(PIP)에 들어가면 true */
   setCompact?(compact: boolean): void;
+}
+
+/** 군집 임무에서 기체마다 맡은 몫을 구분하는 색 (지도·임무 창·디지털 트윈이 같은 색을 쓴다) */
+export const FLEET_COLORS = ['#ffb347', '#7ee787', '#c58bff', '#ff7eb6', '#5ce1e6', '#ffe066', '#ff9b71', '#9db4ff', '#b7f171', '#f5a3ff'];
+
+/** 그 기체의 군집 색. 기체 번호 순서로 정해, 작성 중일 때와 올린 뒤에도 같은 기체는 같은 색이다 */
+export function fleetColor(vehicles: Record<number, unknown>, sysId: number): string {
+  const index = Math.max(0, Object.keys(vehicles).map(Number).sort((a, b) => a - b).indexOf(sysId));
+  return FLEET_COLORS[index % FLEET_COLORS.length];
 }
 
 export type PanelFactory = (ctx: PanelContext, variant?: string) => Panel;

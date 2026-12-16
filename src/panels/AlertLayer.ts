@@ -17,6 +17,7 @@ interface Card {
   commandButton: HTMLButtonElement;
   ackButton: HTMLButtonElement;
   command: VehicleCommand | null;
+  job: Alert['job'] | null;
   sysId: number | null;
 }
 
@@ -37,12 +38,12 @@ export function mountAlertLayer(ctx: PanelContext, parent: HTMLElement): void {
     const ackButton = h('button', 'alert-ack', '확인');
     buttons.append(commandButton, ackButton);
     root.append(body, buttons);
-    const card: Card = { root, title, detail, action, commandButton, ackButton, command: null, sysId: alert.sysId };
+    const card: Card = { root, title, detail, action, commandButton, ackButton, command: null, job: null, sysId: alert.sysId };
     ackButton.addEventListener('click', () => ctx.session.ack(alert.id));
     commandButton.addEventListener('click', () => {
-      if (!card.command || card.sysId === null) return;
+      if (card.sysId === null || (!card.command && !card.job)) return;
       commandButton.disabled = true;
-      void ctx.session.command(card.sysId, card.command).then((result) => {
+      void (card.job?.kind === 'approve-zone' ? ctx.session.approveZone(card.sysId, card.job.zoneId, card.job.zoneName) : card.job ? ctx.session.resumeRaised(card.sysId, card.job.altRelM) : ctx.session.command(card.sysId, card.command!)).then((result) => {
         commandButton.disabled = false;
         if (!result.ok) setText(card.action, `명령 거부: ${result.message ?? '사유 없음'}`);
       });
@@ -63,15 +64,17 @@ export function mountAlertLayer(ctx: PanelContext, parent: HTMLElement): void {
       }
       card.root.className = `alert-card ${alert.level}${alert.acked ? ' acked' : ''}${alert.active ? '' : ' resolved'}`;
       card.root.style.order = String(index);
-      setText(card.title, `${alert.level === 'emergency' ? '비상' : '경고'} · ${alert.title}`);
+      setText(card.title, `${alert.id.endsWith(':avoid') && alert.level !== 'emergency' ? '자동 회피' : alert.level === 'emergency' ? '비상' : '경고'} · ${alert.title}`);
       setText(card.detail, alert.active ? alert.detail : `${alert.detail} (지금은 해소됨)`);
       if (!card.commandButton.disabled) setText(card.action, `→ ${alert.action}`);
       card.command = alert.active && alert.command ? alert.command.command : null;
-      card.commandButton.style.display = card.command ? '' : 'none';
+      card.job = alert.active && alert.job ? alert.job : null;
+      card.commandButton.style.display = card.command || card.job ? '' : 'none';
+      if (card.job) setText(card.commandButton, card.job.label);
       if (alert.command) setText(card.commandButton, `${alert.sysId === null ? '' : `${vehicleName(alert.sysId)} `}${alert.command.label}`);
       card.ackButton.style.display = alert.acked ? 'none' : '';
       if (!card.root.isConnected) layer.append(card.root);
-      if (alert.level === 'emergency' && !alert.acked) emergencyOpen = true;
+      if (alert.level === 'emergency' && alert.active && !alert.acked) emergencyOpen = true; // 끝난 비상은 카드만 남기고 화면 테두리는 끈다
     });
     for (const [id, card] of cards) {
       if (!seen.has(id)) {

@@ -3,7 +3,7 @@
  * 기체는 GUIDED 모드에서 속도 지령을 따른다. 지령은 초당 5번 보내고, 손을 떼거나 지령이 끊기면 기체가 멈춘다.
  * 누가 조종 중인지 모든 창에 보인다 (한 기체를 두 곳에서 동시에 잡지 않도록).
  */
-import { profileFor } from '../core/profiles';
+import { profileOf } from '../core/profiles';
 import { vehicleName } from '../core/store';
 import { h, setText, type PanelContext } from './Panel';
 
@@ -69,7 +69,7 @@ export function mountManualControl(ctx: PanelContext, parent: HTMLElement): void
     const up = pad ? pad.up : key('KeyR') - key('KeyF');
     const yaw = pad ? pad.yaw : key('KeyE') - key('KeyQ');
     const fast = held.has('ShiftLeft') || held.has('ShiftRight');
-    const profile = profileFor(entry.info.vehicleType);
+    const profile = profileOf(entry);
     const speed = Math.min(profile.cruiseMs, fast ? 8 : 4);
 
     // 손을 뗀 뒤에는 "멈춤"을 몇 번만 더 보내고 쉰다 (기체가 스스로 제자리에 선다)

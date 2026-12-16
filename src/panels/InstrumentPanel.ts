@@ -2,6 +2,7 @@
  * ④ 계기: 고도 · 대지 속도 · 홈 거리 · 상승률, 그리고 "지금 돌아올 수 있는가".
  * 고도는 기준(이륙 지점 / 지면 / 해발)을 항상 함께 적는다.
  */
+import { voltText } from '../core/battery';
 import { THRESHOLDS } from '../core/alerts';
 import { formatDistance, formatDuration, h, setText, type Panel, type PanelContext } from './Panel';
 
@@ -94,11 +95,11 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
       setText(mission.note, running ? '수행 중' : '대기');
     }
 
-    // 배터리: 퍼센트보다 "지금 돌아올 수 있는가"
+    // 배터리: 전압과 "지금 돌아올 수 있는가"
     const r = entry.ret;
     if (f.batteryPct === null || !r) {
       bar.style.visibility = 'hidden';
-      setText(retText, f.batteryPct === null ? '기체가 배터리 잔량을 알려 주지 않음' : '이륙 지점을 몰라 계산 불가');
+      setText(retText, f.batteryPct === null ? `${voltText(f.batteryV)} · 남은 비행 시간은 계산할 수 없음` : '이륙 지점을 몰라 계산 불가');
       level(ret, '');
       return;
     }
@@ -110,11 +111,11 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     segMargin.style.width = `${margin}%`;
     segUsable.style.width = `${Math.max(0, pct - required - margin)}%`;
     const inAir = f.armed && f.altRelM > 1;
-    const need = `복귀에 ${Math.ceil(r.requiredPct)}% 필요`;
-    if (!inAir) setText(retText, `지상 · ${need} (착륙 후 잔량 포함)`);
+    const need = `${voltText(f.batteryV)} · 복귀에 ${formatDuration(r.needS)} 필요`;
+    if (!inAir) setText(retText, `지상 · ${need} (착륙 뒤 여유 포함)`);
     else if (r.status === 'insufficient') setText(retText, `복귀 불가 · ${need} → 가까운 곳에 착륙`);
     else if (r.status === 'return-now') setText(retText, `지금 복귀해야 함 · ${need}`);
-    else setText(retText, `복귀 가능 · 임무에 ${formatDuration(r.timeToReturnPointS ?? 0)} 더 쓸 수 있음`);
+    else setText(retText, `${voltText(f.batteryV)} · 복귀 가능 · 임무에 ${formatDuration(r.timeToReturnPointS ?? 0)} 더 쓸 수 있음`);
     level(ret, inAir && r.status === 'insufficient' ? 'bad' : inAir && r.status === 'return-now' ? 'warn' : '');
   }
   ctx.store.subscribe(render);

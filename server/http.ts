@@ -8,6 +8,8 @@
  * Vite 개발 서버의 미들웨어로도, 단독 서버(server/main.ts)로도 쓴다.
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { createReadStream, existsSync, statSync } from 'node:fs';
+import { join } from 'node:path';
 import type { CommandResult, LinkEvent } from '../src/core/types.ts';
 import type { ServerConfig } from './config.ts';
 import { followDetector, relayWhep } from './video.ts';
@@ -58,6 +60,7 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
   const link = new VehicleLink({
     udpPort: config.udpPort, bindAddress: config.udpBind, gcsSysId: config.gcsSysId, simulated: config.sim,
     video: !!config.video.whepUrl, detector: !!config.video.detectorWsUrl,
+    tcp: config.tcp, tlogDir: config.tlogDir || undefined,
   });
   try {
     await link.start();
@@ -178,6 +181,19 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
         req.on('close', () => clients.delete(res));
         return true;
       }
+      if (req.method === 'GET' && path === '/link/logs') {
+        sendJson(res, 200, link.logs());
+        return true;
+      }
+      if (req.method === 'GET' && path.startsWith('/link/logs/')) {
+        const name = decodeURIComponent(path.slice('/link/logs/'.length));
+        const dir = link.logs().dir;
+        const file = dir && /^[\w.-]+\.tlog$/.test(name) ? join(dir, name) : '';
+        if (!file || !existsSync(file)) { sendJson(res, 404, { ok: false, message: '그런 기록이 없음' }); return true; }
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"`, 'Content-Length': statSync(file).size, 'Cache-Control': 'no-store' });
+        createReadStream(file).pipe(res);
+        return true;
+      }
       if (req.method === 'POST' && path === '/link/command') {
         void post(req, res, (b) => link.command(Number(b.sysId), b.command as never));
         return true;
@@ -212,6 +228,19 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
       }
       if (req.method === 'POST' && path === '/link/params') {
         void post(req, res, (b) => link.getParams(Number(b.sysId), Array.isArray(b.names) ? b.names.map(String) : []));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/params/many') {
+        void post(req, res, async (b) => {
+          const ids = Array.isArray(b.sysIds) ? b.sysIds.map(Number).filter(Number.isFinite).slice(0, 30) : [];
+          const names = Array.isArray(b.names) ? b.names.map(String) : [];
+          const got = await Promise.all(ids.map(async (id) => [id, await link.getParams(id, names)] as const));
+          return { ok: true, vehicles: Object.fromEntries(got) } as CommandResult;
+        });
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/params/all') {
+        void post(req, res, (b) => link.listParams(Number(b.sysId)));
         return true;
       }
       if (req.method === 'POST' && path === '/link/param') {

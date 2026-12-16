@@ -24,9 +24,9 @@ export function mountSimPanel(ctx: PanelContext, parent: HTMLElement): void {
     body.append(b);
     return b;
   };
-  button('배터리 19%', () => inject({ type: 'battery', pct: 19 }));
-  button('배터리 9%', () => inject({ type: 'battery', pct: 9 }));
-  button('배터리 100%', () => inject({ type: 'battery', pct: 100 }));
+  button('배터리 14.5 V (낮음)', () => inject({ type: 'battery', pct: 19 }));
+  button('배터리 14.1 V (위험)', () => inject({ type: 'battery', pct: 5 }));
+  button('배터리 16.8 V (가득)', () => inject({ type: 'battery', pct: 100 }));
   button('무선 끊기', (b) => {
     radioBlocked = !radioBlocked;
     inject({ type: 'radioBlocked', blocked: radioBlocked });

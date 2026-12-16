@@ -2,7 +2,8 @@
  * ① 상태 바. 늘 보는 값이 늘 같은 자리에 있다: 연결 · 모드 · 시동 · 배터리 · GPS · 신호 · 비행 시간.
  * 정상은 조용히(흰 글자), 이상은 크게(주황·빨강 바탕).
  */
-import { THRESHOLDS } from '../core/alerts';
+import { batteryLevel, THRESHOLDS } from '../core/alerts';
+import { voltText } from '../core/battery';
 import { vehicleName } from '../core/store';
 import { escapeHtml, formatDuration, h, setHtml, setText, type Panel, type PanelContext } from './Panel';
 
@@ -34,8 +35,8 @@ export function createTopBar(ctx: PanelContext): Panel {
   const signal = item('신호');
   const time = item('비행 시간');
 
-  const muteButton = h('button', 'bar-button', '소리 켬');
-  const windowButton = h('button', 'bar-button', '영상 창 분리');
+  const muteButton = h('button', 'bar-button bar-mute', '소리 켬');
+  const windowButton = h('button', 'bar-button bar-window', '영상 창 분리');
   windowButton.title = '두 번째 모니터용 기체 시점 창을 엽니다';
   actions.append(muteButton);
   if (ctx.windowId === 1) actions.append(windowButton);
@@ -46,6 +47,7 @@ export function createTopBar(ctx: PanelContext): Panel {
     if (ctx.layoutName !== 'dual') window.location.search = '?layout=dual&window=1';
   });
   vehicles.addEventListener('click', (e) => {
+    if ((e.target as HTMLElement).closest('[data-fleet]')) { el.classList.toggle('fleet-open'); return; }
     const chip = (e.target as HTMLElement).closest<HTMLElement>('[data-sysid]');
     if (chip) ctx.session.select(Number(chip.dataset.sysid));
   });
@@ -60,19 +62,30 @@ export function createTopBar(ctx: PanelContext): Panel {
     const list = Object.values(state.vehicles);
     // 여러 대일 때: 기체마다 모드·높이·배터리를 함께 보여 주고, 이상이 생긴 기체가 먼저 눈에 띄게 색을 바꾼다
     const many = list.length > 1;
-    setHtml(vehicles, list.map((v) => {
+    const crowd = list.length > 6;
+    const chips = list.map((v) => {
       const id = v.info.sysId;
       const selected = id === state.selectedSysId ? ' selected' : '';
       const mine = state.alerts.filter((a) => a.active && (a.sysId === id || a.id.startsWith(`sep:${id}-`)));
       const worst = mine.some((a) => a.level === 'emergency') ? ' alert-emergency' : mine.length ? ' alert-warning' : '';
       const f = v.frame;
       const brief = many && f
-        ? `<span class="chip-brief">${escapeHtml(f.mode)} · ${f.altRelM.toFixed(0)} m${f.batteryPct === null ? '' : ` · ${Math.round(f.batteryPct)}%`}</span>`
+        ? `<span class="chip-brief">${escapeHtml(f.mode)} · ${f.altRelM.toFixed(0)} m · ${voltText(f.batteryV)}</span>`
         : '';
       const tip = mine.length ? mine.map((a) => a.title).join(', ') : `${v.info.autopilot} ${v.info.vehicleType} · System ID ${id}`;
-      return `<button class="chip${selected}${worst} link-${v.link}" data-sysid="${id}" title="${escapeHtml(tip)}"><span class="dot"></span>${vehicleName(id)}${brief}</button>`;
-    }).join(''));
+      return `<button class="chip${selected}${worst} link-${v.link}" data-sysid="${id}" title="${escapeHtml(tip)}"><span class="dot"></span>${crowd ? id : vehicleName(id)}${crowd ? "" : brief}</button>`;
+    });
+    if (!crowd) setHtml(vehicles, chips.join(''));
+    else {
+      // 군집: 기체를 줄줄이 늘어놓지 않는다. 대수와 이상 수만 한 칸에, 고른 기체와 이상 있는 기체만 따로. 전체 목록은 눌렀을 때만
+      const bad = list.filter((v) => v.link === 'lost' || state.alerts.some((a) => a.active && a.level === 'emergency' && a.sysId === v.info.sysId)).length;
+      const warn = list.filter((v) => state.alerts.some((a) => a.active && a.level !== 'emergency' && a.sysId === v.info.sysId)).length;
+      const flying = list.filter((v) => v.frame?.armed).length;
+      const shown = list.map((v, i) => ({ v, i })).filter(({ v }) => v.info.sysId === state.selectedSysId || state.alerts.some((a) => a.active && a.sysId === v.info.sysId) || v.link === 'lost').slice(0, 6).map(({ i }) => chips[i]);
+      setHtml(vehicles, `<button class="chip fleet" data-fleet title="전체 기체"><b>${list.length}</b><span class="fleet-n air">${flying}</span>${warn ? `<span class="fleet-n warn">${warn}</span>` : ''}${bad ? `<span class="fleet-n bad">${bad}</span>` : ''}</button>${shown.join('')}<div class="fleet-grid">${chips.join('')}</div>`);
+    }
     el.classList.toggle('many', many);
+    el.classList.toggle('crowd', list.length > 6);
     setText(muteButton, state.muted ? '소리 끔' : '소리 켬');
     muteButton.classList.toggle('active', state.muted);
 
@@ -105,16 +118,11 @@ export function createTopBar(ctx: PanelContext): Panel {
     setText(armed.value, f.armed ? 'ARMED' : '꺼짐');
     armed.root.classList.toggle('on', f.armed);
 
-    if (f.batteryPct === null) {
-      setText(battery.value, `${f.batteryV.toFixed(1)} V`);
-      level(battery, '');
-    } else {
-      setText(battery.value, `${f.batteryV.toFixed(1)} V · ${Math.round(f.batteryPct)}%`);
-      const inAir = f.armed && f.altRelM > 1;
-      const bad = f.batteryPct < THRESHOLDS.batteryCriticalPct || (inAir && entry.ret?.status === 'insufficient');
-      const warn = f.batteryPct < THRESHOLDS.batteryLowPct || (inAir && entry.ret?.status === 'return-now');
-      level(battery, bad ? 'bad' : warn ? 'warn' : '');
-    }
+    setText(battery.value, voltText(f.batteryV));
+    const inAir = f.armed && f.altRelM > 1;
+    const battLevel = batteryLevel(entry);
+    level(battery, battLevel === 'critical' || (inAir && entry.ret?.status === 'insufficient') ? 'bad'
+      : battLevel === 'low' || (inAir && entry.ret?.status === 'return-now') ? 'warn' : '');
 
     const gpsBad = f.gpsFix === 'NO_GPS' || f.gpsFix === 'NO_FIX' || f.gpsFix === '2D'
       || f.gpsSats < THRESHOLDS.gpsMinSats || f.gpsHdop > THRESHOLDS.gpsMaxHdop;

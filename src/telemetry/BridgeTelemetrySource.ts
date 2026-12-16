@@ -64,6 +64,14 @@ export class BridgeTelemetrySource implements TelemetrySource {
     return this.post('/link/params', { sysId, names });
   }
 
+  getParamsMany(sysIds: number[], names: string[]): Promise<CommandResult & { vehicles?: Record<number, ParamResult> }> {
+    return this.post('/link/params/many', { sysIds, names });
+  }
+
+  listParams(sysId: number): Promise<ParamResult & { count?: number; missing?: number }> {
+    return this.post('/link/params/all', { sysId });
+  }
+
   setParam(sysId: number, name: string, value: number): Promise<ParamResult> {
     return this.post('/link/param', { sysId, name, value });
   }

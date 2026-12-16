@@ -6,7 +6,7 @@
  *  - 보낸 것으로 끝내지 않고 기체 응답(수락·거부 사유)을 기체별로 보여 준다
  *  - 지점 이동은 보내기 전에 가는 길의 지형을 읽어 필요한 최소 높이를 강제한다
  */
-import { vehicleName, type VehicleEntry } from '../core/store';
+import { vehicleName, type VehicleEntry, groupMembers } from '../core/store';
 import type { CommandResult, GeoPoint, VehicleCommand } from '../core/types';
 import { requiredAltForLeg } from '../mission/plan';
 import { checkPath, sampleLeg } from '../core/airspace';
@@ -15,6 +15,8 @@ import { createMissionPanel } from './MissionPanel';
 
 /** 전체 이륙 때 기체마다 벌리는 높이 (같은 높이로 날면 경로가 겹칠 때 부딪힌다) */
 export const GROUP_ALT_STEP_M = 6;
+/** 함께 이륙할 때 높이 층 수. 대수만큼 쌓으면 30대에서 +174 m 가 되어 고도 제한을 넘는다 → 4층을 돌려 쓴다 (옆자리끼리 층이 다르다) */
+export const GROUP_ALT_LAYERS = 4;
 
 interface Pending {
   /** 확인을 띄운 뒤 대상이 바뀌면 닫기 위한 표식 */
@@ -50,7 +52,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   const confirm = h('div', 'command-confirm');
   const result = h('div', 'command-result');
   const missionPanel = createMissionPanel(ctx);
-  el.append(header, scope, primary, secondary, confirm, result, missionPanel.el);
+  el.append(header, scope, primary, secondary, confirm, result);
+  // 임무 창은 화면에 고정해 띄우므로 명령 창 안이 아니라 문서 바로 아래에 둔다.
+  // (명령 창 카드의 배경 흐림 효과가 고정 위치의 기준을 카드로 바꿔, 오른쪽 창 영역 밖으로 나간 임무 창이 잘려 안 보였다)
+  document.body.append(missionPanel.el);
 
   const button = (parent: HTMLElement, label: string, className: string, title: string): HTMLButtonElement => {
     const b = h('button', `command ${className}`, label);
@@ -58,10 +63,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     parent.append(b);
     return b;
   };
-  const takeoff = button(primary, '이륙', 'c-takeoff', '시동을 걸고 지정한 높이까지 올라갑니다 (확인 필요)');
+  const takeoff = button(primary, '이륙', 'c-takeoff', '시동을 걸고 지정한 높이까지 올라갑니다 (확인 필요) · 단축키 Shift+T');
   const hold = button(primary, '일시 정지', 'c-hold', '지금 자리에서 멈춥니다 (바로 전송) · 단축키 Space');
-  const rtl = button(primary, '복귀', 'c-rtl', '이륙 지점으로 돌아옵니다 (바로 전송)');
-  const land = button(primary, '착륙', 'c-land', '지금 위치에 착륙합니다 (확인 필요)');
+  const rtl = button(primary, '복귀', 'c-rtl', '이륙 지점으로 돌아옵니다 (바로 전송) · 단축키 Shift+R');
+  const land = button(primary, '착륙', 'c-land', '지금 위치에 착륙합니다 (확인 필요) · 단축키 Shift+L');
   const start = button(secondary, '임무 시작', '', '기체에 올라간 임무를 시작하거나 이어서 합니다');
   const goto = button(secondary, '지점 이동', '', '지도에서 고른 지점으로 이동합니다 (한 대씩만)');
   const mission = button(secondary, '임무 계획', '', '임무 경로를 만들고 기체에 올립니다');
@@ -74,7 +79,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   /** 지금 명령이 나갈 기체들 */
   function targets(): VehicleEntry[] {
     const state = ctx.store.state;
-    if (state.groupAll) return Object.values(state.vehicles).filter((v) => v.frame);
+    if (state.groupAll) return groupMembers(state);
     const one = ctx.store.selected;
     return one?.frame ? [one] : [];
   }
@@ -128,8 +133,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
       confirm.append(label);
     }
     const row = h('div', 'confirm-buttons');
-    const yes = h('button', 'command confirm-yes', '실행');
-    const no = h('button', 'command', '취소');
+    const yes = h('button', 'command confirm-yes', '실행 ↵');
+    const no = h('button', 'command', '취소 Esc');
+    yes.title = 'Enter 로 실행';
+    no.title = 'Esc 로 취소';
     row.append(yes, no);
     confirm.append(row);
     el.classList.add('confirming');
@@ -187,10 +194,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     ask({
       targetKey: targetKey(), title: `${targetLabel(list)} · 시동 걸고 이륙`,
       note: many
-        ? `기체끼리 부딪히지 않게 높이를 ${GROUP_ALT_STEP_M} m 씩 벌립니다: ${list.map((v, i) => `${vehicleName(v.info.sysId)} +${i * GROUP_ALT_STEP_M} m`).join(', ')}. 주변에 사람이 없는지 확인하세요.`
+        ? `높이를 ${Math.min(list.length, GROUP_ALT_LAYERS)}층으로 벌립니다 (+${GROUP_ALT_STEP_M} m 씩). 주변에 사람이 없는지 확인하세요.`
         : '주변에 사람이 없는지 확인하세요.',
-      run: (value) => sendEach(list, (_v, i) => ({ type: 'TAKEOFF', altRelM: value + i * GROUP_ALT_STEP_M })),
-    }, { label: many ? '가장 낮은 기체의 높이 (m)' : '높이 (m)', value: 30, min: 3, max: 120 - (list.length - 1) * GROUP_ALT_STEP_M });
+      run: (value) => sendEach(list, (_v, i) => ({ type: 'TAKEOFF', altRelM: value + (i % GROUP_ALT_LAYERS) * GROUP_ALT_STEP_M })),
+    }, { label: many ? '가장 낮은 기체의 높이 (m)' : '높이 (m)', value: 30, min: 3, max: 120 - (Math.min(list.length, GROUP_ALT_LAYERS) - 1) * GROUP_ALT_STEP_M });
   });
   start.addEventListener('click', () => {
     const list = targets().filter((v) => v.mission?.items.length && v.frame?.mode !== 'AUTO');
@@ -217,15 +224,40 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   });
   mission.addEventListener('click', () => missionPanel.toggle());
 
+  /** Esc 로 닫을 열린 창이 있으면 닫고 true. 한 번에 하나씩, 위에 뜬 것부터 */
+  function closeTopWindow(): boolean {
+    if (missionPanel.isOpen()) {
+      missionPanel.toggle();
+      return true;
+    }
+    const open = document.querySelector<HTMLElement>('.auto-box.open, .airspace-panel.open, .safety-panel.open, .render-panel.open, .sim-panel.open');
+    if (!open) return false;
+    open.classList.remove('open');
+    return true;
+  }
+  /** 수동 조종 중이면 글자 키는 조종 키다 */
+  const manualActive = (): boolean => !!document.querySelector('.manual-bar.active');
+
   // ----- 단축키: 숫자 = 기체 선택, 0 = 전체, Space = 일시 정지, Esc = 확인 취소 -----
   // 글자 키는 수동 조종(WASD 등)이 쓰므로 쓰지 않는다. 입력 칸에 글을 쓰는 중에는 동작하지 않는다
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
     const t = e.target as HTMLElement | null;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
-    if (e.key === 'Escape' && pending) {
-      cancel();
+    if (e.key === 'Escape') {
+      if (pending) cancel();
+      else if (!ctx.store.state.pickingGoto && !ctx.store.state.pickingPoint && !ctx.store.state.pickingRecon && !manualActive()) closeTopWindow();
       return;
+    }
+    // Shift+글자: 복귀(R) · 착륙(L) · 이륙(T). 이륙·착륙은 확인 단계를 열 뿐이다
+    if (e.shiftKey && !manualActive()) {
+      const byKey: Record<string, HTMLButtonElement> = { KeyR: rtl, KeyL: land, KeyT: takeoff };
+      const b = byKey[e.code];
+      if (b) {
+        e.preventDefault();
+        if (!b.disabled && !pending) b.click();
+        return;
+      }
     }
     if (e.code === 'Space') {
       if (t && t.tagName === 'BUTTON') return; // 버튼에 초점이 있으면 그 버튼을 누르는 키다
@@ -253,7 +285,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     ctx.store.update((s) => { s.pickingGoto = false; });
     const home = entry.info.home;
     if (!home) {
-      showResult('이륙 지점을 몰라 가는 길의 지형을 점검할 수 없음. 이동 명령을 보내지 않음', 'fail');
+      showResult('이륙 지점을 몰라 가는 길의 지형·건물을 점검할 수 없음. 이동 명령을 보내지 않음', 'fail');
       return;
     }
     // 공역: 가는 길이 지오펜스 밖이거나 금지 구역을 지나면 보내지 않는다
@@ -267,7 +299,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     void requiredAltForLeg(f, point, home, ctx.session.sampleGround).then((required) => {
       if (ctx.store.selected !== entry) return;
       if (required === null) {
-        showResult('가는 길의 지형 높이를 읽지 못함. 이동 명령을 보내지 않음', 'fail');
+        showResult('가는 길의 지형·건물 높이를 읽지 못함. 이동 명령을 보내지 않음', 'fail');
         return;
       }
       result.className = 'command-result';
@@ -283,8 +315,8 @@ export function createCommandPanel(ctx: PanelContext): Panel {
         targetKey: targetKey(),
         title: `${vehicleName(entry.info.sysId)} · 고른 지점으로 이동`,
         note: raise
-          ? `가는 길에 높은 지형이 있음. 지면 여유 15 m 를 지키려면 ${min} m 이상 필요 (지금 ${current} m). 먼저 올라간 뒤 이동합니다.`
-          : `가는 길의 지형 점검 통과 (최소 ${min} m 필요).`,
+          ? `가는 길에 높은 지형·건물이 있음. 여유 15 m 를 지키려면 ${min} m 이상 필요 (지금 ${current} m). 먼저 올라간 뒤 이동합니다.`
+          : `가는 길의 지형·건물 점검 통과 (최소 ${min} m 필요).`,
         run: (v) => ctx.session.goto(entry.info.sysId, point, v),
         after: (v) => emit(ctx.bus, 'goto-target', { ...point, altMslM: home.altMslM + entry.datumOffsetM + v }),
       }, { label: '높이 (m, 이륙 지점 기준)', value: Math.max(min, current), min, max: Math.max(120, min + 30) });

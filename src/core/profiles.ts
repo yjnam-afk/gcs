@@ -4,7 +4,7 @@
  * 값은 대표적인 소형 기체 기준의 출발값이다. 실제 기체 제원에 맞게 고쳐 써야 한다.
  */
 import type { ReturnEstimateConfig } from './battery';
-import { DEFAULT_RETURN_CONFIG } from './battery';
+import { BATTERY_PARAMS, DEFAULT_RETURN_CONFIG } from './battery';
 
 export type ModelKind = 'quad' | 'hexa' | 'vtol' | 'plane';
 
@@ -57,6 +57,23 @@ const PROFILES: Record<string, VehicleProfile> = {
 
 export function profileFor(vehicleType: string): VehicleProfile {
   return PROFILES[vehicleType] ?? QUAD;
+}
+
+/** 기체에서 읽어 오는 속도 설정 (멀티콥터 cm/s, 고정익 m/s) */
+export const SPEED_PARAMS = ['WPNAV_SPEED', 'RTL_SPEED', 'AIRSPEED_CRUISE'];
+/** 접속하면 읽어 두는 값: 속도 + 배터리 기준 전압 */
+export const TUNED_PARAMS = [...SPEED_PARAMS, ...BATTERY_PARAMS];
+
+/** 이 기체의 운용 값: 기종 대푯값에, 기체에 실제로 들어 있는 속도를 덮어쓴다 */
+export function profileOf(entry: { info: { vehicleType: string }; tuned?: Record<string, number | null> | null }): VehicleProfile {
+  const base = profileFor(entry.info.vehicleType);
+  const t = entry.tuned;
+  if (!t) return base;
+  const ok = (v: number | null | undefined, scale: number): number | null => (typeof v === 'number' && v * scale >= 1 && v * scale <= 60 ? v * scale : null);
+  const cruise = ok(t.AIRSPEED_CRUISE, 1) ?? ok(t.WPNAV_SPEED, 0.01);
+  if (cruise === null) return base;
+  // RTL_SPEED 가 0 이면 기체는 임무 속도로 돌아온다
+  return { ...base, cruiseMs: cruise, returnSpeedMs: ok(t.RTL_SPEED, 0.01) ?? cruise };
 }
 
 /** 기종에 맞춘 복귀 배터리 계산 기준 */

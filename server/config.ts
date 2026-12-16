@@ -17,6 +17,10 @@ export interface ServerConfig {
   /** 공간분석 서버에 등록된 지역 이름 */
   terrainRegion: string;
   video: VideoConfig;
+  /** 접속해 들어갈 MAVLink TCP 주소들 (GCS_TCP=호스트:포트,호스트:포트) */
+  tcp: Array<{ host: string; port: number }>;
+  /** 비행 기록(.tlog) 폴더. 빈 문자열이면 남기지 않는다 */
+  tlogDir: string;
 }
 
 export type SimKind = 'quad' | 'hexa' | 'vtol';
@@ -37,7 +41,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): 
     udpBind: env.GCS_UDP_BIND || '0.0.0.0',
     gcsSysId: numberOr(env.GCS_SYSID, 255),
     sim: sim || env.GCS_SIM === '1',
-    simCount: Math.max(1, Math.min(10, Math.round(numberOr(env.GCS_SIM_COUNT, simCount)))),
+    simCount: Math.max(1, Math.min(30, Math.round(numberOr(env.GCS_SIM_COUNT, simCount)))),
     simTypes: ((): SimKind[] => {
       const list = (env.GCS_SIM_TYPES ?? 'quad,hexa,vtol').split(',').map((t) => t.trim())
         .filter((t): t is SimKind => t === 'quad' || t === 'hexa' || t === 'vtol');
@@ -46,6 +50,12 @@ export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): 
     terrainEngineUrl: (env.GCS_TERRAIN_ENGINE_URL ?? '').replace(/\/+$/, ''),
     terrainRegion: env.GCS_TERRAIN_REGION ?? '',
     video: loadVideoConfig(env),
+    tcp: (env.GCS_TCP ?? '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => {
+      const at = t.lastIndexOf(':');
+      return { host: at > 0 ? t.slice(0, at) : '127.0.0.1', port: Number(at >= 0 ? t.slice(at + 1) : t) };
+    }).filter((t) => t.port > 0 && t.port < 65536),
+    // 실기체·SITL 은 늘 기록한다. 내장 시뮬레이션만 돌릴 때는 디스크를 채우지 않게 끈다 (GCS_TLOG=1 로 켠다)
+    tlogDir: env.GCS_TLOG === '0' || ((sim || env.GCS_SIM === '1') && env.GCS_TLOG !== '1') ? '' : (env.GCS_TLOG_DIR || 'flightlogs'),
     simHome: {
       latDeg: numberOr(env.GCS_SIM_LAT, SIM_HOME.latDeg),
       lonDeg: numberOr(env.GCS_SIM_LON, SIM_HOME.lonDeg),

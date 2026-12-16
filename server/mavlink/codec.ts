@@ -126,6 +126,27 @@ export function encode(name: string, fields: Fields, sysId: number, compId: numb
 }
 
 /**
+ * 이어지는 바이트(TCP·시리얼)에서 온전한 프레임을 잘라 낸다. 아직 다 오지 않은 끝부분은 rest 로 돌려준다.
+ * CRC 는 보지 않는다 (decodeAll 이 본다).
+ */
+export function splitFrames(data: Uint8Array): { frames: Uint8Array[]; rest: Uint8Array } {
+  const frames: Uint8Array[] = [];
+  let i = 0;
+  while (i < data.length) {
+    const stx = data[i];
+    if (stx !== STX_V2 && stx !== STX_V1) { i++; continue; }
+    const v2 = stx === STX_V2;
+    const headerLen = v2 ? 10 : 6;
+    if (i + headerLen > data.length) break;
+    const total = headerLen + data[i + 1] + 2 + (v2 && (data[i + 2] & 0x01) !== 0 ? 13 : 0);
+    if (i + total > data.length) break;
+    frames.push(data.subarray(i, i + total));
+    i += total;
+  }
+  return { frames, rest: data.subarray(i) };
+}
+
+/**
  * 데이터그램 하나에서 패킷을 모두 꺼낸다 (v1·v2).
  * 정의에 없는 메시지와 CRC가 틀린 패킷은 건너뛴다.
  */

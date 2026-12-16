@@ -112,7 +112,40 @@ export type VehicleCommand =
   | { type: 'LAND' }
   | { type: 'GOTO'; latDeg: number; lonDeg: number; altRelM: number }
   /** 수동 조종: 속도 지령 (계속 보내야 유지되고, 끊기면 기체가 멈춘다). 응답을 기다리지 않는다 */
-  | { type: 'VELOCITY'; northMs: number; eastMs: number; upMs: number; yawRateDegS: number };
+  | { type: 'VELOCITY'; northMs: number; eastMs: number; upMs: number; yawRateDegS: number }
+  /** 카메라·기수가 이 지점을 계속 보게 한다 (ROI). altMslM 은 그 지점의 해발 높이 */
+  | { type: 'ROI'; latDeg: number; lonDeg: number; altMslM: number }
+  | { type: 'ROI_NONE' }
+  /** 비행 속도 변경 (m/s, 대지 속도) */
+  | { type: 'CHANGE_SPEED'; speedMs: number }
+  /** 지금 자리에서 고도만 바꾼다 (이륙 지점 기준 m) */
+  | { type: 'CHANGE_ALT'; altRelM: number }
+  /** 비상정지: 공중에서도 모터를 즉시 끈다. 기체는 추락한다 */
+  | { type: 'EMERGENCY_STOP' }
+  /** 착륙 중단 (고정익·VTOL 복행) */
+  | { type: 'GO_AROUND' }
+  /** VTOL 전환: 멀티콥터 ↔ 고정익 */
+  | { type: 'VTOL_TRANSITION'; to: 'mc' | 'fw' }
+  | { type: 'SET_SERVO'; channel: number; pwm: number }
+  | { type: 'SET_RELAY'; relay: number; on: boolean }
+  /** 그리퍼: release = 놓기(투하), 아니면 잡기 */
+  | { type: 'GRIPPER'; release: boolean }
+  /** 짐벌 각도: pitchDeg 는 아래가 음수 (-90 = 바로 아래), yawDeg 는 기수 기준 */
+  | { type: 'GIMBAL'; pitchDeg: number; yawDeg: number }
+  | { type: 'CAMERA_PHOTO' }
+  | { type: 'CAMERA_VIDEO'; on: boolean }
+  /** 카메라 줌 0~100 % */
+  | { type: 'CAMERA_ZOOM'; percent: number }
+  /** 임무의 이 항목(화면 순번, 0부터)부터 이어서 한다 */
+  | { type: 'SET_CURRENT'; index: number }
+  /** 모터 시험: 시동이 꺼져 있을 때만. motor 는 1부터 */
+  | { type: 'MOTOR_TEST'; motor: number; throttlePct: number; seconds: number }
+  /** 센서 보정 (기체를 움직이지 않는 것만: 자이로·기압·수평, 나침반은 기체 내장 보정 시작/취소) */
+  /** accel = 6면 가속도계 보정 시작 (기체가 놓을 자세를 차례로 알려 온다), accel-simple = 수평에 둔 채 한 번에, compass-start-auto = 끝나면 기체가 스스로 저장 */
+  | { type: 'CALIBRATE'; what: 'gyro' | 'baro' | 'level' | 'accel' | 'accel-simple' | 'compass-start' | 'compass-start-auto' | 'compass-accept' | 'compass-cancel' }
+  /** 6면 보정 중: 기체를 그 자세(1 수평 · 2 왼쪽 · 3 오른쪽 · 4 기수 아래 · 5 기수 위 · 6 뒤집기)로 놓았다고 알린다 */
+  | { type: 'ACCEL_POS'; position: number }
+  | { type: 'REBOOT' };
 
 export interface CommandResult {
   ok: boolean;
@@ -153,6 +186,16 @@ export interface VehicleInfo {
   home: HomePosition | null;
 }
 
+/** 보정 중에 기체가 알려 오는 것 (들어온 것만 채워진다) */
+export interface SetupLive {
+  /** 조종기 채널 값 (µs). 신호가 없으면 빈 배열 */
+  rc?: number[];
+  /** 6면 보정에서 기체가 요구하는 자세. 16777215 성공 · 16777216 실패 */
+  accelPos?: number;
+  /** 나침반 보정 진행 (나침반 번호별) */
+  mag?: { compass: number; pct: number; done: boolean; ok: boolean; fitness: number | null; autosaved: boolean };
+}
+
 /** 링크 서버 → 브라우저 이벤트 */
 export type LinkEvent =
   | { type: 'hello'; source: SourceInfo; vehicles: VehicleInfo[] }
@@ -161,6 +204,7 @@ export type LinkEvent =
   | { type: 'statustext'; sysId: number; status: StatusText }
   | { type: 'mission'; sysId: number; mission: Mission }
   | { type: 'traffic'; contact: TrafficContact }
+  | { type: 'setup'; sysId: number; live: SetupLive }
   | { type: 'detections'; result: DetectionResult }
   | { type: 'ping'; timeMs: number };
 

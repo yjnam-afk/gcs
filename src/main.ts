@@ -1,5 +1,6 @@
 import './styles/main.css';
 import { mountRenderPanel } from './panels/RenderPanel';
+import { mountTwinPanel } from './panels/TwinPanel';
 import { Session } from './app/session';
 import { unlockSoundOnFirstGesture } from './app/sound';
 import { TerrainService } from './cesium/terrain';
@@ -14,6 +15,10 @@ import type { PanelContext, PanelFactory } from './panels/Panel';
 import { mountSimPanel } from './panels/SimPanel';
 import { mountAirspacePanel } from './panels/AirspacePanel';
 import { mountSafetyPanel } from './panels/SafetyPanel';
+import { mountSetupPanel } from './panels/SetupPanel';
+import { mountSettingsMenu } from './panels/SettingsMenu';
+import { mountDock } from './panels/Dock';
+import { mountPalette } from './panels/Palette';
 import { mountManualControl } from './panels/ManualControl';
 import { createInstrumentPanel } from './panels/InstrumentPanel';
 import { createMessagePanel } from './panels/MessagePanel';
@@ -47,8 +52,18 @@ mountSimPanel(ctx, document.body);
 if (layout.main.panel === 'MapView' || layout.pip?.panel === 'MapView') {
   mountAirspacePanel(ctx, document.body);
   mountSafetyPanel(ctx, document.body);
+  mountSetupPanel(ctx, document.body);
   mountRenderPanel(ctx, document.body);
+  mountTwinPanel(ctx, document.body);
   mountManualControl(ctx, document.body);
+}
+// 한 번 맞춰 두는 것들은 「설정」 하나 뒤로 모은다 (위의 창들이 자기 단추를 만든 뒤에 불러야 한다)
+mountSettingsMenu(document.body);
+// 지도만 보이는 화면: 아래 한 줄에서 조작한다 (명령 창이 있는 주 창에서만)
+if (layout.main.panel === 'MapView' && layout.right?.some((ref) => ref.panel === 'CommandPanel')) {
+  mountDock(ctx, document.body);
+  window.addEventListener('gcs-national', (e) => ctx.store.update((st) => { st.national = (e as CustomEvent).detail; }));
+  mountPalette(ctx, document.body);
 }
 
 unlockSoundOnFirstGesture();

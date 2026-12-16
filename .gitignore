@@ -4,3 +4,5 @@ public/cesium/
 .env
 .env.local
 *.log
+dist-twin/
+flightlogs/

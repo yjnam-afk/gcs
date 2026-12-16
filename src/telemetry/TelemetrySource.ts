@@ -44,6 +44,10 @@ export interface TelemetrySource {
   injectSim(sysId: number, injection: SimInjection): Promise<CommandResult>;
   /** 기체 설정값을 이름으로 읽는다 */
   getParams(sysId: number, names: string[]): Promise<ParamResult>;
+  /** 여러 기체의 같은 설정값을 요청 하나로 */
+  getParamsMany(sysIds: number[], names: string[]): Promise<CommandResult & { vehicles?: Record<number, ParamResult> }>;
+  /** 기체 설정값 전부 */
+  listParams(sysId: number): Promise<ParamResult & { count?: number; missing?: number }>;
   /** 기체 설정값 하나를 바꾸고 기체가 돌려준 값을 받는다 */
   setParam(sysId: number, name: string, value: number): Promise<ParamResult>;
   /** 공간분석 서버 연동 상태 */

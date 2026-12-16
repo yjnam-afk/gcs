@@ -51,10 +51,13 @@ describe('자동 대응', () => {
       alert({ id: '1:terrain', active: false }),
       alert({ id: '1:link' }),
     ];
-    const r = stepAuto(EMPTY_AUTO_STATE, list, on, 0, none);
+    const r = stepAuto(EMPTY_AUTO_STATE, list, { ...on, kinds: { ...on.kinds, battery: false } }, 0, none);
     expect(r.state.pending).toEqual({});
-    const withBattery = stepAuto(EMPTY_AUTO_STATE, list, { ...on, kinds: { ...on.kinds, battery: true } }, 0, none);
+    // 배터리는 기본으로 켜져 있고, 전체 자동 대응을 꺼 두어도 따로 동작한다 (경고 단계의 복귀 권장 포함)
+    const withBattery = stepAuto(EMPTY_AUTO_STATE, list, on, 0, none);
     expect(Object.keys(withBattery.state.pending)).toEqual(['1:battery']);
+    const off = stepAuto(EMPTY_AUTO_STATE, [alert({ id: '1:battery', level: 'warning', command: { label: '복귀', command: { type: 'RTL' } } }), alert({ id: '1:fence' })], { ...on, enabled: false }, 0, none);
+    expect(Object.keys(off.state.pending)).toEqual(['1:battery']);
   });
 
   it('수동 조종 중이거나 연결이 끊긴 기체는 건너뛰고, 풀리면 처음부터 다시 센다', () => {
@@ -71,6 +74,18 @@ describe('자동 대응', () => {
     const r = stepAuto(EMPTY_AUTO_STATE, [hold, alert()], on, 0, none, new Set([1]));
     expect(Object.keys(r.state.pending)).toEqual(['1:fence']);
     expect(Object.keys(stepAuto(EMPTY_AUTO_STATE, [hold], on, 0, none).state.pending)).toEqual(['1:terrain']);
+  });
+
+  it('충돌은 자동 대응이 꺼져 있어도 1초 만에 피하고, 복귀 중에도 앞의 장애물은 피한다', () => {
+    const ahead = alert({ id: '1:terrain-ahead', command: { label: '일시 정지', command: { type: 'HOLD' } } });
+    let r = stepAuto(EMPTY_AUTO_STATE, [ahead], DEFAULT_AUTO_CONFIG, 0, none, new Set([1]));
+    expect(r.fire).toEqual([]);
+    r = stepAuto(r.state, [ahead], DEFAULT_AUTO_CONFIG, 1000, none, new Set([1]));
+    expect(r.fire.map((f) => [f.sysId, f.collision])).toEqual([[1, true]]);
+    // 경고 단계(아직 여유 있음)에서는 움직이지 않는다
+    expect(stepAuto(EMPTY_AUTO_STATE, [{ ...ahead, level: 'warning' }], DEFAULT_AUTO_CONFIG, 0, none).armed).toEqual([]);
+    // 꺼 두었으면 하지 않는다
+    expect(stepAuto(EMPTY_AUTO_STATE, [ahead], { ...DEFAULT_AUTO_CONFIG, kinds: { ...DEFAULT_AUTO_CONFIG.kinds, terrain: false } }, 0, none).armed).toEqual([]);
   });
 
   it('경고 종류를 가린다', () => {

@@ -22,6 +22,14 @@ function gcsLink(): Plugin {
       vite.middlewares.use((req, res, next) => {
         if (!server || !server.handle(req, res)) next();
       });
+      // 디지털 트윈 자료 (3D Tiles): 건물 생성기 등 화면 소스를 그대로 쓰므로 Vite 로 불러온다. 고치면 다음 요청부터 반영된다
+      vite.middlewares.use((req, res, next) => {
+        if (!req.url?.startsWith('/twin/')) return next();
+        vite.ssrLoadModule('/src/twin/server.ts').then(
+          (mod) => { if (!(mod as { handleTwin: (q: typeof req, s: typeof res) => boolean }).handleTwin(req, res)) next(); },
+          (err: unknown) => next(err as Error),
+        );
+      });
       vite.httpServer?.once('close', () => {
         server?.close();
         if (shared.__gcsLink === server) shared.__gcsLink = null;

@@ -3,7 +3,7 @@
  * 고도는 이륙 지점 기준 상대 고도로 올라가므로, 지형이 솟은 곳에서는 지면과의 여유가 줄어든다.
  * 그래서 올리기 전에 경로를 따라 지면 여유를 계산해 모자라면 막는다.
  */
-import { checkPath, sampleLeg, type AirspaceConfig } from '../core/airspace';
+import { checkPath, nationalBlocking, NATIONAL_LABEL, sampleLeg, type AirspaceConfig, type NationalZone } from '../core/airspace';
 import { distanceM, offsetM } from '../core/geo';
 import type { GeoPoint, HomePosition, Mission, MissionItem } from '../core/types';
 
@@ -93,7 +93,7 @@ export async function checkMission(
   home: HomePosition | null,
   sampleTerrain: TerrainSampler,
   terrainKnown: boolean,
-  airspace?: AirspaceConfig,
+  airspace?: AirspaceConfig, national?: NationalZone[],
 ): Promise<MissionCheck> {
   const problems: string[] = [];
   const notes: string[] = [];
@@ -166,6 +166,21 @@ export async function checkMission(
     const result = checkPath(samples, home, airspace);
     problems.push(...result.problems);
     notes.push(...result.notes);
+  }
+  if (national?.length && path.length >= 1) {
+    // 국가 공역: 경로가 금지·제한구역, 관제권을 지나면 승인이 필요하다고 알린다 (승인 여부는 알 수 없어 막지는 않는다)
+    const seen = new Map<string, NationalZone>();
+    const pts = home ? [home, ...path] : path;
+    for (let i = 0; i < pts.length; i++) {
+      const a = pts[Math.max(0, i - 1)];
+      const b = pts[i];
+      const n = Math.max(1, Math.ceil(distanceM(a, b) / 50));
+      for (let k = 0; k <= n; k++) {
+        const p = { latDeg: a.latDeg + (b.latDeg - a.latDeg) * (k / n), lonDeg: a.lonDeg + (b.lonDeg - a.lonDeg) * (k / n) };
+        for (const z of nationalBlocking(p, national)) seen.set(z.id, z);
+      }
+    }
+    for (const z of seen.values()) notes.push(`${NATIONAL_LABEL[z.kind]} ${z.name} 안을 지남 · 비행 승인 필요`);
   }
   const ageMin = (Date.now() - mission.createdAtMs) / 60000;
   if (ageMin > 30) notes.push(`${Math.round(ageMin)}분 전에 만든 임무. 지금 상황에 맞는지 확인`);

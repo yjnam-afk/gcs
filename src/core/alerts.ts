@@ -3,11 +3,13 @@
  * 등급은 세 가지: 비상(즉시 조치, 확인할 때까지 남음, 소리 반복) / 경고(곧 문제, 소리 한 번) / 주의(기록만).
  * 모든 경고는 원인과 할 일을 함께 담는다.
  */
+import { voltLimits, voltText, type BatteryLevel } from './battery';
 import type { GcsState, VehicleEntry } from './store';
 import { vehicleName } from './store';
 import { distanceM } from './geo';
 import { contactName, identify, proximity, TRAFFIC_EXPIRE_MS, type ProximityState } from './traffic';
-import { fenceState, zoneStates, ZONE_KIND_LABEL, type AirspaceConfig } from './airspace';
+import { fenceState, isApproved, nationalBlocking, NATIONAL_LABEL, zoneStates, ZONE_KIND_LABEL, type AirspaceConfig, type NationalZone } from './airspace';
+import { avoidCondition } from './avoid';
 import type { StatusSeverity, VehicleCommand } from './types';
 
 export type AlertLevel = 'emergency' | 'warning';
@@ -24,6 +26,8 @@ export interface AlertCondition {
   action: string;
   /** 바로 누를 수 있는 대응 명령 */
   command?: { label: string; command: VehicleCommand };
+  /** 여러 명령을 차례로 보내는 대응 (올라간 높이로 임무 이어가기) */
+  job?: { kind: 'resume-raised'; label: string; altRelM: number } | { kind: 'approve-zone'; label: string; zoneId: string; zoneName: string };
 }
 
 export interface Alert extends AlertCondition {
@@ -61,7 +65,17 @@ export const THRESHOLDS = {
   gpsMaxHdop: 2.5,
 } as const;
 
-function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: AirspaceConfig): AlertCondition[] {
+const shortTime = (sec: number): string => (sec < 60 ? `${Math.max(0, Math.round(sec))}초` : `${Math.floor(sec / 60)}분`);
+
+/** 배터리 등급: 전압으로 본다. 기체에 기준 전압이 없으면(0 또는 못 읽음) 기체가 알려 주는 잔량으로 대신한다 */
+export function batteryLevel(entry: VehicleEntry): BatteryLevel | null {
+  if (entry.batt?.level) return entry.batt.level;
+  const pct = entry.frame?.batteryPct ?? null;
+  if (pct === null) return null;
+  return pct < THRESHOLDS.batteryCriticalPct ? 'critical' : pct < THRESHOLDS.batteryLowPct ? 'low' : 'ok';
+}
+
+function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: AirspaceConfig, national: NationalZone[] = [], autoAvoid = false): AlertCondition[] {
   const out: AlertCondition[] = [];
   const f = entry.frame;
   const sysId = entry.info.sysId;
@@ -91,53 +105,62 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
   const landing = f.mode === 'LAND' || f.mode === 'RTL';
   const inAir = f.armed && f.altRelM > 1;
 
-  // 배터리: 퍼센트보다 "지금 돌아올 수 있는가"가 먼저
-  if (f.batteryPct !== null) {
-    const pct = Math.round(f.batteryPct);
+  // 배터리: "지금 돌아올 수 있는가"가 먼저, 그다음은 전압 (기체에 들어 있는 기준과 견준다)
+  {
+    const level = batteryLevel(entry);
+    const { low, critical } = voltLimits(entry.tuned);
+    const volts = voltText(f.batteryV);
+    const against = (limit: number | null): string => (limit === null ? volts : `${volts} (기준 ${limit.toFixed(1)} V)`);
+    const minutes = entry.ret ? `복귀에 ${shortTime(entry.ret.needS)} 필요 · ${shortTime(entry.ret.leftS)} 남음` : '';
     if (inAir && entry.ret?.status === 'insufficient') {
       out.push({
         id: id('battery'), level: 'emergency', sysId,
         title: `${name} 복귀 배터리 부족`,
-        detail: `잔량 ${pct}% · 복귀에 ${Math.ceil(entry.ret.requiredPct)}% 필요`,
+        detail: `${volts} · ${minutes}`,
         action: '이륙 지점까지 못 갈 수 있음. 가까운 안전 지점에 착륙',
         command: f.mode === 'LAND' ? undefined : { label: '즉시 착륙', command: { type: 'LAND' } },
       });
-    } else if (inAir && f.batteryPct < THRESHOLDS.batteryCriticalPct) {
+    } else if (inAir && level === 'critical') {
       out.push({
         id: id('battery'), level: 'emergency', sysId,
         title: `${name} 배터리 위험`,
-        detail: `잔량 ${pct}% · ${f.batteryV.toFixed(1)} V`,
+        detail: against(critical),
         action: '즉시 착륙',
         command: f.mode === 'LAND' ? undefined : { label: '즉시 착륙', command: { type: 'LAND' } },
       });
-    } else if (inAir && (f.batteryPct < THRESHOLDS.batteryLowPct || entry.ret?.status === 'return-now')) {
-      const need = entry.ret ? ` · 복귀에 ${Math.ceil(entry.ret.requiredPct)}% 필요` : '';
+    } else if (inAir && (level === 'low' || entry.ret?.status === 'return-now')) {
       out.push({
         id: id('battery'), level: 'warning', sysId,
         title: `${name} 배터리 낮음`,
-        detail: `잔량 ${pct}%${need}`,
+        detail: [level === 'low' ? against(low) : volts, minutes].filter(Boolean).join(' · '),
         action: landing ? '복귀·착륙 진행 중' : '지금 복귀 권장',
         command: landing ? undefined : { label: '복귀', command: { type: 'RTL' } },
       });
-    } else if (!inAir && f.batteryPct < THRESHOLDS.batteryLowPct) {
+    } else if (!inAir && level !== null && level !== 'ok') {
       out.push({
         id: id('battery'), level: 'warning', sysId,
         title: `${name} 배터리 낮음`,
-        detail: `잔량 ${pct}% · ${f.batteryV.toFixed(1)} V`,
+        detail: against(low),
         action: '이륙 전 배터리 교체',
       });
     }
   }
 
+  // 자동 회피가 한 일의 보고. 피하는 동안에는 같은 원인의 "충돌 예상" 경고를 또 띄우지 않는다
+  const avoiding = entry.avoid?.state === 'holding' || entry.avoid?.state === 'climbing';
+  if (entry.avoid) out.push(avoidCondition(sysId, name, entry.avoid));
+
   // 지면 근접 (이착륙 구간 제외)
   const nearHome = entry.homeDistanceM !== null && entry.homeDistanceM < THRESHOLDS.aglIgnoreHomeRadiusM;
-  if (inAir && f.altAglM !== null && !nearHome && f.mode !== 'LAND') {
+  // 임무의 착륙 항목으로 내려오는 중이면 지면이 가까운 것이 당연하다 (여기서 자동으로 올라가면 착륙을 못 한다)
+  const landingItem = f.mode === 'AUTO' && entry.mission?.items[f.missionSeq]?.kind === 'LAND';
+  if (inAir && f.altAglM !== null && !nearHome && f.mode !== 'LAND' && !landingItem && !avoiding) {
     if (f.altAglM < THRESHOLDS.aglEmergencyM) {
       out.push({
         id: id('terrain'), level: 'emergency', sysId,
         title: `${name} 지면 근접`,
         detail: `지면까지 ${Math.max(0, f.altAglM).toFixed(0)} m`,
-        action: '일시 정지 후 고도 올리기',
+        action: autoAvoid ? '자동으로 멈추고 고도를 올림' : '일시 정지 후 고도 올리기',
         command: { label: '일시 정지', command: { type: 'HOLD' } },
       });
     } else if (f.altAglM < THRESHOLDS.aglWarningM) {
@@ -145,22 +168,22 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
         id: id('terrain'), level: 'warning', sysId,
         title: `${name} 지면 가까움`,
         detail: `지면까지 ${f.altAglM.toFixed(0)} m`,
-        action: '경로의 지형 높이 확인',
+        action: '경로의 지형·건물 높이 확인',
       });
     }
   }
 
   // 진행 방향 앞의 지형: 지금은 높이가 충분해도 이대로 가면 부딪히는 경우
   const ahead = entry.terrainAhead;
-  if (inAir && ahead && f.mode !== 'LAND' && ahead.clearanceM < THRESHOLDS.aheadWarningM) {
+  if (inAir && ahead && f.mode !== 'LAND' && !landingItem && !avoiding && ahead.clearanceM < THRESHOLDS.aheadWarningM) {
     const hit = ahead.clearanceM < THRESHOLDS.aheadEmergencyM;
     out.push({
       id: id('terrain-ahead'), level: hit ? 'emergency' : 'warning', sysId,
-      title: hit ? `${name} 전방 지형 충돌 예상` : `${name} 전방 지형 가까움`,
+      title: hit ? `${name} 전방 지형·건물 충돌 예상` : `${name} 전방 지형·건물 가까움`,
       detail: hit
         ? `약 ${Math.round(ahead.inS)}초 뒤 지면 여유 ${Math.round(ahead.clearanceM)} m (지금 높이·방향 유지 시)`
         : `약 ${Math.round(ahead.inS)}초 뒤 지면 여유 ${Math.round(ahead.clearanceM)} m`,
-      action: hit ? '즉시 멈추고 고도 올리기' : '고도를 올리거나 경로 바꾸기',
+      action: hit ? (autoAvoid ? '자동으로 멈추고 고도를 올림' : '즉시 멈추고 고도 올리기') : '고도를 올리거나 경로 바꾸기',
       command: { label: '일시 정지', command: { type: 'HOLD' } },
     });
   }
@@ -186,6 +209,18 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
         detail: `경계까지 수평 ${Math.round(fence.edgeM)} m · 높이 상한까지 ${Math.round(fence.ceilingM)} m`,
         action: '멈추거나 방향 바꾸기',
         command: { label: '일시 정지', command: { type: 'HOLD' } },
+      });
+    }
+    // 국가 공역: 법으로 정해진 금지·제한구역, 관제권 안에 떠 있으면 알린다
+    const legal = f.armed && f.altRelM > 1 ? nationalBlocking(f, national).filter((z) => !isApproved(airspace, z.id)) : [];
+    if (legal.length) {
+      const z = legal.find((x) => x.kind === 'prohibited') ?? legal[0];
+      out.push({
+        id: id('national'), level: 'warning', sysId,
+        title: `${name} ${NATIONAL_LABEL[z.kind]} 안`,
+        detail: `국가 지정 ${z.name}${z.upper ? ` · ${z.lower || 'SFC'} ~ ${z.upper}` : ''} (지오펜스와 별개)`,
+        action: '비행 승인이 없으면 구역 밖으로',
+        job: { kind: 'approve-zone', label: '승인 받음', zoneId: z.id, zoneName: `${NATIONAL_LABEL[z.kind]} ${z.name}` },
       });
     }
     const zones = zoneStates(f, f.altRelM, airspace.zones);
@@ -249,7 +284,7 @@ export function evaluateConditions(state: GcsState, nowMs: number): AlertConditi
     return out;
   }
   const entries = Object.values(state.vehicles);
-  for (const entry of entries) out.push(...vehicleConditions(entry, nowMs, state.airspace));
+  for (const entry of entries) out.push(...vehicleConditions(entry, nowMs, state.airspace, state.national, state.auto.config.kinds.terrain));
 
   // 여러 대일 때: 날고 있는 기체끼리 가까워지면 알린다
   const flying = entries.filter((e) => e.frame && e.link !== 'lost' && e.frame.armed && e.frame.altRelM > 1);
@@ -262,13 +297,21 @@ export function evaluateConditions(state: GcsState, nowMs: number): AlertConditi
       const within = (limit: { horizontal: number; vertical: number }): boolean => horizontal < limit.horizontal && vertical < limit.vertical;
       if (!within(THRESHOLDS.separationWarnM)) continue;
       const hit = within(THRESHOLDS.separationEmergencyM);
+      // 나란히 서서 제자리에서 오르내리는 중(군집 동시 이착륙)이면 서로 다가가는 것이 아니므로 「근접」 경고는 내지 않는다.
+      // 아주 가까운 「충돌 위험」은 그대로 알린다.
+      if (!hit && a.groundSpeedMs < 1 && b.groundSpeedMs < 1) continue;
       const [low, high] = a.sysId < b.sysId ? [a, b] : [b, a];
+      // 비키는 쪽은 더 높이 있는 기체: 아래 기체가 올라가면 위 기체에 다가간다. 높이가 같으면 번호가 큰 쪽
+      const mover = Math.abs(low.altMslM - high.altMslM) < 0.3 ? high : low.altMslM > high.altMslM ? low : high;
+      // 둘 다 제자리에 떠 있으면(동시 이착륙) 서로 다가가는 것이 아니므로 자동으로 움직이지 않는다
+      const still = a.groundSpeedMs < 1 && b.groundSpeedMs < 1;
+      if (state.vehicles[mover.sysId]?.avoid && ['holding', 'climbing'].includes(state.vehicles[mover.sysId].avoid!.state)) continue;
       out.push({
-        id: `sep:${low.sysId}-${high.sysId}`, level: hit ? 'emergency' : 'warning', sysId: high.sysId,
+        id: `sep:${low.sysId}-${high.sysId}`, level: hit ? 'emergency' : 'warning', sysId: mover.sysId,
         title: `${vehicleName(low.sysId)} · ${vehicleName(high.sysId)} ${hit ? '충돌 위험' : '근접'}`,
         detail: `수평 ${Math.round(horizontal)} m · 높이 차 ${Math.round(vertical)} m`,
-        action: '한 대를 멈추고 높이를 다르게 하기',
-        command: { label: `${vehicleName(high.sysId)} 일시 정지`, command: { type: 'HOLD' } },
+        action: still || !state.auto.config.kinds.separation ? '한 대를 멈추고 높이를 다르게 하기' : `${vehicleName(mover.sysId)} 자동으로 멈추고 고도를 올림`,
+        ...(still ? {} : { command: { label: `${vehicleName(mover.sysId)} 일시 정지`, command: { type: 'HOLD' as const } } }),
       });
     }
   }

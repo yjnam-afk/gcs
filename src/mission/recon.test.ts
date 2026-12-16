@@ -64,3 +64,27 @@ describe('정찰 임무 생성', () => {
     expect(once.items.some((i) => i.kind === 'JUMP')).toBe(false);
   });
 });
+
+import { buildRoadRecon, resamplePath } from './recon';
+import { distanceM as dist } from '../core/geo';
+
+describe('도로 정찰', () => {
+  const a = { latDeg: 37.5, lonDeg: 127.0 };
+  const b = { latDeg: 37.5, lonDeg: 127.005 }; // 약 441 m 동쪽
+  it('긴 구간을 60 m 이하 간격으로 다시 찍고 양 끝은 그대로 둔다', () => {
+    const pts = resamplePath([a, b], 60);
+    expect(pts[0]).toEqual(a);
+    expect(pts[pts.length - 1]).toEqual(b);
+    for (let i = 1; i < pts.length; i += 1) expect(dist(pts[i - 1], pts[i])).toBeLessThanOrEqual(60.5);
+  });
+  it('이륙 지점에서 가까운 끝부터 들어가고, 왕복이면 그 끝으로 돌아온 뒤 복귀한다', async () => {
+    const home = { latDeg: 37.5, lonDeg: 127.0052, altMslM: 20 };
+    const mission = await buildRoadRecon(home, { name: '시험로', points: [a, b] }, { heightM: 50, roundTrip: true }, 8, async (pts) => pts.map(() => 0));
+    const way = mission.items.filter((it) => it.kind !== 'RTL' && it.kind !== 'TAKEOFF');
+    expect(dist(way[0], b)).toBeLessThan(1);
+    expect(dist(way[way.length - 1], b)).toBeLessThan(1);
+    expect(way.some((it) => dist(it, a) < 1)).toBe(true);
+    expect(mission.items[mission.items.length - 1].kind).toBe('RTL');
+    expect(mission.name).toContain('시험로');
+  });
+});

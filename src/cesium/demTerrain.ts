@@ -1,4 +1,4 @@
-import { Credit, CustomHeightmapTerrainProvider, WebMercatorTilingScheme, type TerrainProvider } from 'cesium';
+import { Credit, CustomHeightmapTerrainProvider, HeightmapTerrainData, WebMercatorTilingScheme, type TerrainProvider } from 'cesium';
 import { ancestorWindow, sampleTile, terrariumHeightM, tilePosition, tileUrl } from '../core/terrarium';
 
 interface DemTile {
@@ -107,13 +107,29 @@ export class DemSource {
   }
 }
 
+/**
+ * 엔진은 지형 조각의 입체 만들기를 한 번에 5개까지만 맡기고, 나머지는 다음 장면에 다시 묻는다.
+ * 장면마다 몇 조각씩만 나아가 지도를 옮길 때마다 5~10초가 걸렸다 → 한꺼번에 맡긴다 (일은 별도 실행줄이 하므로 화면은 막히지 않는다)
+ */
+function buildAllAtOnce(): void {
+  type Mesh = { createMesh: (o: { throttle?: boolean }) => unknown };
+  const proto = HeightmapTerrainData.prototype as unknown as Mesh;
+  const own = proto.createMesh;
+  proto.createMesh = function (o) { return own.call(this, { ...o, throttle: false }); };
+}
+
 /** DEM 타일을 3D 지형으로 보여주는 공급자 */
 export function createDemTerrainProvider(source: DemSource): TerrainProvider {
-  return new CustomHeightmapTerrainProvider({
+  if (new URLSearchParams(window.location.search).get('mesh5') !== '1') buildAllAtOnce();
+  const provider = new CustomHeightmapTerrainProvider({
     width: GRID,
     height: GRID,
     tilingScheme: new WebMercatorTilingScheme(),
     credit: new Credit('사내 DEM'),
     callback: (x, y, level) => source.grid(x, y, level),
   });
+  // 어느 단계든 높이를 만들어 줄 수 있다(없는 단계는 위 단계를 늘려 쓴다)고 엔진에 알린다.
+  // 엔진 기본값은 '모름'이라, 한 단계를 다 받아야 다음 단계로 내려갔다: 0단계에서 18단계까지 차례로 기다리느라 첫 화면의 바닥이 10초 넘게 늦었다
+  provider.getTileDataAvailable = () => true;
+  return provider;
 }

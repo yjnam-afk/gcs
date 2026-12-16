@@ -23,10 +23,10 @@ interface Card {
 
 export function createMessagePanel(ctx: PanelContext): Panel {
   const el = h('div', 'panel card message-panel');
-  const header = h('div', 'card-title', '메시지 · 경고');
+  const header = h('div', 'card-title', '알림');
   const count = h('span', 'card-title-value');
   // 자동 대응: 켜져 있는지 늘 보이게 제목 줄에 둔다. 누르면 설정이 펼쳐진다
-  const autoButton = h('button', 'auto-toggle', '자동 대응 꺼짐');
+  const autoButton = h('button', 'auto-toggle', '자동 꺼짐');
   autoButton.title = '비상 경고의 대응 명령을, 정한 시간 안에 손쓰지 않으면 GCS 가 대신 보냅니다';
   const right = h('span', 'card-title-right');
   right.append(autoButton, count);
@@ -105,9 +105,12 @@ export function createMessagePanel(ctx: PanelContext): Panel {
     return card;
   }
 
+  /** 초점을 한 번 옮겨 준 비상 경고 (다시 빼앗지 않는다) */
+  const suggested = new Set<string>();
+
   function render(): void {
     const { alerts, log, auto } = ctx.store.state;
-    setText(autoButton, auto.config.enabled ? `자동 대응 켬 · ${auto.config.delayS}초` : '자동 대응 꺼짐');
+    setText(autoButton, auto.config.enabled ? `자동 ${auto.config.delayS}초` : '자동 꺼짐');
     autoButton.classList.toggle('on', auto.config.enabled);
     autoOn.checked = auto.config.enabled;
     if (document.activeElement !== delay) delay.value = String(auto.config.delayS);
@@ -134,12 +137,24 @@ export function createMessagePanel(ctx: PanelContext): Panel {
       card.autoRow.classList.toggle('visible', !!waiting);
       if (waiting) setText(card.autoText, `${Math.max(0, Math.ceil((waiting.dueMs - performance.now()) / 1000))}초 뒤 자동 실행: ${waiting.label}`);
       if (!card.root.isConnected) alertList.append(card.root);
-      if (alert.level === 'emergency' && !alert.acked) emergencyOpen = true;
+      // 새 비상 경고: 할 일 버튼(복귀 등)에 초점을 옮겨 Enter 한 번으로 대응하게 한다.
+      // 글을 쓰는 중이거나 확인 단계가 열려 있으면 빼앗지 않는다. 명령은 보내지 않는다
+      if (alert.level === 'emergency' && !alert.acked && alert.active && card.command && !suggested.has(alert.id)) {
+        suggested.add(alert.id);
+        const busy = document.activeElement?.closest('input, select, textarea, .command-confirm');
+        if (!busy) {
+          card.commandButton.classList.add('suggested');
+          card.commandButton.focus({ preventScroll: false });
+        }
+      }
+      if (alert.acked || !alert.active) card.commandButton.classList.remove('suggested');
+      if (alert.level === 'emergency' && alert.active && !alert.acked) emergencyOpen = true; // 끝난 비상은 카드만 남기고 화면 테두리는 끈다
     });
     for (const [id, card] of cards) {
       if (!seen.has(id)) {
         card.root.remove();
         cards.delete(id);
+        suggested.delete(id);
       }
     }
     document.body.classList.toggle('emergency-open', emergencyOpen);

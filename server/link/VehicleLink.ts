@@ -6,6 +6,9 @@
  * 화면과는 LinkEvent / command() / uploadMission() 으로만 이어진다.
  */
 import dgram from 'node:dgram';
+import net from 'node:net';
+import { createWriteStream, existsSync, mkdirSync, readdirSync, statSync, type WriteStream } from 'node:fs';
+import { join } from 'node:path';
 import { EventEmitter } from 'node:events';
 import type {
   CommandResult,
@@ -19,7 +22,7 @@ import type {
   TelemetryFrame,
   VehicleCommand,
   VehicleInfo, ParamResult, TrafficContact } from '../../src/core/types.ts';
-import { decodeAll, encode, type Fields, type MavPacket } from '../mavlink/codec.ts';
+import { decodeAll, encode, splitFrames, type Fields, type MavPacket } from '../mavlink/codec.ts';
 import { MAV } from '../mavlink/defs.ts';
 import { autopilotName, modeName, modeNumber, vehicleTypeName } from './modes.ts';
 
@@ -30,11 +33,17 @@ export interface LinkOptions {
   simulated: boolean;
   video?: boolean;
   detector?: boolean;
+  /** UDP 말고 이쪽에서 접속해 들어갈 MAVLink TCP 주소 (SITL tcp:5760, 텔레메트리 브리지 등) */
+  tcp?: Array<{ host: string; port: number }>;
+  /** 주고받은 MAVLink 를 그대로 남길 폴더 (.tlog — Mission Planner·QGroundControl·MAVExplorer 로 열 수 있다). 없으면 남기지 않는다 */
+  tlogDir?: string;
 }
 
 interface Remote {
   address: string;
   port: number;
+  /** TCP 로 이어진 기체면 그 소켓 */
+  tcp?: net.Socket;
 }
 
 interface Vehicle {
@@ -80,6 +89,7 @@ interface Vehicle {
   lossPct: number;
   lastStatusText: { timeMs: number; text: string } | null;
   missionBusy: boolean;
+  rcKey: string;
 }
 
 interface Waiter {
@@ -127,6 +137,10 @@ export class VehicleLink extends EventEmitter {
   private waiters: Waiter[] = [];
   private txSeq = 0;
   private timers: NodeJS.Timeout[] = [];
+  private tcpSockets = new Set<net.Socket>();
+  private stopped = false;
+  private tlog: WriteStream | null = null;
+  private tlogName = '';
 
   constructor(options: LinkOptions) {
     super();
@@ -135,7 +149,7 @@ export class VehicleLink extends EventEmitter {
 
   get source(): SourceInfo {
     return {
-      label: `MAVLink UDP ${this.options.udpPort}`,
+      label: `MAVLink UDP ${this.options.udpPort}${this.options.tcp?.length ? ` · TCP ${this.options.tcp.map((t) => `${t.host}:${t.port}`).join(', ')}` : ''}`,
       simulated: this.options.simulated,
       gcsSysId: this.options.gcsSysId,
       video: this.options.video ?? false,
@@ -166,6 +180,7 @@ export class VehicleLink extends EventEmitter {
         this.timers.push(setInterval(() => this.sendGcsHeartbeat(), 1000));
         this.timers.push(setInterval(() => this.emitFrames(), 50));
         this.timers.push(setInterval(() => this.updateLoss(), 2000));
+        for (const t of this.options.tcp ?? []) this.connectTcp(t.host, t.port);
         resolve();
       });
     });
@@ -181,11 +196,88 @@ export class VehicleLink extends EventEmitter {
     this.waiters = [];
     this.socket?.close();
     this.socket = null;
+    this.stopped = true;
+    for (const s of this.tcpSockets) s.destroy();
+    this.tcpSockets.clear();
+    this.tlog?.end();
+    this.tlog = null;
+  }
+
+  /** TCP 로 기체 쪽에 접속한다. 끊기면 3초 뒤 다시 건다 */
+  private connectTcp(host: string, port: number): void {
+    if (this.stopped) return;
+    const sock = net.connect({ host, port });
+    sock.setNoDelay(true);
+    this.tcpSockets.add(sock);
+    let rest: Uint8Array = new Uint8Array(0);
+    let up = false;
+    sock.on('connect', () => { up = true; console.log(`[link] TCP ${host}:${port} 연결됨`); });
+    sock.on('data', (chunk: Buffer) => {
+      const joined = new Uint8Array(rest.length + chunk.length);
+      joined.set(rest, 0);
+      joined.set(chunk, rest.length);
+      const cut = splitFrames(joined);
+      // 잡음이 프레임 머리처럼 보여 끝없이 쌓이는 일이 없게 한다 (가장 긴 프레임은 280바이트)
+      rest = cut.rest.length > 600 ? cut.rest.subarray(1) : cut.rest;
+      for (const frame of cut.frames) {
+        this.record(frame);
+        for (const p of decodeAll(frame)) {
+          if (p.sysId === this.options.gcsSysId) continue;
+          this.onPacket(p, { address: host, port, tcp: sock });
+        }
+      }
+    });
+    sock.on('error', (err) => { if (up) console.error(`[link] TCP ${host}:${port} 오류: ${err.message}`); });
+    sock.on('close', () => {
+      this.tcpSockets.delete(sock);
+      if (up) console.log(`[link] TCP ${host}:${port} 끊김 · 다시 연결 시도`);
+      if (!this.stopped) setTimeout(() => this.connectTcp(host, port), 3000).unref();
+    });
+  }
+
+  // ───────────────────────── 기록 (tlog) ─────────────────────────
+
+  /** 프레임 하나를 기록 파일에 남긴다: 8바이트 시각(1970년부터 마이크로초, 큰 끝) + 프레임 그대로 */
+  private record(frame: Uint8Array): void {
+    if (!this.tlog) return;
+    const head = Buffer.alloc(8);
+    head.writeBigUInt64BE(BigInt(Date.now()) * 1000n);
+    this.tlog.write(head);
+    this.tlog.write(frame);
+  }
+
+  /** 첫 기체가 붙을 때 기록 파일을 연다 (기체가 없으면 빈 파일을 만들지 않는다) */
+  private openTlog(): void {
+    const dir = this.options.tlogDir;
+    if (!dir || this.tlog) return;
+    try {
+      if (!existsSync(dir)) mkdirSync(dir, { recursive: true });
+      const d = new Date();
+      const two = (n: number): string => String(n).padStart(2, '0');
+      this.tlogName = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}.tlog`;
+      this.tlog = createWriteStream(join(dir, this.tlogName), { flags: 'a' });
+      this.tlog.on('error', (err) => { console.error('[link] 비행 기록을 쓰지 못함:', err.message); this.tlog = null; });
+      console.log(`[link] 비행 기록: ${join(dir, this.tlogName)}`);
+    } catch (err) {
+      console.error('[link] 비행 기록 폴더를 만들지 못함:', (err as Error).message);
+    }
+  }
+
+  /** 남아 있는 기록 파일 목록 (새것부터) */
+  logs(): { recording: string | null; dir: string | null; files: Array<{ name: string; bytes: number; modifiedMs: number }> } {
+    const dir = this.options.tlogDir ?? null;
+    if (!dir || !existsSync(dir)) return { recording: null, dir, files: [] };
+    const files = readdirSync(dir).filter((n) => /^[\w.-]+\.tlog$/.test(n)).map((name) => {
+      const s = statSync(join(dir, name));
+      return { name, bytes: s.size, modifiedMs: s.mtimeMs };
+    }).sort((a, b) => b.modifiedMs - a.modifiedMs);
+    return { recording: this.tlog ? this.tlogName : null, dir, files };
   }
 
   // ───────────────────────── 수신 ─────────────────────────
 
   private onDatagram(data: Buffer, rinfo: dgram.RemoteInfo): void {
+    if (this.tlog) for (const frame of splitFrames(data).frames) this.record(frame);
     for (const p of decodeAll(data)) {
       if (p.sysId === this.options.gcsSysId) continue;
       this.onPacket(p, { address: rinfo.address, port: rinfo.port });
@@ -207,6 +299,7 @@ export class VehicleLink extends EventEmitter {
       this.countLoss(v, p.seq);
     }
     this.apply(v, p);
+    for (const tap of this.taps) tap(p);
     for (let i = this.waiters.length - 1; i >= 0; i--) {
       const w = this.waiters[i];
       if (w.sysId === p.sysId && w.test(p)) {
@@ -229,9 +322,10 @@ export class VehicleLink extends EventEmitter {
       missionSeq: -1, home: null, homeFromVehicle: false, mission: null,
       missionSeqOffset: autopilot === MAV.AUTOPILOT.ARDUPILOTMEGA ? 1 : 0,
       dirty: false, frameSeq: 0, lastRxSeq: -1, rxCount: 0, rxLost: 0, lossPct: 0,
-      lastStatusText: null, missionBusy: false,
+      lastStatusText: null, missionBusy: false, rcKey: '',
     };
     this.vehicles.set(v.sysId, v);
+    this.openTlog();
     console.log(`[link] 기체 ${v.sysId} 연결 (${autopilotName(autopilot)}, ${vehicleTypeName(v.type)}) ← ${remote.address}:${remote.port}`);
     this.emitEvent({ type: 'vehicle', vehicle: this.info(v) });
     void this.onVehicleConnected(v);
@@ -247,6 +341,7 @@ export class VehicleLink extends EventEmitter {
       [1, 500_000], // SYS_STATUS 2 Hz
       [24, 500_000], // GPS_RAW_INT 2 Hz
       [42, 1_000_000], // MISSION_CURRENT 1 Hz
+      [65, 200_000], // RC_CHANNELS 5 Hz (조종기 보정 · 입력 확인)
     ];
     for (const [msgId, us] of intervals) {
       this.sendTo(v, 'COMMAND_LONG', {
@@ -299,6 +394,26 @@ export class VehicleLink extends EventEmitter {
         v.type = num(f, 'type');
         if (v.armed && !wasArmed) this.requestHome(v);
         v.dirty = true;
+        break;
+      }
+      case 'RC_CHANNELS': {
+        const count = Math.min(18, num(f, 'chancount'));
+        const rc = (f.chan_raw as number[]).slice(0, count);
+        const key = rc.join(',');
+        // 값이 그대로면 보내지 않는다 (가만히 둔 조종기로 화면 쪽 통신을 채우지 않게)
+        if (key !== v.rcKey) { v.rcKey = key; this.emitEvent({ type: 'setup', sysId: v.sysId, live: { rc } }); }
+        break;
+      }
+      case 'COMMAND_LONG':
+        // 6면 보정: 기체가 다음에 놓을 자세를 알려 온다
+        if (num(f, 'command') === MAV.CMD.ACCELCAL_VEHICLE_POS) this.emitEvent({ type: 'setup', sysId: v.sysId, live: { accelPos: Math.round(num(f, 'param1')) } });
+        break;
+      case 'MAG_CAL_PROGRESS':
+        this.emitEvent({ type: 'setup', sysId: v.sysId, live: { mag: { compass: num(f, 'compass_id'), pct: num(f, 'completion_pct'), done: false, ok: false, fitness: null, autosaved: false } } });
+        break;
+      case 'MAG_CAL_REPORT': {
+        const status = num(f, 'cal_status'); // 4 = 성공, 5 이상 = 실패
+        this.emitEvent({ type: 'setup', sysId: v.sysId, live: { mag: { compass: num(f, 'compass_id'), pct: 100, done: true, ok: status === 4, fitness: num(f, 'fitness'), autosaved: num(f, 'autosaved') === 1 } } });
         break;
       }
       case 'GLOBAL_POSITION_INT':
@@ -423,7 +538,9 @@ export class VehicleLink extends EventEmitter {
   private sendTo(v: Vehicle, name: string, fields: Fields): void {
     if (!this.socket) return;
     const bytes = encode(name, fields, this.options.gcsSysId, MAV.COMP.MISSIONPLANNER, this.txSeq++);
-    this.socket.send(bytes, v.remote.port, v.remote.address);
+    this.record(bytes);
+    if (v.remote.tcp) { if (!v.remote.tcp.destroyed) v.remote.tcp.write(bytes); }
+    else this.socket.send(bytes, v.remote.port, v.remote.address);
   }
 
   private sendGcsHeartbeat(): void {
@@ -434,6 +551,9 @@ export class VehicleLink extends EventEmitter {
       });
     }
   }
+
+  /** 들어오는 패킷을 모두 지켜보는 임시 청취자 (전체 설정값 받기처럼 여러 개가 몰려오는 응답에 쓴다) */
+  private taps = new Set<(p: MavPacket) => void>();
 
   private waitFor(sysId: number, test: (p: MavPacket) => boolean, timeoutMs: number): Promise<MavPacket | null> {
     return new Promise((resolve) => {
@@ -586,6 +706,101 @@ export class VehicleLink extends EventEmitter {
         });
         return { ok: true };
       }
+      case 'ROI': {
+        const ack = this.waitFor(v.sysId, (p) => p.name === 'COMMAND_ACK' && num(p.fields, 'command') === MAV.CMD.DO_SET_ROI_LOCATION, 1500);
+        this.sendTo(v, 'COMMAND_INT', {
+          target_system: v.sysId, target_component: v.compId, command: MAV.CMD.DO_SET_ROI_LOCATION,
+          frame: MAV.FRAME.GLOBAL, param1: 0, param2: 0, param3: 0, param4: 0,
+          x: Math.round(cmd.latDeg * 1e7), y: Math.round(cmd.lonDeg * 1e7), z: cmd.altMslM,
+        });
+        const p = await ack;
+        return this.toResult(v, '관심 지점(ROI)', p ? num(p.fields, 'result') : null, sent);
+      }
+      case 'ROI_NONE':
+        return this.toResult(v, 'ROI 해제', await this.commandLong(v, MAV.CMD.DO_SET_ROI_NONE, []), sent);
+      case 'CHANGE_SPEED': {
+        if (!(cmd.speedMs > 0 && cmd.speedMs <= 60)) return { ok: false, message: '속도 변경: 0~60 m/s 로 넣으세요' };
+        // param1 1 = 대지 속도, param3 -1 = 스로틀은 그대로
+        return this.toResult(v, '속도 변경', await this.commandLong(v, MAV.CMD.DO_CHANGE_SPEED, [1, cmd.speedMs, -1]), sent);
+      }
+      case 'CHANGE_ALT': {
+        if (!inAir) return { ok: false, message: '고도 변경: 비행 중이 아님' };
+        if (!v.hasPos) return { ok: false, message: '고도 변경: 기체 위치를 아직 모름' };
+        return this.command(sysId, { type: 'GOTO', latDeg: v.latDeg, lonDeg: v.lonDeg, altRelM: cmd.altRelM });
+      }
+      case 'EMERGENCY_STOP':
+        // 21196 = 공중에서도 강제로 시동을 끈다
+        return this.toResult(v, '비상정지', await this.commandLong(v, MAV.CMD.COMPONENT_ARM_DISARM, [0, 21196]), sent);
+      case 'GO_AROUND':
+        return this.toResult(v, '착륙 중단', await this.commandLong(v, MAV.CMD.DO_GO_AROUND, []), sent);
+      case 'VTOL_TRANSITION':
+        // 3 = 멀티콥터, 4 = 고정익
+        return this.toResult(v, cmd.to === 'fw' ? '고정익 전환' : '멀티콥터 전환', await this.commandLong(v, MAV.CMD.DO_VTOL_TRANSITION, [cmd.to === 'fw' ? 4 : 3]), sent);
+      case 'SET_SERVO':
+        if (!(cmd.channel >= 1 && cmd.channel <= 32 && cmd.pwm >= 500 && cmd.pwm <= 2500)) return { ok: false, message: '서보: 채널 1~32, PWM 500~2500' };
+        return this.toResult(v, `서보 ${cmd.channel}`, await this.commandLong(v, MAV.CMD.DO_SET_SERVO, [cmd.channel, cmd.pwm]), sent);
+      case 'SET_RELAY':
+        return this.toResult(v, `릴레이 ${cmd.relay}`, await this.commandLong(v, MAV.CMD.DO_SET_RELAY, [cmd.relay, cmd.on ? 1 : 0]), sent);
+      case 'GRIPPER':
+        // param2: 0 = 놓기, 1 = 잡기
+        return this.toResult(v, cmd.release ? '투하(그리퍼 놓기)' : '그리퍼 잡기', await this.commandLong(v, MAV.CMD.DO_GRIPPER, [1, cmd.release ? 0 : 1]), sent);
+      case 'GIMBAL': {
+        const pitch = Math.max(-90, Math.min(45, cmd.pitchDeg));
+        const yaw = Math.max(-180, Math.min(180, cmd.yawDeg));
+        // 새 방식(짐벌 관리자)을 먼저 쓰고, 모르는 기체는 옛 방식(마운트 제어)으로 보낸다
+        let r = await this.commandLong(v, MAV.CMD.DO_GIMBAL_MANAGER_PITCHYAW, [pitch, yaw, NaN, NaN, 0, 0, 0]);
+        if (r === MAV.RESULT.UNSUPPORTED || r === null) r = await this.commandLong(v, MAV.CMD.DO_MOUNT_CONTROL, [pitch, 0, yaw, 0, 0, 0, 2]);
+        return this.toResult(v, '짐벌', r, sent);
+      }
+      case 'CAMERA_PHOTO': {
+        let r = await this.commandLong(v, MAV.CMD.IMAGE_START_CAPTURE, [0, 0, 1, 0]);
+        if (r === MAV.RESULT.UNSUPPORTED || r === null) r = await this.commandLong(v, MAV.CMD.DO_DIGICAM_CONTROL, [0, 0, 0, 0, 1]);
+        return this.toResult(v, '사진 촬영', r, sent);
+      }
+      case 'CAMERA_VIDEO':
+        return this.toResult(v, cmd.on ? '녹화 시작' : '녹화 정지', await this.commandLong(v, cmd.on ? MAV.CMD.VIDEO_START_CAPTURE : MAV.CMD.VIDEO_STOP_CAPTURE, [0, 0]), sent);
+      case 'CAMERA_ZOOM':
+        // param1 2 = 범위(0~100 %) 로 지정
+        return this.toResult(v, '카메라 줌', await this.commandLong(v, MAV.CMD.SET_CAMERA_ZOOM, [2, Math.max(0, Math.min(100, cmd.percent))]), sent);
+      case 'SET_CURRENT': {
+        const count = v.mission?.items.length ?? 0;
+        if (!(Number.isInteger(cmd.index) && cmd.index >= 0 && cmd.index < count)) return { ok: false, message: '임무 항목 지정: 올라가 있는 임무에 없는 번호' };
+        return this.toResult(v, `임무 ${cmd.index + 1}번부터`, await this.commandLong(v, MAV.CMD.DO_SET_MISSION_CURRENT, [cmd.index + v.missionSeqOffset, 0]), sent);
+      }
+      case 'MOTOR_TEST': {
+        if (v.armed) return { ok: false, message: '모터 시험: 시동이 꺼져 있을 때만 할 수 있음' };
+        if (!(cmd.motor >= 1 && cmd.motor <= 12 && cmd.throttlePct >= 0 && cmd.throttlePct <= 30 && cmd.seconds > 0 && cmd.seconds <= 10)) {
+          return { ok: false, message: '모터 시험: 모터 1~12, 출력 0~30 %, 시간 10초 이하' };
+        }
+        // param2 0 = 출력을 % 로, param6 0 = 기본 순서
+        return this.toResult(v, `모터 ${cmd.motor} 시험`, await this.commandLong(v, MAV.CMD.DO_MOTOR_TEST, [cmd.motor, 0, cmd.throttlePct, cmd.seconds, 0, 0]), sent);
+      }
+      case 'CALIBRATE': {
+        if (v.armed) return { ok: false, message: '보정: 시동이 꺼져 있을 때만 할 수 있음' };
+        const C = MAV.CMD;
+        const r = cmd.what === 'gyro' ? await this.commandLong(v, C.PREFLIGHT_CALIBRATION, [1])
+          : cmd.what === 'baro' ? await this.commandLong(v, C.PREFLIGHT_CALIBRATION, [0, 0, 1])
+            : cmd.what === 'level' ? await this.commandLong(v, C.PREFLIGHT_CALIBRATION, [0, 0, 0, 0, 2])
+              : cmd.what === 'accel' ? await this.commandLong(v, C.PREFLIGHT_CALIBRATION, [0, 0, 0, 0, 1])
+              : cmd.what === 'accel-simple' ? await this.commandLong(v, C.PREFLIGHT_CALIBRATION, [0, 0, 0, 0, 4])
+              // param2 = 실패하면 다시 시도, param3 = 끝나면 기체가 스스로 저장
+              : cmd.what === 'compass-start' ? await this.commandLong(v, C.DO_START_MAG_CAL, [0, 1, 0, 0, 0])
+              : cmd.what === 'compass-start-auto' ? await this.commandLong(v, C.DO_START_MAG_CAL, [0, 1, 1, 0, 0])
+                : cmd.what === 'compass-accept' ? await this.commandLong(v, C.DO_ACCEPT_MAG_CAL, [0])
+                  : await this.commandLong(v, C.DO_CANCEL_MAG_CAL, [0]);
+        const label = { gyro: '자이로 보정', baro: '기압계 보정', level: '수평 보정', accel: '가속도계 6면 보정 시작', 'accel-simple': '가속도계 간단 보정', 'compass-start': '나침반 보정 시작', 'compass-start-auto': '나침반 보정 시작 (자동 저장)', 'compass-accept': '나침반 보정 저장', 'compass-cancel': '나침반 보정 취소' }[cmd.what];
+        return this.toResult(v, label, r, sent);
+      }
+      case 'ACCEL_POS': {
+        if (v.armed) return { ok: false, message: '보정: 시동이 꺼져 있을 때만 할 수 있음' };
+        if (!(cmd.position >= 1 && cmd.position <= 6)) return { ok: false, message: '보정 자세 번호가 잘못됨' };
+        // 기체는 이 알림에 따로 응답하지 않고, 다음 자세 요구나 결과 메시지로 답한다
+        this.sendTo(v, 'COMMAND_LONG', { target_system: v.sysId, target_component: v.compId, command: MAV.CMD.ACCELCAL_VEHICLE_POS, param1: cmd.position });
+        return { ok: true };
+      }
+      case 'REBOOT':
+        if (v.armed) return { ok: false, message: '재시작: 시동이 꺼져 있을 때만 할 수 있음' };
+        return this.toResult(v, '기체 재시작', await this.commandLong(v, MAV.CMD.PREFLIGHT_REBOOT_SHUTDOWN, [1]), sent);
       default:
         return { ok: false, message: '알 수 없는 명령' };
     }
@@ -613,6 +828,55 @@ export class VehicleLink extends EventEmitter {
       values[name] = got ? num(got.fields, 'param_value') : null;
     }
     return { ok: true, values };
+  }
+
+  /**
+   * 기체의 설정값 전부를 받는다. 목록을 요청해 몰려오는 값을 모으고, 빠진 번호는 번호로 다시 요청한다 (두 번까지).
+   * 그래도 빠진 것이 있으면 missing 에 개수를 담아 알린다 (조용히 빠뜨리지 않는다).
+   */
+  async listParams(sysId: number): Promise<ParamResult & { count?: number; missing?: number }> {
+    const v = this.vehicles.get(sysId);
+    if (!v) return { ok: false, message: `기체 ${sysId} 가 연결되어 있지 않음` };
+    const byIndex = new Map<number, { name: string; value: number }>();
+    let total = 0;
+    let lastAt = Date.now();
+    const tap = (p: MavPacket): void => {
+      if (p.sysId !== sysId || p.name !== 'PARAM_VALUE') return;
+      const index = num(p.fields, 'param_index');
+      const count = num(p.fields, 'param_count');
+      if (index >= 65535) return; // 목록 밖의 값 (이름으로 읽은 응답)
+      if (count > total) total = count;
+      byIndex.set(index, { name: String(p.fields.param_id ?? '').replace(/\0+$/, '').trim(), value: num(p.fields, 'param_value') });
+      lastAt = Date.now();
+    };
+    this.taps.add(tap);
+    try {
+      const idle = async (ms: number, limitMs: number): Promise<void> => {
+        const end = Date.now() + limitMs;
+        while (Date.now() < end && Date.now() - lastAt < ms && !(total > 0 && byIndex.size >= total)) await new Promise((r) => setTimeout(r, 50));
+      };
+      for (let attempt = 0; attempt < 2 && total === 0; attempt++) {
+        lastAt = Date.now();
+        this.sendTo(v, 'PARAM_REQUEST_LIST', { target_system: v.sysId, target_component: v.compId });
+        await idle(1500, 60_000);
+      }
+      if (total === 0) return { ok: false, message: '설정값 목록: 기체 응답 없음' };
+      for (let round = 0; round < 2 && byIndex.size < total; round++) {
+        for (let i = 0; i < total; i++) {
+          if (byIndex.has(i)) continue;
+          this.sendTo(v, 'PARAM_REQUEST_READ', { target_system: v.sysId, target_component: v.compId, param_id: '', param_index: i });
+          await new Promise((r) => setTimeout(r, 15));
+        }
+        lastAt = Date.now();
+        await idle(800, 10_000);
+      }
+      const values: Record<string, number | null> = {};
+      for (const { name, value } of byIndex.values()) if (name) values[name] = value;
+      const missing = total - byIndex.size;
+      return { ok: true, values, count: total, missing, message: missing ? `설정값 ${total}개 중 ${missing}개를 받지 못함` : undefined };
+    } finally {
+      this.taps.delete(tap);
+    }
   }
 
   /** 설정값 하나를 바꾸고, 기체가 돌려준 값으로 확인한다 */

@@ -2,18 +2,18 @@
    ① 상태 바  ② 지도  ③ 자세계  ④ 계기  ⑤ 메시지·경고  ⑥ 명령  ⑦ 영상 창
    표현: 3D 지도를 화면 전체에 깔고, 그 위에 어두운 유리 패널을 띄운다. */
 :root {
-  --bg: #05080d;
-  --glass: rgba(10, 15, 24, 0.74);
-  --glass-strong: rgba(10, 15, 24, 0.9);
-  --stroke: rgba(255, 255, 255, 0.09);
-  --stroke-strong: rgba(255, 255, 255, 0.18);
-  --text: #edf3fb;
-  --muted: #8e9cb1;
-  --accent: #38dcff;
-  --ok: #4ff0a0;
-  --warn: #ffb347;
-  --bad: #ff4b5c;
-  --radius: 16px;
+  --bg: #0a0b0d;
+  --glass: rgba(15, 16, 19, 0.94);
+  --glass-strong: #15171b;
+  --stroke: rgba(255, 255, 255, 0.07);
+  --stroke-strong: rgba(255, 255, 255, 0.13);
+  --text: #f3f3f1;
+  --muted: #7f838c;
+  --accent: #c8f751;
+  --ok: #3ddc84;
+  --warn: #ffad1f;
+  --bad: #ff453a;
+  --radius: 10px;
   font-family: 'Pretendard Variable', 'Pretendard', 'Inter', 'Segoe UI Variable', 'Segoe UI', 'Malgun Gothic', 'Apple SD Gothic Neo', sans-serif;
   color-scheme: dark;
 }
@@ -24,6 +24,7 @@ body { background: var(--bg); color: var(--text); font-size: 13px; overflow: hid
 button { font: inherit; color: inherit; cursor: pointer; letter-spacing: inherit; }
 button:disabled { cursor: not-allowed; }
 input { font: inherit; color: var(--text); background: rgba(255, 255, 255, 0.06); border: 1px solid var(--stroke-strong); border-radius: 8px; padding: 7px 9px; width: 92px; }
+input[type='checkbox'] { width: auto; }
 input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 ::-webkit-scrollbar { width: 6px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.18); border-radius: 3px; }
@@ -58,7 +59,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 
 /* ---------- ① 상태 바 ---------- */
 .top-bar { display: flex; align-items: center; gap: 14px; height: 58px; padding: 0 10px 0 18px; border-radius: var(--radius); }
-.brand { font-weight: 900; letter-spacing: 0.2em; font-size: 13px; color: var(--accent); text-shadow: 0 0 18px rgba(56, 220, 255, 0.55); }
+.brand { font-weight: 900; letter-spacing: 0.2em; font-size: 13px; color: var(--accent); text-shadow: 0 0 18px rgba(200, 247, 81, 0.55); }
 .vehicle-chips { display: flex; gap: 6px; }
 .chip { display: flex; align-items: center; gap: 8px; background: rgba(255, 255, 255, 0.05); border: 1px solid var(--stroke); color: #c7d2e2; border-radius: 12px; padding: 7px 12px; white-space: nowrap; font-weight: 600; transition: background 0.15s; }
 .chip:hover { background: rgba(255, 255, 255, 0.1); }
@@ -82,7 +83,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .bar-item.bad::after { background: var(--bad); box-shadow: 0 0 12px var(--bad); animation: blink 1s steps(2, start) infinite; }
 @keyframes blink { to { opacity: 0.25; } }
 .top-bar.stale .bar-item:not(.bad) .bar-value { opacity: 0.4; }
-.top-bar.many .bar-item { padding: 0 10px; }
+/* 여러 대일 때는 칸 너비를 내용 길이에 맞춘다 (짧은 칸이 긴 칸에 자리를 내준다: 연결·배터리 값이 잘리지 않게) */
+.top-bar.many .bar-item { padding: 0 10px; flex: 1 1 auto; }
 .top-bar.many .bar-value { font-size: 14px; }
 .bar-actions { display: flex; gap: 6px; }
 .bar-button { background: rgba(255, 255, 255, 0.05); border: 1px solid var(--stroke); color: #c7d2e2; border-radius: 10px; padding: 8px 12px; white-space: nowrap; font-weight: 600; }
@@ -104,8 +106,8 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .compact .map-tools { display: none; }
 .tool-button { background: var(--glass-strong); color: var(--text); border: 1px solid var(--stroke-strong); border-radius: 10px; padding: 8px 13px; font-weight: 600; white-space: nowrap; -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
 .tool-button:hover { border-color: var(--accent); }
-.tool-button.active { background: var(--accent); color: #04151c; border-color: var(--accent); box-shadow: 0 0 20px rgba(56, 220, 255, 0.4); }
-.pick-hint { display: none; position: absolute; left: 50%; top: 86px; transform: translateX(-50%); z-index: 10; background: var(--accent); color: #04151c; font-weight: 800; padding: 10px 20px; border-radius: 22px; box-shadow: 0 0 30px rgba(56, 220, 255, 0.5); }
+.tool-button.active { background: var(--accent); color: #04151c; border-color: var(--accent); box-shadow: 0 0 20px rgba(200, 247, 81, 0.4); }
+.pick-hint { display: none; position: absolute; left: 50%; top: 86px; transform: translateX(-50%); z-index: 10; background: var(--accent); color: #04151c; font-weight: 800; padding: 10px 20px; border-radius: 22px; box-shadow: 0 0 30px rgba(200, 247, 81, 0.5); }
 .pick-hint.visible { display: block; }
 
 /* ---------- ⑦ 영상 창 (기체 시점) ---------- */
@@ -154,7 +156,7 @@ input:focus-visible, button:focus-visible { outline: 2px solid var(--accent); ou
 .card-title-value.has-alerts { color: var(--bad); font-weight: 800; }
 .alert-list { display: flex; flex-direction: column; gap: 6px; flex: none; max-height: 62%; overflow-y: auto; }
 .alert-list:not(:empty) { margin-bottom: 8px; }
-.alert-card { border-radius: 12px; padding: 10px 12px; border: 1px solid; position: relative; overflow: hidden; }
+.alert-card { flex: none; border-radius: 12px; padding: 10px 12px; border: 1px solid; position: relative; overflow: hidden; }
 .alert-card::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; }
 .alert-card.warning { background: rgba(255, 179, 71, 0.13); border-color: rgba(255, 179, 71, 0.55); }
 .alert-card.warning::before { background: var(--warn); }
@@ -202,7 +204,7 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .command-scope { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; margin-bottom: 8px; padding: 3px; background: rgba(255, 255, 255, 0.05); border-radius: 11px; }
 .scope { background: transparent; border: 0; padding: 7px; font-weight: 700; font-size: 12px; color: var(--muted); border-radius: 8px; }
 .scope.active { background: var(--text); color: #0a0f18; }
-.command-panel.group { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 30px rgba(56, 220, 255, 0.25); }
+.command-panel.group { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent), 0 0 30px rgba(200, 247, 81, 0.25); }
 .command-panel.confirming .command-scope { display: none; }
 .command-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .command-row { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 8px; }
@@ -211,7 +213,7 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .command:active:not(:disabled) { transform: scale(0.97); }
 .command-grid .command { padding: 13px 6px; font-size: 15px; font-weight: 800; border: 0; color: #06101a; }
 .command-grid .command:hover:not(:disabled) { filter: brightness(1.12); }
-.c-takeoff { background: linear-gradient(180deg, #5ee6ff, #22b8e6); box-shadow: 0 6px 20px rgba(56, 220, 255, 0.3); }
+.c-takeoff { background: linear-gradient(180deg, #5ee6ff, #22b8e6); box-shadow: 0 6px 20px rgba(200, 247, 81, 0.3); }
 .c-hold { background: linear-gradient(180deg, #ffffff, #cfd9e8); box-shadow: 0 6px 20px rgba(255, 255, 255, 0.16); }
 .c-rtl { background: linear-gradient(180deg, #ffc56b, #f59a23); box-shadow: 0 6px 20px rgba(255, 179, 71, 0.28); }
 .c-land { background: linear-gradient(180deg, #74f7b6, #2fcf80); box-shadow: 0 6px 20px rgba(79, 240, 160, 0.26); }
@@ -223,7 +225,7 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .command-panel.confirming .command-grid, .command-panel.confirming .command-row { display: none; }
 .command-panel.confirming .command-confirm { display: flex; }
 .confirm-title { font-weight: 800; font-size: 16px; }
-.confirm-note { font-size: 12px; color: #cfe9f3; background: rgba(56, 220, 255, 0.1); border: 1px solid rgba(56, 220, 255, 0.25); border-radius: 10px; padding: 8px 10px; line-height: 1.45; }
+.confirm-note { font-size: 12px; color: #cfe9f3; background: rgba(200, 247, 81, 0.1); border: 1px solid rgba(200, 247, 81, 0.25); border-radius: 10px; padding: 8px 10px; line-height: 1.45; }
 .confirm-input { display: flex; align-items: center; justify-content: space-between; color: var(--muted); }
 .confirm-buttons { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; }
 .confirm-buttons .command { padding: 12px; font-size: 14px; }
@@ -236,7 +238,7 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .command-result.fail { color: #fff; background: rgba(255, 75, 92, 0.85); font-weight: 600; }
 
 /* ---------- 임무 계획 창 ---------- */
-.mission-panel { display: none; position: fixed; right: 376px; bottom: 12px; z-index: 50; width: 420px; max-height: 76vh; overflow-y: auto; border-radius: var(--radius); background: var(--glass-strong); }
+.mission-panel { display: none; position: fixed; right: 376px; bottom: 12px; z-index: 50; width: 420px; max-height: calc(100vh - 90px); overflow-y: auto; border-radius: var(--radius); background: var(--glass-strong); }
 .mission-panel.open { display: block; }
 .mission-header { display: flex; justify-content: space-between; align-items: center; padding: 13px 16px; font-weight: 800; font-size: 14px; border-bottom: 1px solid var(--stroke); }
 .mission-header .tool-button { padding: 5px 11px; }
@@ -245,8 +247,14 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .mission-form label { display: flex; justify-content: space-between; align-items: center; color: #c1ccdc; }
 .mission-form label.check { justify-content: flex-start; }
 .mission-form input[type='checkbox'] { width: auto; margin-right: 7px; accent-color: var(--accent); }
-.mission-subtitle { font-size: 10px; color: var(--muted); font-weight: 700; letter-spacing: 0.08em; }
-.mission-footer { display: grid; grid-template-columns: 2fr 1fr; gap: 8px; padding: 12px 16px; }
+.mission-subtitle { display: flex; align-items: center; font-size: 13px; color: var(--text); font-weight: 800; }
+.mission-subtitle.plain { font-size: 11px; color: var(--muted); font-weight: 700; }
+.step-no { display: inline-grid; place-items: center; flex: none; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; background: var(--accent); color: #04151c; font-size: 12px; font-weight: 800; }
+.mission-header { position: sticky; top: 0; z-index: 2; background: #0b121c; }
+.mission-footer { position: sticky; bottom: 0; z-index: 2; display: grid; grid-template-columns: 2fr 1fr; gap: 8px; padding: 12px 16px; background: #0b121c; border-top: 1px solid var(--stroke); }
+.mission-footer .command:disabled { background: #141c28; }
+.mission-why { grid-column: 1 / -1; font-size: 11px; color: var(--warn); }
+.mission-why:empty { display: none; }
 .mission-footer .command, .mission-form .command { padding: 11px; font-size: 13px; }
 .muted { color: var(--muted); }
 .legend { font-size: 11px; margin-left: 6px; font-weight: 600; }
@@ -255,7 +263,41 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .check.ok { color: var(--ok); font-weight: 700; }
 .check.fail { color: #ff8a95; font-weight: 700; }
 .check.note { color: var(--warn); }
-.mission-message { background: rgba(56, 220, 255, 0.1); border-radius: 10px; padding: 9px; }
+.mission-message { background: rgba(200, 247, 81, 0.1); border-radius: 10px; padding: 9px; }
+/* 임무 창: 대상 고르기 → 경로 → 배정 확인 → 올리기 → 시작 */
+.mission-targets { display: flex; flex-wrap: wrap; gap: 6px; }
+.mission-target { cursor: pointer; font: inherit; font-size: 12px; padding: 6px 11px; }
+.mission-target:disabled { opacity: 0.5; cursor: default; }
+.mission-hint { font-size: 11px; }
+.mission-kind { display: flex; flex-direction: column; gap: 7px; padding: 10px; border: 1px solid var(--stroke); border-radius: 12px; background: rgba(255, 255, 255, 0.03); }
+.mission-kind-title { font-size: 12px; font-weight: 700; color: #dfe8f5; }
+.mission-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 12px; }
+.mission-grid2 label { font-size: 12px; gap: 6px; }
+.mission-grid2 input[type='number'] { width: 64px; }
+.mission-pick-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.mission-form .command.active { border-color: var(--accent); box-shadow: 0 0 18px rgba(200, 247, 81, 0.3); }
+/* 지점을 고르는 동안: 눌러야 할 지도를 가리지 않게 방식 버튼과 안내만 남기고 접는다 */
+.mission-panel.picking .hide-on-pick { display: none; }
+.mission-panel.picking .mission-hint { font-size: 12px; color: var(--accent); }
+/* 초안이 있는 동안: 결과가 접힌 아래로 밀리지 않게 덜 쓰는 것을 접는다 */
+.mission-panel.has-draft .hide-on-draft { display: none; }
+.mission-report.stale > :not(.mission-message) { opacity: 0.35; }
+/* 임무 창이 열려 있으면 지도 안내 띠와 트윈 막대를 남은 지도의 가운데로 옮긴다 (창 밑에 깔리지 않게) */
+body.mission-open .pick-hint, body.mission-open .twin-bar { left: max(310px, calc((100vw - 796px) / 2)); max-width: calc(100vw - 830px); }
+body.mission-open .twin-bar { flex-wrap: wrap; justify-content: center; }
+.fleet-row { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border-radius: 10px; background: rgba(255, 255, 255, 0.04); }
+.fleet-head { display: flex; align-items: center; gap: 8px; }
+.fleet-head .muted { font-size: 11px; }
+.fleet-swatch { width: 18px; height: 4px; border-radius: 2px; flex: none; }
+.fleet-meta { font-size: 12px; color: #c1ccdc; font-variant-numeric: tabular-nums; }
+.mission-footer .mission-start { grid-column: 1 / -1; }
+.mission-footer .command.mission-start.armed, .mission-footer .command.mission-start.armed:hover:not(:disabled) { background: var(--warn); color: #1a1205; }
+details.mission-kind > summary { cursor: pointer; font-size: 12px; font-weight: 700; color: #c1ccdc; list-style-position: inside; }
+details.mission-kind[open] > summary { margin-bottom: 4px; color: #dfe8f5; }
+.fleet-summary { font-weight: 700; }
+.fleet-summary.fail { color: #ff8a95; }
+.mission-message.working::before { content: ''; display: inline-block; width: 10px; height: 10px; margin-right: 8px; border: 2px solid var(--accent); border-top-color: transparent; border-radius: 50%; vertical-align: -1px; animation: mission-spin 0.8s linear infinite; }
+@keyframes mission-spin { to { transform: rotate(360deg); } }
 
 /* ---------- 시험 주입 (내장 모의 기체 전용) ---------- */
 .sim-panel { position: fixed; left: 14px; top: 132px; z-index: 40; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
@@ -354,6 +396,8 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .live-video { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; z-index: 1; }
 .detect-layer { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 3; }
 .drone-view.live .live-video { display: block; }
+.twin-fpv { display: none; position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; pointer-events: none; user-select: none; }
+.drone-view.twin .twin-fpv { display: block; }
 .drone-view.live .hud { display: none; }
 
 /* ============ 화면 크기 대응 (노트북 1366×768 ~ 1536×864 에서도 잘리지 않게) ============ */
@@ -499,3 +543,872 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .render-buttons .tool-button { font-size: 12px; padding: 6px 10px; }
 .render-note { margin-top: 6px; font-size: 11px; color: var(--muted); }
 @media (max-height: 780px) { .render-panel { top: 238px; } }
+
+/* ============ 디지털 트윈 보기 (주 지도 자리에 Unity 화면) ============ */
+.twin-panel { position: fixed; left: 14px; top: 308px; z-index: 43; }
+.twin-toggle { font-size: 12px; padding: 7px 11px; }
+/* 켜진 표시는 도구 버튼 공통 모양(.tool-button.active)을 그대로 쓴다. 글자색을 따로 주면 배경과 같은 색이 되어 글자가 사라진다 */
+.twin-body { display: none; position: absolute; inset: 0; z-index: 2; background: #05080c; }
+.twin-body.open { display: block; }
+.twin-view { position: absolute; inset: 0; overflow: hidden; cursor: grab; outline: none; touch-action: none; }
+.twin-view:active { cursor: grabbing; }
+.twin-view.picking, .twin-view.picking:active { cursor: crosshair; }
+.twin-image { width: 100%; height: 100%; object-fit: cover; display: block; user-select: none; pointer-events: none; }
+.twin-image:not([src]) { visibility: hidden; }
+.twin-status { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: 16px; text-align: center; font-size: 13px; color: var(--muted, #9fb0c0); }
+.twin-status[hidden] { display: none; }
+.twin-bar { position: absolute; left: 50%; top: 132px; z-index: 3; transform: translateX(-50%); display: flex; align-items: center; gap: 6px; padding: 5px 8px; border-radius: 10px; background: rgba(6, 12, 20, 0.6); }
+.twin-hint { font-size: 12px; color: #c7d2e2; white-space: nowrap; }
+.twin-key { font-size: 12px; padding: 5px 9px; }
+@media (max-height: 780px) { .twin-panel { top: 282px; } }
+
+/* ============ 마이크로 인터랙션 ============
+   원칙: 관제 화면이라 짧고(120~260ms) 절제한다. 매 프레임 바뀌는 수치에는 걸지 않고,
+   "눌렀다 · 열렸다 · 상태가 바뀌었다 · 새 경고가 왔다" 순간에만 반응한다.
+   움직임 줄이기 설정(OS)을 켜면 모두 끈다. */
+:root {
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --t-fast: 120ms;
+  --t-mid: 220ms;
+}
+
+/* 1. 누름 피드백: 모든 버튼이 손가락 아래에서 살짝 눌린다 */
+.bar-button, .tool-button, .chip, .scope, .alert-command, .alert-ack, .alert-auto-cancel,
+.auto-toggle, .map-menu-item, .sim-toggle, .airspace-remove, .command {
+  transition: transform var(--t-fast) var(--ease-out), background-color var(--t-mid) var(--ease-out),
+    border-color var(--t-mid) var(--ease-out), color var(--t-mid) var(--ease-out),
+    box-shadow var(--t-mid) var(--ease-out), filter var(--t-mid) var(--ease-out), opacity var(--t-mid);
+}
+.bar-button:active:not(:disabled), .tool-button:active:not(:disabled), .chip:active, .scope:active,
+.alert-command:active, .alert-ack:active, .alert-auto-cancel:active, .auto-toggle:active,
+.map-menu-item:active:not(:disabled), .sim-toggle:active { transform: scale(0.96); }
+.command-grid .command:hover:not(:disabled) { transform: translateY(-1px); }
+.command-grid .command:active:not(:disabled) { transform: translateY(0) scale(0.97); filter: brightness(0.95); }
+
+/* 2. 마우스를 올리면 보조 버튼이 살짝 떠오른다 */
+.tool-button:hover:not(:disabled), .bar-button:hover { box-shadow: 0 4px 14px rgba(0, 0, 0, 0.35); }
+.tool-button.active:hover { box-shadow: 0 0 26px rgba(200, 247, 81, 0.55); }
+.airspace-remove:hover { transform: rotate(90deg); }
+
+/* 3. 선택 상태가 바뀌면 한 번 튕긴다 (기체 칩 · 범위 전환 · 토글) */
+.chip.selected, .scope.active, .auto-toggle.on, .tool-button.active, .command.active { animation: mi-pop var(--t-mid) var(--ease-spring); }
+@keyframes mi-pop { 0% { transform: scale(0.94); } 100% { transform: scale(1); } }
+.chip .dot { transition: background-color var(--t-mid), box-shadow var(--t-mid); }
+
+/* 4. 열리는 창은 미끄러지며 나타난다 (display 가 켜질 때마다 다시 재생된다) */
+.mission-panel.open, .airspace-panel.open .airspace-body, .safety-panel.open .safety-body,
+.render-panel.open .render-body, .sim-panel.open .sim-body, .auto-box.open, .command-result.visible,
+.alert-auto.visible { animation: mi-rise var(--t-mid) var(--ease-out); }
+.map-menu.visible { animation: mi-menu 160ms var(--ease-out); transform-origin: top left; }
+.pick-hint.visible, .map-loading.visible { animation: mi-drop var(--t-mid) var(--ease-out); }
+.command-panel.confirming .command-confirm { animation: mi-rise var(--t-mid) var(--ease-out); }
+@keyframes mi-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes mi-menu { from { opacity: 0; transform: scale(0.95); } to { opacity: 1; transform: none; } }
+@keyframes mi-drop { from { opacity: 0; translate: 0 -6px; } to { opacity: 1; translate: 0 0; } }
+
+/* 5. 새 경고 카드는 옆에서 밀려 들어오고, 비상은 한 번 흔들려 시선을 끈다 */
+.alert-card { animation: mi-slide 260ms var(--ease-out); transition: padding var(--t-mid) var(--ease-out), opacity var(--t-mid); }
+.alert-card.emergency:not(.acked) { animation: mi-slide 260ms var(--ease-out), mi-nudge 420ms 260ms ease-in-out; }
+.alert-card.selectable:hover { border-color: var(--stroke-strong); filter: brightness(1.08); }
+@keyframes mi-slide { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
+@keyframes mi-nudge { 20%, 60% { transform: translateX(-3px); } 40%, 80% { transform: translateX(3px); } }
+.alert-card.acked { animation: none; }
+.log-row:first-child { animation: mi-fade 300ms var(--ease-out); }
+@keyframes mi-fade { from { opacity: 0; } to { opacity: 1; } }
+
+/* 6. 계기 · 상태 바: 값이 아니라 "등급"이 바뀌는 순간에만 번쩍인다 */
+.gauge, .return-block, .bar-value, .gauge-value { transition: background-color 300ms var(--ease-out), border-color 300ms var(--ease-out), color 300ms var(--ease-out); }
+.gauge.warn, .gauge.bad, .return-block.warn, .return-block.bad { animation: mi-flash 600ms var(--ease-out); }
+@keyframes mi-flash { 0% { box-shadow: 0 0 0 0 currentColor; filter: brightness(1.6); } 100% { box-shadow: 0 0 0 6px transparent; filter: none; } }
+.seg { transition: flex-grow 400ms var(--ease-out), width 400ms var(--ease-out); }
+
+/* 7. 입력칸: 포커스가 부드럽게 들어온다 */
+input, select { transition: border-color var(--t-mid), box-shadow var(--t-mid), background-color var(--t-mid); }
+input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(200, 247, 81, 0.18); outline: none; }
+
+/* 8. 영상 창 바꾸기: 올리면 테두리가 빛나고 살짝 커진다 */
+.slot-pip { transition: box-shadow var(--t-mid) var(--ease-out), transform var(--t-mid) var(--ease-out); }
+.slot-pip:hover { transform: scale(1.015); box-shadow: 0 22px 60px rgba(0, 0, 0, 0.7), 0 0 0 1px var(--accent); }
+
+/* 9. 비상 때 초점이 옮겨 간 할 일 버튼: Enter 로 누를 수 있다는 표시 */
+.alert-command.suggested { outline: 2px solid #fff; outline-offset: 2px; animation: mi-ring 1.2s ease-out 3; }
+.alert-command.suggested::after { content: ' ↵'; opacity: 0.8; }
+@keyframes mi-ring { 0% { box-shadow: 0 0 0 0 rgba(255, 255, 255, 0.6); } 100% { box-shadow: 0 0 0 10px rgba(255, 255, 255, 0); } }
+
+/* 움직임 줄이기: 비상 깜빡임(안전 신호)은 남기고 나머지 장식 움직임은 끈다 */
+@media (prefers-reduced-motion: reduce) {
+  .alert-card, .log-row, .chip.selected, .scope.active, .auto-toggle.on, .tool-button.active, .command.active,
+  .mission-panel, .airspace-body, .safety-body, .render-body, .sim-body, .auto-box, .command-result, .alert-auto,
+  .map-menu, .pick-hint, .map-loading, .command-confirm, .gauge, .return-block, .alert-command.suggested { animation: none !important; }
+  .slot-pip:hover, .command-grid .command:hover:not(:disabled), .airspace-remove:hover { transform: none; }
+}
+
+/* 임무 창: 표적 목록 */
+.mission-targets { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.mission-target-row { display: grid; grid-template-columns: auto 1fr auto auto auto; align-items: center; gap: 6px; font-size: 12px; }
+.mission-target-name { color: #ff8a8a; font-weight: 600; }
+.mission-target-row .command { padding: 4px 8px; font-size: 12px; }
+
+/* 기체 시점: 정찰 카메라 각도 버튼 */
+.gimbal-bar { position: absolute; top: 8px; right: 8px; z-index: 3; display: flex; gap: 4px; }
+.gimbal-btn { padding: 3px 8px; font-size: 11px; border-radius: 8px; border: 1px solid rgba(255, 255, 255, 0.18); background: rgba(8, 14, 20, 0.72); color: #cfd8e3; cursor: pointer; }
+.gimbal-btn.active { background: #2fd3ff; color: #04151c; border-color: #2fd3ff; font-weight: 600; }
+.drone-view.gimbal-down.twin .twin-fpv { display: none; }
+
+/* 기체 설정 창 */
+.setup-panel { position: fixed; left: 14px; top: 352px; z-index: 44; }
+.setup-toggle { font-size: 12px; padding: 7px 11px; }
+.setup-body { display: none; position: fixed; left: 150px; top: 84px; width: min(760px, calc(100vw - 180px)); height: calc(100vh - 120px); flex-direction: column; gap: 8px; padding: 14px; background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 14px; -webkit-backdrop-filter: blur(18px); backdrop-filter: blur(18px); box-shadow: 0 18px 50px rgba(0, 0, 0, 0.5); }
+.setup-panel.open .setup-body { display: flex; }
+.setup-panel.open .setup-toggle { border-color: var(--accent); color: var(--accent); }
+.setup-head { display: flex; align-items: center; gap: 10px; }
+.setup-title { font-weight: 700; font-size: 14px; color: var(--text); white-space: nowrap; }
+.setup-tabs { display: flex; gap: 6px; flex: 1; flex-wrap: wrap; }
+.setup-tabs .tool-button, .setup-head > .tool-button { font-size: 12px; padding: 5px 10px; }
+.setup-status { font-size: 12px; color: var(--muted); min-height: 16px; }
+.setup-status.ok { color: #5ee08a; }
+.setup-status.fail { color: #ff8a94; }
+.setup-status.wait { color: #ffcf70; }
+.setup-pane { flex: 1; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; padding-right: 4px; }
+.setup-group { border: 1px solid var(--stroke); border-radius: 10px; padding: 6px 10px; }
+.setup-group summary { cursor: pointer; font-size: 12.5px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 8px; }
+.setup-group[open] summary { margin-bottom: 6px; }
+.setup-group .safety-param { padding: 2px 0; }
+.setup-have { margin-left: auto; font-weight: 500; font-size: 11px; color: var(--muted); }
+.setup-done { font-size: 10.5px; font-weight: 600; padding: 1px 6px; border-radius: 6px; }
+.setup-done.ok { color: #5ee08a; border: 1px solid rgba(94, 224, 138, 0.4); }
+.setup-done.todo { color: #ffcf70; border: 1px solid rgba(255, 176, 32, 0.5); }
+.setup-id { font-style: normal; font-size: 10.5px; color: var(--muted); margin-left: 4px; }
+.setup-group-title { font-size: 11px; font-weight: 700; color: var(--accent); margin-top: 8px; letter-spacing: 0.04em; }
+.setup-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12px; color: var(--text); }
+.setup-bar .tool-button { font-size: 12px; padding: 5px 10px; }
+.setup-bar .tool-button:disabled { opacity: 0.4; cursor: default; }
+.setup-bar input[type="number"] { width: 70px; }
+.setup-bar input[type="search"] { flex: 1; min-width: 180px; }
+.setup-pane input, .setup-pane select { background: rgba(0, 0, 0, 0.35); color: var(--text); border: 1px solid var(--stroke-strong); border-radius: 6px; padding: 3px 6px; font-size: 12px; }
+.setup-count { color: var(--muted); font-size: 11.5px; }
+.setup-rows { display: flex; flex-direction: column; gap: 2px; }
+.setup-row { display: grid; grid-template-columns: 190px 140px 1fr; gap: 8px; align-items: center; font-size: 12px; padding: 1px 0; }
+.setup-row.diff { background: rgba(255, 176, 32, 0.08); }
+.setup-name { font-family: Consolas, monospace; color: var(--text); }
+.setup-file { color: #ffcf70; font-size: 11.5px; }
+
+/* ============ 지도 가림막: 바닥·건물이 다 오면 한 번에 걷는다 ============ */
+.map-curtain { position: absolute; inset: 0; z-index: 5; display: flex; align-items: center; justify-content: center; background: #101822; transition: opacity 400ms ease-out; }
+.map-curtain.done { opacity: 0; pointer-events: none; }
+.map-curtain-box { width: 260px; display: flex; flex-direction: column; gap: 8px; align-items: center; }
+.map-curtain-title { color: #dfe7f1; font-size: 15px; font-weight: 700; letter-spacing: 0.02em; }
+.map-curtain-note { color: #8fa0b6; font-size: 12px; min-height: 16px; font-variant-numeric: tabular-nums; }
+.map-curtain-bar { width: 100%; height: 3px; border-radius: 2px; background: rgba(255, 255, 255, 0.1); overflow: hidden; }
+.map-curtain-bar i { display: block; height: 100%; width: 0; background: #7fb4ff; transition: width 300ms ease-out; }
+
+/* ============ 화면 정리: 자주 쓰는 것만 지도 위에, 한 번 하는 설정은 「설정」 뒤로 ============ */
+.tucked { display: none !important; }
+.settings-opener.active { background: var(--accent); color: #04151c; border-color: var(--accent); }
+.settings-menu { display: none; position: fixed; z-index: 60; width: 264px; padding: 8px; flex-direction: column; gap: 2px; background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 14px;
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
+.settings-menu.open { display: flex; }
+.settings-group { padding: 8px 10px 3px; color: #8fa0b6; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
+.settings-item { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
+.settings-item:hover { background: rgba(255, 255, 255, 0.08); }
+.settings-label { font-size: 13px; font-weight: 700; }
+.settings-note { font-size: 11.5px; color: #8fa0b6; }
+/* 지도 왼쪽에는 자주 쓰는 것만 위에서부터 차례로 */
+.safety-panel { top: 132px; }
+.twin-panel { top: 176px; }
+/* 설정에서 여는 창은 왼쪽 단추들을 가리지 않게 그 옆에서 열린다 */
+.sim-panel, .airspace-panel { left: 176px; top: 84px; }
+
+/* ============ 태블릿 · 휴대전화 ============ */
+/* 손가락으로 누르기 좋은 크기 (마우스 없는 기기) */
+@media (pointer: coarse) {
+  .tool-button, .bar-button, .chip, .command, .settings-item, .sim-toggle { min-height: 40px; }
+}
+/* 태블릿 세로 · 작은 태블릿: 오른쪽 계기 줄을 좁히고 윗줄에서 덜 급한 칸을 뺀다 */
+@media (max-width: 1100px) {
+  .layout.has-right { grid-template-columns: 1fr 288px; }
+  .bar-item:nth-child(1), .bar-item:nth-child(6), .bar-item:nth-child(7) { display: none; }
+  .slot-pip { width: min(30%, 260px); }
+  .mission-panel { right: 300px; width: min(420px, calc(100vw - 320px)); }
+  .setup-body { left: 10px; width: calc(100vw - 20px); }
+  .manual-bar { max-width: calc(100vw - 320px); }
+}
+/* 휴대전화 · 세로로 든 작은 화면: 지도가 화면 전체, 계기·명령은 아래 서랍 */
+.drawer-toggle { display: none; }
+@media (max-width: 760px) {
+  .layout.has-right { grid-template-columns: 1fr; }
+  .slot-top { padding: 6px 6px 0; }
+  .top-bar { height: 48px; gap: 6px; padding: 0 6px 0 8px; }
+  .brand, .chip:not(.selected), .chip-brief { display: none; }
+  .bar-item { padding: 0 6px; }
+  .bar-item:nth-child(5) { display: none; }
+  .bar-label { font-size: 9px; }
+  .bar-value { font-size: 12.5px; }
+  .slot-right { position: fixed; left: 0; right: 0; bottom: 0; grid-area: auto; max-height: 52vh; padding: 8px; gap: 8px; background: rgba(8, 13, 20, 0.92); border-top: 1px solid var(--stroke-strong);
+    border-radius: 16px 16px 0 0; pointer-events: auto; transition: transform 220ms ease-out; z-index: 45; }
+  body.drawer-closed .slot-right { transform: translateY(calc(100% - 0px)); }
+  /* 서랍에서는 명령이 맨 위 (가장 자주 누른다) */
+  .slot-right .command-panel { order: -1; position: static; }
+  .drawer-toggle { display: block; position: fixed; right: 10px; bottom: 10px; z-index: 46; padding: 10px 14px; border-radius: 999px; border: 1px solid var(--accent); background: var(--accent); color: #04151c; font-weight: 800; }
+  body:not(.drawer-closed) .drawer-toggle { bottom: calc(52vh + 8px); background: var(--glass-strong); color: var(--text); border-color: var(--stroke-strong); }
+  .slot-pip { display: none; }
+  .map-tools, .safety-panel, .twin-panel { left: 8px; }
+  .map-tools { top: 62px; }
+  .safety-panel { top: 108px; }
+  .twin-panel { top: 154px; }
+  .sim-panel, .airspace-panel { left: 8px; top: 62px; }
+  .airspace-body, .safety-body, .render-body, .setup-body, .mission-panel { left: 8px; right: auto; width: calc(100vw - 16px); max-height: calc(100vh - 130px); }
+  .render-body, .setup-body { top: 62px; }
+  .setup-body { height: calc(100vh - 74px); }
+  .mission-panel { bottom: 8px; }
+  .settings-menu { width: min(264px, calc(100vw - 16px)); }
+  .manual-bar { max-width: calc(100vw - 16px); bottom: 62px; }
+  .map-readout { display: none; }
+}
+
+/* 지점 고르기: 지도 누르기 + 좌표 입력 */
+.pick-hint.visible { display: flex; align-items: center; gap: 10px; padding: 6px 6px 6px 16px; }
+.pick-input { width: 250px; border: 0; border-radius: 16px; padding: 7px 12px; background: rgba(4, 21, 28, 0.9); color: #fff; font: inherit; font-weight: 600; font-size: 13px; outline: none; }
+.pick-input::placeholder { color: #8fa3b8; font-weight: 500; }
+.pick-input.bad { box-shadow: 0 0 0 2px var(--bad); }
+@media (max-width: 760px) { .pick-input { width: 150px; } }
+
+/* =====================================================================
+   겉모습 2: 평평하고 또렷하게. 유리·번짐·빛 번짐·그라데이션을 걷어 낸다.
+   색은 뜻이 있을 때만 (선택 = 연두, 경고 = 주황, 비상 = 빨강). 나머지는 무채색.
+   ===================================================================== */
+.top-bar, .card, .mission-panel, .sim-body, .tool-button, .view-badge, .alert-layer .alert-card {
+  -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none;
+}
+.top-bar, .card, .mission-panel, .sim-body { background: var(--glass); border: 1px solid var(--stroke); }
+.slot-top { padding: 8px 8px 0; }
+.slot-right { gap: 6px; padding: 8px 8px 8px 0; }
+.layout.has-right { grid-template-columns: 1fr 336px; }
+.top-bar { height: 46px; gap: 10px; padding: 0 6px 0 14px; }
+.brand { color: var(--text); text-shadow: none; font-size: 12px; font-weight: 800; letter-spacing: 0.14em; }
+.chip { border-radius: 7px; padding: 5px 10px; background: transparent; border-color: var(--stroke-strong); color: #b9bcc3; }
+.chip.selected { background: var(--text); color: #0b0c0e; border-color: var(--text); }
+.chip .dot, .chip.link-stale .dot, .chip.link-lost .dot { width: 6px; height: 6px; box-shadow: none; }
+.chip.alert-warning { box-shadow: none; border-color: var(--warn); }
+.bar-item { padding: 0 10px; flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 6px; align-self: center; }
+.bar-item + .bar-item::before { display: none; }
+.bar-label { font-size: 10px; letter-spacing: 0; color: #5f636b; font-weight: 500; }
+.bar-value { font-size: 13px; font-weight: 600; }
+.top-bar.many .bar-value { font-size: 13px; }
+.bar-item.on .bar-value { text-shadow: none; }
+.bar-item.warn::after, .bar-item.bad::after { box-shadow: none; height: 2px; bottom: -8px; }
+.bar-button { background: transparent; border-color: var(--stroke-strong); border-radius: 7px; padding: 6px 11px; color: var(--text); }
+.card { padding: 10px 12px; }
+.card-title { font-size: 10px; letter-spacing: 0.04em; font-weight: 600; margin-bottom: 6px; color: #666a72; }
+.map-tools { gap: 6px; }
+@media (min-width: 761px) { .map-tools { left: 10px; top: 64px; } }
+.tool-button { background: var(--glass); border-color: var(--stroke); border-radius: 7px; padding: 6px 11px; font-size: 12px; }
+.tool-button:hover { border-color: var(--stroke-strong); background: #1c1e23; }
+.tool-button.active { background: var(--text); color: #0b0c0e; border-color: var(--text); box-shadow: none; }
+@media (min-width: 761px) {
+  .safety-panel { top: 104px; left: 10px; }
+  .twin-panel { top: 140px; left: 10px; }
+  .sim-panel, .airspace-panel { left: 150px; top: 64px; }
+}
+.pick-hint { background: var(--text); color: #0b0c0e; box-shadow: none; border-radius: 9px; font-weight: 700; }
+.pick-input { border-radius: 6px; background: #0b0c0e; }
+.slot-pip { left: 10px; bottom: 10px; border-radius: 10px; box-shadow: 0 0 0 1px var(--stroke-strong); }
+.pip-swap { border-radius: 10px; }
+.view-badge { left: 8px; top: 8px; background: rgba(11, 12, 14, 0.78); border: 0; border-radius: 5px; padding: 2px 7px; font-size: 10px; letter-spacing: 0.04em; color: #c9ccd2; }
+.attitude-canvas { border-radius: 6px; }
+.gauge { border-radius: 7px; padding: 3px 6px; }
+.gauge-label { font-size: 10px; letter-spacing: 0; color: #666a72; font-weight: 500; }
+.gauge.big .gauge-value { font-size: 24px; font-weight: 700; }
+.gauge:not(.big):not(.warn):not(.bad) .gauge-note { display: none; }
+.return-block { border-radius: 7px; background: transparent; border-color: var(--stroke); padding: 7px 9px; }
+.return-title, .return-legend { display: none; }
+.return-text { font-size: 12px; font-weight: 600; margin-top: 5px; }
+.message-panel { min-height: 72px; }
+.log-row { font-size: 11px; grid-template-columns: 6px 50px 1fr; padding: 2px 0; }
+.log-row.warning .log-dot, .log-row.emergency .log-dot { box-shadow: none; }
+.log-row.info .log-text { color: #8b8f97; }
+.alert-card { border-radius: 8px; padding: 9px 11px; }
+.alert-card.emergency { box-shadow: none; background: rgba(255, 69, 58, 0.14); }
+.alert-card.warning { background: rgba(255, 173, 31, 0.1); }
+.alert-command, .alert-ack { border-radius: 6px; padding: 7px 12px; }
+body.emergency-open::after { box-shadow: inset 0 0 0 3px var(--bad); }
+.command-scope { border-radius: 8px; padding: 2px; background: #1a1c20; }
+.scope { border-radius: 6px; padding: 6px; }
+.command-panel.group { box-shadow: none; border-color: var(--accent); }
+.command-target { color: var(--text); }
+.command-grid { gap: 6px; }
+.command { border-radius: 7px; background: transparent; border-color: var(--stroke-strong); }
+.command:hover:not(:disabled) { background: #1c1e23; }
+.command-grid .command { padding: 11px 6px; font-size: 14px; font-weight: 700; box-shadow: none; }
+.c-takeoff { background: var(--accent); box-shadow: none; }
+.c-hold { background: var(--text); box-shadow: none; }
+.c-rtl { background: var(--warn); box-shadow: none; }
+.c-land { background: var(--ok); box-shadow: none; }
+.command:disabled { background: transparent; color: #45484f; border-color: var(--stroke); }
+.command-grid .command:disabled { background: #17181c; color: #45484f; }
+.command.confirm-yes, .command.confirm-yes:hover:not(:disabled) { background: var(--accent); }
+.confirm-note { color: #c9ccd2; background: #1a1c20; border-color: var(--stroke); border-radius: 7px; }
+.command-result { border-radius: 7px; background: #1a1c20; }
+.settings-menu, .map-menu { border-radius: 9px; }
+.map-curtain-title { letter-spacing: 0; }
+input { border-radius: 6px; }
+@media (max-width: 1100px) { .layout.has-right { grid-template-columns: 1fr 288px; } }
+
+/* 작은 화면 ↔ 큰 화면 바꾸기: 창 전체가 아니라 구석의 작은 버튼만 (잘못 눌러 지도가 작은 창으로 내려가 버리는 일이 없게) */
+.pip-swap { inset: auto 6px 6px auto; width: 30px; height: 30px; border-radius: 6px; background: rgba(11, 12, 14, 0.8); color: #fff; font-size: 15px; line-height: 1; display: flex; align-items: center; justify-content: center; }
+.pip-swap:hover { box-shadow: none; background: var(--text); color: #0b0c0e; }
+
+/* =====================================================================
+   지도만 + 아래 한 줄. 오른쪽 카드들은 「자세히」를 눌렀을 때만 나온다.
+   ===================================================================== */
+.dock { display: none; }
+@media (min-width: 761px) {
+  .dock { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 46; display: flex; align-items: center; gap: 4px; height: 54px; padding: 0 6px; background: var(--glass); border: 1px solid var(--stroke); border-radius: 14px; max-width: calc(100vw - 20px); }
+  .dock-who { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--text); color: #0b0c0e; }
+  .dock-who b { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
+  .dock-who i { font-style: normal; font-size: 10px; font-weight: 700; letter-spacing: 0.04em; opacity: 0.65; }
+  .dock-who.all { background: var(--accent); }
+  .dock-stats { display: flex; gap: 2px; padding: 0 8px; }
+  .dock-stat { display: flex; align-items: center; gap: 6px; padding: 0 9px; height: 40px; border-radius: 9px; color: #6f737b; }
+  .dock-stat svg { width: 16px; height: 16px; }
+  .dock-value { color: var(--text); font-size: 17px; font-weight: 700; font-variant-numeric: tabular-nums; letter-spacing: -0.02em; white-space: nowrap; }
+  .dock-stat.warn .dock-value, .dock-stat.warn { color: var(--warn); }
+  .dock-stat.bad .dock-value, .dock-stat.bad { color: var(--bad); }
+  .dock-actions { display: flex; gap: 4px; padding-left: 8px; border-left: 1px solid var(--stroke); }
+  .dock-act { width: 44px; height: 40px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 9px; background: #1d1f24; color: var(--text); transition: transform 0.06s, background 0.12s; }
+  .dock-act[hidden] { display: none; }
+  .dock-act:hover:not(:disabled) { background: #2a2d33; }
+  .dock-act:active:not(:disabled) { transform: scale(0.94); }
+  .dock-act:disabled { color: #45484f; background: transparent; }
+  .dock-act.go { background: var(--accent); color: #0b0c0e; width: 64px; }
+  .dock-act.warn { background: var(--warn); color: #0b0c0e; }
+  .dock-act.ok { background: var(--ok); color: #0b0c0e; }
+  .dock-act.danger { color: var(--bad); }
+  .dock-act.go:hover:not(:disabled), .dock-act.warn:hover:not(:disabled), .dock-act.ok:hover:not(:disabled) { filter: brightness(1.1); }
+  .dock-act.on { box-shadow: inset 0 0 0 2px var(--accent); }
+  .dock-detail { background: transparent; color: #8b8f97; }
+
+  body.lean .manual-bar { bottom: 74px; }
+  body.lean .slot-pip { bottom: 10px; }
+  body.lean:not(.detail-open) .top-bar { background: none; border-color: transparent; padding-left: 0; }
+  body.lean:not(.detail-open) .brand, body.lean:not(.detail-open) .bar-items { display: none; }
+  body.lean:not(.detail-open) .vehicle-chips { flex: 1; }
+  body.lean:not(.detail-open) .chip, body.lean:not(.detail-open) .bar-button { background: var(--glass); }
+  body.lean:not(.detail-open) .chip.selected { background: var(--text); }
+  body.lean:not(.detail-open) .slot-right { display: block; position: fixed; inset: 0; padding: 0; overflow: visible; pointer-events: none; z-index: 45; }
+  body.lean:not(.detail-open) .slot-right > .panel { display: none; }
+  /* 경고는 늘 보여야 한다: 알림 카드만 오른쪽 위에 띄운다 */
+  body.lean:not(.detail-open) .slot-right > .message-panel { display: block; position: fixed; top: 62px; right: 10px; width: 340px; min-height: 0; padding: 0; background: none; border: 0; overflow: visible; pointer-events: none; }
+  body.lean:not(.detail-open) .message-panel > *:not(.alert-list) { display: none; }
+  body.lean:not(.detail-open) .message-panel .alert-list { max-height: 70vh; pointer-events: auto; }
+  body.lean:not(.detail-open) .message-panel .alert-card { background-color: var(--glass-strong); }
+  /* 확인이 필요한 명령과 그 결과는 도크 바로 위에 뜬다 */
+  body.lean:not(.detail-open) .slot-right > .command-panel.confirming,
+  body.lean:not(.detail-open) .slot-right > .command-panel:has(.command-result.visible) { display: block; position: fixed; left: 50%; bottom: 74px; transform: translateX(-50%); width: 360px; pointer-events: auto; }
+  body.lean:not(.detail-open) .command-panel > .card-title, body.lean:not(.detail-open) .command-panel .command-scope,
+  body.lean:not(.detail-open) .command-panel .command-grid, body.lean:not(.detail-open) .command-panel .command-row { display: none; }
+  body.lean:not(.detail-open) .command-panel .command-result { margin-top: 0; }
+  body.lean:not(.detail-open) .command-panel:not(.confirming) { padding: 0; border: 0; background: none; }
+  body.lean:not(.detail-open) .command-panel:not(.confirming) .command-result { background: var(--glass-strong); border: 1px solid var(--stroke); padding: 9px 12px; }
+}
+
+/* 군집 (7대 이상, 최대 30대): 기체 칩은 번호만. 넘치면 옆으로 민다 */
+.vehicle-chips { min-width: 0; position: relative; }
+.top-bar.crowd .vehicle-chips { gap: 3px; }
+.top-bar.crowd .chip { padding: 5px 8px; gap: 5px; min-width: 34px; justify-content: center; font-variant-numeric: tabular-nums; flex: none; }
+.bar-actions { flex: none; margin-left: auto; }
+
+/* 군집: 한 칸 요약 + 눌렀을 때만 전체 격자 */
+.chip.fleet { background: var(--text) !important; color: #0b0c0e; border-color: var(--text); gap: 8px; padding: 5px 10px !important; }
+.chip.fleet b { font-size: 15px; font-weight: 800; }
+.fleet-n { font-size: 11px; font-weight: 700; padding: 1px 6px; border-radius: 5px; background: rgba(11, 12, 14, 0.12); font-variant-numeric: tabular-nums; }
+.fleet-n.air::before { content: '↑'; margin-right: 2px; }
+.fleet-n.warn { background: var(--warn); }
+.fleet-n.bad { background: var(--bad); color: #fff; }
+.fleet-grid { display: none; position: absolute; left: 0; top: calc(100% + 8px); z-index: 60; grid-template-columns: repeat(10, 34px); gap: 4px; padding: 8px; background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 10px; }
+.top-bar.fleet-open .fleet-grid { display: grid; }
+.fleet-grid .chip { background: #1d1f24 !important; }
+.fleet-grid .chip.selected { background: var(--text) !important; }
+
+/* 명령 입력창 (Ctrl+K · /) */
+.palette-shade { display: none; position: fixed; inset: 0; z-index: 2000; background: rgba(0, 0, 0, 0.35); align-items: flex-start; justify-content: center; padding-top: 18vh; }
+.palette-shade.open { display: flex; }
+.palette { width: min(520px, calc(100vw - 24px)); background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 14px; overflow: hidden; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.6); }
+.palette-input { width: 100%; border: 0; border-bottom: 1px solid var(--stroke); border-radius: 0; background: transparent; padding: 16px 18px; font-size: 18px; font-weight: 600; outline: none !important; }
+.palette-list { max-height: 46vh; overflow-y: auto; padding: 6px; }
+.palette-row { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 0; border-radius: 8px; background: transparent; text-align: left; }
+.palette-row.on { background: #24272d; }
+.palette-row:disabled { opacity: 0.3; }
+.palette-label { font-size: 14px; font-weight: 600; }
+.palette-hint { font-size: 11px; color: var(--muted); }
+
+/* =====================================================================
+   임무 만들기: 방식 그림 → 지도 찍기 → 한 줄 결과 → 올리기 → 시작. 단계 번호·설명문 없음.
+   ===================================================================== */
+.mission-panel { width: 440px; border-radius: 14px; background: var(--glass-strong); }
+@media (min-width: 761px) {
+  body.lean .mission-panel { right: auto; left: 50%; bottom: 74px; transform: translateX(-50%); max-height: calc(100vh - 150px); }
+  body.lean .mission-panel > .mission-section:nth-child(2) { display: none; }
+  body.lean.mission-open .manual-bar { display: none; }
+  body.lean.mission-open .pick-hint { left: 50%; max-width: none; }
+}
+.mission-header { padding: 8px 8px 8px 14px; font-size: 12px; font-weight: 700; color: var(--muted); background: transparent; border-bottom: 0; }
+.mission-header .tool-button { border: 0; background: transparent; padding: 4px 9px; color: var(--muted); }
+.mission-section { padding: 4px 12px 10px; border-bottom: 0; gap: 8px; }
+.mission-panel .mission-subtitle, .mission-panel .mission-kind-title, .mission-hint:empty { display: none; }
+.mission-form { flex-direction: row; flex-wrap: wrap; align-items: center; }
+.mission-kind { display: contents; }
+.mission-grid2 { display: contents; }
+.mission-pick-row { order: -1; flex: 1 0 100%; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.mkind { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 12px 4px 9px !important; border-radius: 10px; background: #1d1f24; border: 1px solid transparent; }
+.mkind span { font-size: 10px; font-weight: 600; color: var(--muted); }
+.mkind:hover:not(:disabled) { background: #2a2d33; }
+.mission-form .command.mkind.active { background: var(--accent); color: #0b0c0e; border-color: var(--accent); box-shadow: none; }
+.mission-form .command.mkind.active span { color: #0b0c0e; }
+.mission-form label.mchip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 9px; border-radius: 8px; background: #1d1f24; color: var(--muted); font-size: 12px; justify-content: flex-start; }
+.mchip-sign { font-size: 13px; width: 14px; text-align: center; }
+.mchip input, .mission-grid2 .mchip input[type='number'] { width: 46px; border: 0; background: transparent; padding: 0; text-align: right; font-weight: 700; font-size: 13px; color: var(--text); outline: none; -moz-appearance: textfield; }
+.mchip input::-webkit-outer-spin-button, .mchip input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.mchip-unit { font-size: 10px; }
+.mchip:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
+.msum { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.msum.ok { color: var(--ok); }
+.msum.ok b { color: var(--text); }
+.msum.fail { color: #ff8a80; font-size: 13px; line-height: 1.4; }
+.mission-message { background: transparent; padding: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+details.mission-detail > summary, details.mission-more > summary { cursor: pointer; font-size: 11px; color: var(--muted); list-style: none; }
+details.mission-detail > summary::-webkit-details-marker, details.mission-more > summary::-webkit-details-marker { display: none; }
+details.mission-detail[open] > summary { margin-bottom: 6px; }
+details.mission-detail > * + * { margin-top: 6px; }
+.mission-footer { grid-template-columns: 1fr 44px; padding: 0 12px 12px; background: transparent; border-top: 0; position: static; }
+.mission-footer .command { border-radius: 9px; }
+.mission-why { display: none; }
+details.mission-more { padding: 0 12px 8px; }
+details.mission-more > summary { text-align: center; font-size: 16px; line-height: 1; padding: 2px; }
+details.mission-more[open] { display: flex; flex-direction: column; gap: 8px; }
+details.mission-more .mission-section { padding: 0; }
+details.mission-more .mission-kind { display: flex; }
+details.mission-more .mission-grid2 { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.mission-panel.picking .mission-footer, .mission-panel.picking .mission-more { display: none; }
+
+/* 직접 찍기 */
+.mission-pick-row { grid-template-columns: repeat(5, 1fr); }
+.mission-path-done { flex: 1 0 100%; padding: 11px !important; border-radius: 9px; }
+
+/* 도크: 모드 · 높이 · 속도를 눌러서 바로 바꾼다 */
+@media (min-width: 761px) {
+  .dock-modebtn { height: 40px; padding: 0 11px; border: 0; border-radius: 9px; background: #1d1f24; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: 0.05em; }
+  .dock-modebtn.armed { color: var(--ok); }
+  .dock-modebtn:hover, .dock-stat.tap:hover { background: #2a2d33; }
+  .dock-stat.tap { cursor: pointer; }
+  .dock.lost .dock-stats { opacity: 0.35; }
+  .dock-pop { display: none; position: absolute; bottom: 62px; transform: translateX(-50%); background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 12px; padding: 6px; gap: 4px; }
+  .dock-pop.open { display: flex; }
+  .dock-pop.modes { display: none; grid-template-columns: repeat(2, 1fr); width: 210px; }
+  .dock-pop.modes.open { display: grid; }
+  .dock-mode { height: 36px; border: 0; border-radius: 8px; background: #1d1f24; color: var(--text); font-size: 12px; font-weight: 700; letter-spacing: 0.03em; }
+  .dock-mode:hover { background: #2a2d33; }
+  .dock-mode.on { background: var(--text); color: #0b0c0e; }
+  .dock-mode.manual { color: var(--muted); }
+  .dock-mode.armed { background: var(--warn); color: #0b0c0e; }
+  .dock-pop.step { align-items: center; }
+  .dock-step { width: 40px; height: 40px; border: 0; border-radius: 9px; background: #1d1f24; color: var(--text); font-size: 20px; font-weight: 600; }
+  .dock-step:hover { background: #2a2d33; }
+  .dock-step.go { background: var(--accent); color: #0b0c0e; }
+  .dock-step-value { min-width: 84px; text-align: center; font-size: 18px; font-variant-numeric: tabular-nums; }
+  .dock-note { display: none; position: absolute; bottom: 62px; left: 50%; transform: translateX(-50%); white-space: nowrap; background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 9px; padding: 7px 12px; font-size: 13px; font-weight: 700; color: var(--ok); }
+  .dock-note.open { display: block; }
+  .dock-note.bad { color: #ff8a80; }
+}
+
+/* =====================================================================
+   겉모습 3: 반투명 유리 (리퀴드 글래스 풍).
+   둥근 캡슐이 지도 위에 떠 있고, 뒤가 흐리게 비친다. 위쪽 가장자리에 빛이 맺힌다. 색은 상태에만 쓴다.
+   ===================================================================== */
+:root {
+  --accent: #f5f5f7;
+  --glass: rgba(24, 26, 32, 0.46);
+  --glass-strong: rgba(24, 26, 32, 0.62);
+  --stroke: rgba(255, 255, 255, 0.16);
+  --stroke-strong: rgba(255, 255, 255, 0.26);
+  --muted: rgba(235, 238, 245, 0.62);
+  --lg-blur: blur(26px) saturate(185%);
+  --lg-edge: inset 0 1px 0 rgba(255, 255, 255, 0.34), inset 0 -1px 0 rgba(255, 255, 255, 0.07), inset 0 0 0 1px rgba(255, 255, 255, 0.05);
+  --lg-shadow: 0 10px 36px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.18);
+  --lg-ease: cubic-bezier(0.2, 0.9, 0.25, 1.05);
+}
+.dock, .mission-panel, .palette, .dock-pop, .dock-note, .card, .top-bar, .sim-body, .tool-button, .chip, .bar-button, .fleet-grid,
+.settings-menu, .map-menu, .pick-hint, .view-badge, .map-loading, .command-result, .airspace-body, .safety-body, .render-body, .setup-body, .twin-bar,
+body.lean:not(.detail-open) .message-panel .alert-card, .alert-layer .alert-card {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
+  border: 1px solid var(--stroke);
+  box-shadow: var(--lg-edge), var(--lg-shadow);
+  color: var(--text);
+}
+/* 모양: 캡슐과 큰 둥근 모서리 */
+.dock { height: 60px; padding: 0 8px; border-radius: 30px; gap: 6px; bottom: 14px; }
+.dock-who, .dock-modebtn, .dock-act, .dock-stat, .dock-step { border-radius: 999px; height: 44px; }
+.dock-act { width: 46px; }
+.dock-act.go { width: 68px; }
+.dock-pop, .dock-note { bottom: 70px; border-radius: 24px; padding: 8px; }
+.dock-note { border-radius: 999px; padding: 8px 16px; }
+.dock-mode { border-radius: 999px; height: 38px; }
+.chip, .bar-button, .tool-button, .pick-hint, .view-badge { border-radius: 999px; }
+.tool-button { padding: 8px 14px; }
+.card { border-radius: 24px; padding: 14px 16px; }
+.mission-panel, .palette { border-radius: 28px; }
+.mkind { border-radius: 20px; }
+.mission-form label.mchip, .mission-footer .command, .mission-path-done { border-radius: 999px; }
+.fleet-grid { border-radius: 22px; padding: 10px; }
+.fleet-grid .chip { border-radius: 999px; }
+.alert-card { border-radius: 22px; padding: 12px 14px; }
+.alert-command, .alert-ack, .command, .scope { border-radius: 999px; }
+.command-scope { border-radius: 999px; }
+.settings-menu, .map-menu { border-radius: 22px; }
+.palette-row { border-radius: 16px; }
+.slot-pip { border-radius: 26px; box-shadow: var(--lg-shadow), 0 0 0 1px var(--stroke-strong); }
+.pip-swap { border-radius: 999px; }
+/* 안쪽 요소: 유리 위의 더 밝은 유리 */
+.dock-act, .dock-modebtn, .dock-step, .dock-mode, .mkind, .mission-form label.mchip, .fleet-grid .chip, .command, .command-scope, .palette-row.on {
+  background: rgba(255, 255, 255, 0.11) !important; box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); border-color: transparent;
+}
+.dock-act:hover:not(:disabled), .dock-modebtn:hover, .dock-stat.tap:hover, .dock-step:hover, .dock-mode:hover, .mkind:hover:not(:disabled), .command:hover:not(:disabled), .tool-button:hover, .chip:hover {
+  background: rgba(255, 255, 255, 0.2) !important;
+}
+.dock-act:disabled, .command:disabled { background: rgba(255, 255, 255, 0.04) !important; color: rgba(255, 255, 255, 0.28); box-shadow: none; }
+.dock-detail { background: transparent !important; box-shadow: none; }
+/* 고른 것 · 주 동작: 불투명한 흰 유리 */
+.dock-who, .chip.selected, .chip.fleet, .tool-button.active, .dock-mode.on, .scope.active, .dock-act.go, .dock-step.go, .c-takeoff, .c-hold,
+.mission-form .command.mkind.active, .command.confirm-yes, .command.confirm-yes:hover:not(:disabled), .fleet-grid .chip.selected, .pick-hint, .alert-command {
+  background: rgba(255, 255, 255, 0.92) !important; color: #0b0c0e !important; border-color: transparent;
+  box-shadow: inset 0 1px 0 #fff, 0 4px 16px rgba(0, 0, 0, 0.2);
+}
+.mission-form .command.mkind.active span { color: #0b0c0e; }
+.dock-who.all { background: rgba(255, 255, 255, 0.92) !important; }
+.dock-act.warn, .c-rtl { background: rgba(255, 173, 31, 0.92) !important; color: #0b0c0e; }
+.dock-act.ok, .c-land { background: rgba(61, 220, 132, 0.92) !important; color: #0b0c0e; }
+.dock-act.danger { color: #ff6b61; }
+.dock-mode.armed, .mission-footer .command.mission-start.armed { background: rgba(255, 173, 31, 0.95) !important; color: #0b0c0e !important; }
+.alert-card.emergency .alert-command { background: var(--bad) !important; color: #fff !important; }
+/* 경고 카드: 색 유리 */
+body.lean:not(.detail-open) .message-panel .alert-card.emergency, .alert-layer .alert-card.emergency, .alert-card.emergency { background: rgba(120, 22, 26, 0.55); border-color: rgba(255, 99, 90, 0.6); }
+body.lean:not(.detail-open) .message-panel .alert-card.warning, .alert-layer .alert-card.warning, .alert-card.warning { background: rgba(92, 62, 10, 0.5); border-color: rgba(255, 173, 31, 0.5); }
+/* 글자 */
+.dock-value { font-size: 18px; font-weight: 650; }
+.dock-stat { color: rgba(255, 255, 255, 0.55); }
+.dock-actions { border-left-color: rgba(255, 255, 255, 0.14); }
+.mission-header, .card-title, .gauge-label, .mkind span, .mchip-sign, .mchip-unit { color: var(--muted); }
+.palette-shade { background: rgba(0, 0, 0, 0.18); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
+.palette-input { border-bottom-color: rgba(255, 255, 255, 0.12); }
+.mission-footer, .mission-header { background: transparent; }
+body.lean:not(.detail-open) .top-bar { background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.lean:not(.detail-open) .command-panel:not(.confirming) { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.lean:not(.detail-open) .slot-right > .message-panel { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+body.lean:not(.detail-open) .slot-right > .command-panel.confirming { border-radius: 28px; bottom: 84px; }
+body.lean .mission-panel { bottom: 84px; }
+body.lean .manual-bar { bottom: 86px; }
+/* 움직임: 눌렀을 때 살짝 눌리고, 뜨는 것은 아래에서 부드럽게 */
+.dock-act, .dock-who, .dock-modebtn, .chip, .tool-button, .mkind, .command, .dock-mode, .dock-step { transition: transform 0.18s var(--lg-ease), background 0.18s ease; }
+.dock-act:active:not(:disabled), .dock-who:active, .dock-modebtn:active, .chip:active, .tool-button:active, .mkind:active, .dock-mode:active, .dock-step:active { transform: scale(0.93); }
+@keyframes lg-rise { from { opacity: 0; transform: translate(-50%, 12px) scale(0.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
+@keyframes lg-pop { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
+@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+  body.lean .mission-panel.open, .dock-pop.open, .dock-note.open, body.lean:not(.detail-open) .slot-right > .command-panel.confirming { animation: lg-rise 0.32s var(--lg-ease); }
+  .palette-shade.open .palette, .top-bar.fleet-open .fleet-grid { animation: lg-pop 0.28s var(--lg-ease); }
+}
+
+/* 알림: 색 카드 대신 중립 유리 + 상태 점 하나 (리퀴드 글래스 알림 풍) */
+.alert-card, .alert-layer .alert-card, body.lean:not(.detail-open) .message-panel .alert-card,
+.alert-card.warning, .alert-card.emergency, .alert-layer .alert-card.warning, .alert-layer .alert-card.emergency,
+body.lean:not(.detail-open) .message-panel .alert-card.warning, body.lean:not(.detail-open) .message-panel .alert-card.emergency {
+  background: var(--glass) !important; border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.28);
+  border-radius: 24px; padding: 12px 14px 12px 34px;
+}
+.alert-card::before { left: 14px !important; top: 17px !important; bottom: auto !important; width: 9px !important; height: 9px; border-radius: 50%; }
+.alert-card.warning::before { background: #ffb020 !important; }
+.alert-card.emergency::before { background: #ff453a !important; box-shadow: 0 0 0 4px rgba(255, 69, 58, 0.25), 0 0 14px rgba(255, 69, 58, 0.9); animation: alert-dot 1.1s ease-in-out infinite; }
+@keyframes alert-dot { 50% { box-shadow: 0 0 0 7px rgba(255, 69, 58, 0.08), 0 0 18px rgba(255, 69, 58, 0.9); } }
+.alert-card.emergency { border-color: rgba(255, 99, 90, 0.55) !important; }
+.alert-card .alert-title, .alert-card.warning .alert-title, .alert-card.emergency .alert-title { color: #fff; font-weight: 650; font-size: 14px; letter-spacing: -0.01em; }
+.alert-detail { color: rgba(255, 255, 255, 0.62); font-size: 12px; }
+.alert-action { color: rgba(255, 255, 255, 0.85); font-weight: 500; }
+.alert-command { background: rgba(255, 255, 255, 0.92) !important; color: #0b0c0e !important; font-weight: 650; padding: 7px 14px; }
+.alert-ack { background: rgba(255, 255, 255, 0.12); border: 0; color: #fff; padding: 7px 14px; }
+.alert-auto { background: rgba(255, 255, 255, 0.1); border: 0; border-radius: 999px; padding: 5px 6px 5px 12px; }
+.alert-auto-text { color: #fff; font-weight: 600; }
+.alert-auto-cancel { border: 0; background: rgba(255, 255, 255, 0.16); border-radius: 999px; }
+.alert-card.acked { padding: 8px 12px 8px 34px; opacity: 0.7; }
+.alert-card.acked::before { top: 12px !important; animation: none; box-shadow: none; }
+.alert-card.resolved { border-style: solid !important; opacity: 0.5; }
+
+/* 지도 위에 따로 떠 있던 단추(기체 수·따라가기·점검·트윈·설정)는 모두 아래 한 줄로 들어갔다 */
+@media (min-width: 761px) {
+  body.lean:not(.detail-open) .top-bar { display: none; }
+  body.lean .docked { display: none !important; }
+  body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; }
+  body.lean .safety-panel { top: 12px; left: 12px; }
+  .dock-tools { margin-left: 4px; }
+  .dock-act { position: relative; }
+  .dock-badge { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; color: #0b0c0e; }
+  .dock-badge:empty { display: none; }
+  .dock-badge.warn { background: #ffb020; }
+  .dock-badge.bad { background: #ff453a; color: #fff; }
+  .dock-fleet { display: none; position: absolute; left: 0; bottom: calc(100% + 10px); flex-direction: column; gap: 8px; padding: 10px; border-radius: 24px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.28); }
+  .dock-fleet.open { display: flex; animation: lg-rise 0.28s var(--lg-ease); }
+  .dock-fleet-grid { display: grid; gap: 4px; }
+  .dock-fleet-cell, .dock-fleet-all { height: 34px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.1); color: #fff; font-weight: 600; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .dock-fleet-all { display: flex; align-items: center; justify-content: center; gap: 8px; }
+  .dock-fleet-cell:hover, .dock-fleet-all:hover { background: rgba(255, 255, 255, 0.2); }
+  .dock-fleet-cell.air { box-shadow: inset 0 0 0 1.5px rgba(61, 220, 132, 0.9); }
+  .dock-fleet-cell.warn { background: rgba(255, 176, 32, 0.85); color: #0b0c0e; }
+  .dock-fleet-cell.bad { background: rgba(255, 69, 58, 0.9); }
+  .dock-fleet-cell.on, .dock-fleet-all.on { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+}
+
+/* 야외 모드: 불투명 · 고대비 */
+body.outdoor { --glass: rgba(6, 7, 9, 0.96); --glass-strong: #060709; --lg-blur: none; --stroke: rgba(255, 255, 255, 0.34); --muted: #d5d9e0; }
+body.outdoor .dock-value { font-size: 21px; font-weight: 750; }
+body.outdoor .dock-stat, body.outdoor .alert-detail, body.outdoor .settings-note, body.outdoor .airspace-note { color: #fff; }
+body.outdoor .dock { height: 60px; }
+
+/* ===== 줄 맞춤: 설정 창은 모두 같은 자리 · 같은 격자 ===== */
+@media (min-width: 761px) {
+  body.lean .airspace-panel, body.lean .render-panel, body.lean .setup-panel, body.lean .sim-panel { left: 12px; top: 12px; }
+  body.lean .render-body, body.lean .setup-body { left: 12px; top: 12px; }
+  body.lean .airspace-body, body.lean .render-body { width: 340px; max-height: calc(100vh - 110px); padding: 16px; }
+  body.lean .setup-body { height: calc(100vh - 110px); padding: 16px; }
+}
+/* 공역: 이름 | 값 | 단위 세 칸으로, 한 줄에 두 항목씩 */
+.airspace-row { display: grid; grid-template-columns: 1fr 1fr; gap: 8px 12px; align-items: center; }
+.airspace-field { display: grid; grid-template-columns: 34px minmax(0, 1fr) 14px; align-items: center; gap: 6px; }
+.airspace-field-label { white-space: nowrap; }
+.airspace-body input[type=number], .airspace-body input[type=text], .airspace-body select { width: 100%; min-width: 0; height: 32px; box-sizing: border-box; }
+.airspace-body .tool-button { width: 100%; min-height: 34px; text-align: center; justify-content: center; grid-column: 1 / -1; }
+.airspace-section { gap: 8px; padding-bottom: 14px; }
+.airspace-title { font-size: 13px; }
+/* 화면 효과: 체크 칸 | 이름 */
+.render-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 10px; min-height: 28px; padding: 0; }
+.render-slider { grid-template-columns: 34px minmax(0, 1fr) 44px; }
+.render-buttons { display: grid; grid-template-columns: 1fr 1fr; }
+.render-buttons .tool-button { text-align: center; justify-content: center; }
+/* 기체 설정: 단추·입력은 같은 폭 · 같은 높이 */
+.setup-bar { gap: 8px; }
+.setup-bar .tool-button { min-width: 128px; min-height: 32px; text-align: center; justify-content: center; }
+.setup-bar input[type="number"] { width: 72px; height: 32px; box-sizing: border-box; }
+.setup-tabs .tool-button { min-width: 96px; text-align: center; justify-content: center; }
+.setup-row { grid-template-columns: 200px 150px 1fr; min-height: 30px; }
+.setup-group { padding: 9px 12px; }
+.setup-group summary { min-height: 22px; }
+.safety-param { display: grid; grid-template-columns: minmax(0, 1fr) 150px; }
+.safety-param select, .safety-param input { width: 100%; box-sizing: border-box; height: 30px; }
+/* 설정 메뉴: 이름 | 설명 두 줄 고정 높이 */
+.settings-item { min-height: 48px; justify-content: center; width: 100%; text-align: left; }
+@media (min-width: 761px) { body.lean .airspace-body, body.lean .safety-body { position: fixed; left: 12px; top: 12px; } }
+.airspace-field { grid-template-columns: 54px minmax(0, 1fr) 14px; }
+
+/* ===== 설정 창 하나: 왼쪽 갈래 | 오른쪽 내용 ===== */
+.settings-sheet { display: none; position: fixed; z-index: 58; left: 12px; top: 12px; width: min(760px, calc(100vw - 24px)); height: calc(100vh - 100px); border-radius: 28px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 50px rgba(0, 0, 0, 0.35); }
+.settings-sheet.open { display: block; animation: lg-rise 0.3s var(--lg-ease); }
+.settings-rail { position: absolute; left: 0; top: 0; bottom: 0; width: 176px; box-sizing: border-box; padding: 14px 10px; display: flex; flex-direction: column; gap: 4px; border-right: 1px solid rgba(255, 255, 255, 0.1); }
+.settings-title { display: flex; align-items: center; justify-content: space-between; height: 36px; padding: 0 6px 0 10px; margin-bottom: 6px; font-size: 16px; font-weight: 700; color: #fff; }
+.settings-close { width: 30px; height: 30px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 13px; }
+.settings-tab, .settings-switch { display: grid; align-items: center; width: 100%; box-sizing: border-box; border: 0; border-radius: 14px; background: transparent; color: #fff; text-align: left; padding: 0 10px; }
+.settings-tab { grid-template-rows: auto auto; align-content: center; gap: 2px; height: 52px; }
+.settings-tab:hover, .settings-switch:hover { background: rgba(255, 255, 255, 0.08); }
+.settings-tab.on { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+.settings-tab.on .settings-note { color: rgba(11, 12, 14, 0.6); }
+.settings-label { font-size: 14px; font-weight: 650; }
+.settings-note { font-size: 11px; color: rgba(255, 255, 255, 0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.settings-gap { flex: 1; }
+.settings-switch { grid-template-columns: 1fr 38px; height: 40px; }
+.settings-knob { width: 38px; height: 22px; border-radius: 11px; background: rgba(255, 255, 255, 0.18); position: relative; transition: background 0.18s; }
+.settings-knob::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.18s; }
+.settings-switch.on .settings-knob { background: #30d158; }
+.settings-switch.on .settings-knob::after { transform: translateX(16px); }
+@media (min-width: 761px) {
+  /* 갈래의 내용(원래 따로 뜨던 창)을 오른쪽 칸 자리에 놓는다 */
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body {
+    position: fixed; z-index: 59; left: 188px; top: 12px; width: min(584px, calc(100vw - 200px)); height: calc(100vh - 100px); max-height: none; box-sizing: border-box;
+    padding: 18px 20px; overflow-y: auto; background: none !important; border: 0 !important; box-shadow: none !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; animation: none !important;
+  }
+  body.lean .setup-title, body.lean .setup-head > .tool-button:last-child { display: none; }
+  /* 지도에서 찍는 동안에는 설정 창이 비켜 준다 */
+  body:has(.pick-hint.visible) .settings-sheet, body:has(.pick-hint.visible) .airspace-body { opacity: 0; pointer-events: none; }
+  .pip-views { position: absolute; left: 8px; bottom: 8px; z-index: 5; display: flex; gap: 6px; }
+  .pip-view { width: 32px; height: 32px; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: rgba(20, 22, 26, 0.55); color: #fff; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  .pip-view svg { width: 16px; height: 16px; }
+  .pip-view:hover { background: rgba(255, 255, 255, 0.9); color: #0b0c0e; }
+  .dock-kill { color: #ff453a; overflow: hidden; }
+  .dock-kill[hidden] { display: none; }
+  .dock-kill-fill { position: absolute; inset: 0; background: #ff453a; transform: scaleX(0); transform-origin: left; opacity: 0.85; z-index: -1; }
+  .dock-kill.holding { color: #fff; }
+  .dock-kill.holding .dock-kill-fill { transform: scaleX(1); transition: transform 1s linear; }
+}
+@media (max-width: 760px) {
+  .settings-sheet { top: 56px; height: auto; width: 200px; left: auto; right: 8px; }
+  .settings-rail { position: static; width: auto; border: 0; }
+}
+@media (min-width: 761px) { body.lean .airspace-panel, body.lean .render-panel, body.lean .setup-panel, body.lean .sim-panel { z-index: 59; } }
+
+/* ===== 쓰임에 따라 자리를 나눈다: 위 왼쪽 = 보는 것 · 아래 가운데 = 지금 할 일 · 아래 오른쪽 = 가끔 ===== */
+.dock-status, .dock-corner { display: none; }
+@media (min-width: 761px) {
+  .dock-status { position: fixed; left: 12px; top: 12px; z-index: 46; display: flex; align-items: center; gap: 4px; height: 54px; padding: 0 6px; border-radius: 999px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.28); }
+  .dock-status.lost .dock-stats { opacity: 0.35; }
+  .dock-status .dock-pop { bottom: auto; top: 64px; }
+  .dock-status .dock-fleet { bottom: auto; top: calc(100% + 10px); }
+  .dock-corner { position: fixed; right: 12px; bottom: 10px; z-index: 46; display: flex; gap: 6px; }
+  .dock-corner .dock-act { width: 44px; height: 44px; border-radius: 50%; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); }
+  .dock-corner .dock-act.on { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+  .dock .dock-actions { border-left: 0; padding-left: 0; gap: 6px; }
+  .dock.empty { display: none; }
+  .dock .dock-kill { margin-left: 18px; }
+  .dock .dock-act { width: 52px; }
+  .dock .dock-act.go { width: 76px; }
+  /* 설정 창과 점검 창은 상태 줄 아래에서 시작한다 (상태는 늘 보여야 한다) */
+  .settings-sheet { top: 76px; height: calc(100vh - 164px); }
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: 76px; height: calc(100vh - 164px); }
+  body.lean .safety-panel, body.lean .safety-body { top: 76px; }
+}
+/* 새로고침: 직전 화면이 그대로 보이고, 위에 가는 진행 줄만 */
+.map-curtain.snap { background-size: cover; background-position: center; align-items: flex-start; }
+.map-curtain.snap .map-curtain-box { width: 100%; gap: 0; }
+.map-curtain.snap .map-curtain-title, .map-curtain.snap .map-curtain-note { display: none; }
+.map-curtain.snap .map-curtain-bar { border-radius: 0; height: 2px; background: none; }
+.select-box { display: none; position: absolute; z-index: 6; border: 1.5px solid #fff; background: rgba(255, 255, 255, 0.14); border-radius: 6px; pointer-events: none; }
+.dock-fleet-top { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.dock-fleet-multi { font-weight: 500; }
+.mission-footer .command.mission-upload-only { flex: none; background: rgba(255, 255, 255, 0.1) !important; color: #fff !important; font-weight: 500; }
+
+/* 비행 전 점검: 누른 단추 바로 위에, 결론 한 줄 + 점검표 */
+@media (min-width: 761px) {
+  body.lean .safety-panel { left: 0; top: 0; }
+  body.lean .safety-body { left: 0; right: 0; margin: 0 auto; top: auto; bottom: 84px; width: 440px; max-height: calc(100vh - 180px); min-height: 0; padding: 16px 18px; gap: 12px; border-radius: 26px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 50px rgba(0, 0, 0, 0.35); }
+}
+.safety-head { font-size: 17px; font-weight: 700; color: #fff; }
+.safety-head.ok { color: #30d158; }
+.safety-head.warn { color: #ffb020; }
+.safety-head.fail { color: #ff453a; }
+.safety-checks { gap: 0; }
+.safety-check { grid-template-columns: 22px 118px minmax(0, 1fr); gap: 8px; font-size: 13px; align-items: center; min-height: 32px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.safety-check:first-child { border-top: 0; }
+.safety-check-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.6); }
+.safety-check.warn .safety-check-detail, .safety-check.fail .safety-check-detail { white-space: normal; color: #fff; }
+.safety-more > summary { cursor: pointer; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); list-style: none; padding: 4px 0; }
+.safety-more > summary::after { content: ' ›'; }
+.safety-more[open] > summary::after { content: ' ⌄'; }
+.safety-more[open] { display: flex; flex-direction: column; gap: 10px; }
+
+/* 「자세히」 창: 동작 단추는 아래 가운데에 이미 있다 → 명령 창은 다시 보여 주지 않는다 (확인·결과만 아래 줄 위에 뜬다) */
+@media (min-width: 761px) {
+  body.lean.detail-open .slot-right > .command-panel { display: none; }
+  body.lean.detail-open .slot-right > .command-panel.confirming,
+  body.lean.detail-open .slot-right > .command-panel:has(.command-result.visible) { display: block; position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); width: 360px; z-index: 47; pointer-events: auto; border-radius: 28px; }
+  body.lean.detail-open .command-panel > .card-title, body.lean.detail-open .command-panel .command-scope,
+  body.lean.detail-open .command-panel .command-grid, body.lean.detail-open .command-panel .command-row { display: none; }
+  body.lean.detail-open .command-panel .command-result { margin-top: 0; }
+}
+
+/* 알림은 눈에 들어와야 한다: 유리가 아니라 불투명. 경고 = 검정 바탕 + 노란 표시, 비상 = 빨간 바탕 전체. 화면 위 가운데 */
+@media (min-width: 761px) {
+  body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; left: 50%; right: auto; transform: translateX(-50%); width: 460px; }
+}
+.alert-card, .alert-layer .alert-card, body.lean:not(.detail-open) .message-panel .alert-card,
+.alert-card.warning, .alert-layer .alert-card.warning, body.lean:not(.detail-open) .message-panel .alert-card.warning {
+  background: #0b0c0e !important; border: 1.5px solid #ffb020 !important; -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 12px 36px rgba(0, 0, 0, 0.55); padding: 14px 16px 14px 56px; border-radius: 22px;
+}
+.alert-card.emergency, .alert-layer .alert-card.emergency, body.lean:not(.detail-open) .message-panel .alert-card.emergency {
+  background: #e5261c !important; border: 1.5px solid #fff !important; box-shadow: 0 0 0 6px rgba(229, 38, 28, 0.35), 0 12px 36px rgba(0, 0, 0, 0.55);
+  animation: alert-pulse 0.9s ease-in-out infinite;
+}
+@keyframes alert-pulse { 50% { box-shadow: 0 0 0 12px rgba(229, 38, 28, 0.12), 0 12px 36px rgba(0, 0, 0, 0.55); } }
+.alert-card::before { left: 14px !important; top: 14px !important; width: 30px !important; height: 30px; border-radius: 50%; content: '!'; display: flex; align-items: center; justify-content: center; font-size: 19px; font-weight: 800; animation: none !important; box-shadow: none !important; }
+.alert-card.warning::before { background: #ffb020 !important; color: #0b0c0e; }
+.alert-card.emergency::before { background: #fff !important; color: #e5261c; }
+.alert-card .alert-title, .alert-card.warning .alert-title, .alert-card.emergency .alert-title { font-size: 17px; font-weight: 750; color: #fff; }
+.alert-card.warning .alert-title { color: #ffc24d; }
+.alert-detail { font-size: 13.5px; color: rgba(255, 255, 255, 0.9); }
+.alert-action { font-size: 13.5px; color: #fff; font-weight: 600; }
+.alert-card.emergency .alert-command { background: #fff !important; color: #c01810 !important; }
+.alert-command, .alert-ack { font-size: 14px; padding: 9px 18px; }
+.alert-card.emergency .alert-ack { background: rgba(0, 0, 0, 0.25); }
+.alert-card.acked, .alert-card.acked.emergency { padding: 8px 12px 8px 44px; opacity: 0.85; animation: none; background: #0b0c0e !important; border-color: rgba(255, 255, 255, 0.3) !important; box-shadow: none; }
+.alert-card.acked::before { top: 7px !important; left: 10px !important; width: 22px !important; height: 22px; font-size: 14px; }
+.alert-card.acked .alert-title { font-size: 13px; }
+.alert-card.resolved { opacity: 0.6; }
+.alert-card.emergency, .alert-layer .alert-card.emergency, body.lean:not(.detail-open) .message-panel .alert-card.emergency { padding: 14px 16px 14px 56px; border-radius: 22px; -webkit-backdrop-filter: none; backdrop-filter: none; }
+.alert-card.acked.emergency { padding: 8px 12px 8px 44px; }
+
+/* 알림 세기를 단계에 맞춘다: 경고는 한 줄 알약(올리면 펼쳐짐), 비상만 크게 */
+@media (min-width: 761px) {
+  body.lean:not(.detail-open) .message-panel .alert-list { align-items: center; overflow: visible; }
+  body.lean:not(.detail-open) .message-panel .alert-card.warning:not(.emergency) { width: auto; max-width: 440px; padding: 8px 16px 8px 40px !important; border-radius: 20px; border-width: 1px !important; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
+  body.lean:not(.detail-open) .message-panel .alert-card.warning::before { left: 10px !important; top: 8px !important; width: 20px !important; height: 20px; font-size: 13px; }
+  body.lean:not(.detail-open) .message-panel .alert-card.warning .alert-title { font-size: 14px; font-weight: 650; white-space: nowrap; }
+  body.lean:not(.detail-open) .message-panel .alert-card.warning:not(:hover) .alert-detail,
+  body.lean:not(.detail-open) .message-panel .alert-card.warning:not(:hover) .alert-action,
+  body.lean:not(.detail-open) .message-panel .alert-card.warning:not(:hover) .alert-buttons,
+  body.lean:not(.detail-open) .message-panel .alert-card.warning:not(:hover) .alert-auto:not(.visible) { display: none; }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency { width: 440px; }
+}
+
+/* 알림이 화면을 가리지 않게: 오른쪽 위 구석, 한 번에 두 개까지. 나머지와 확인한 것은 접어 두고 올리면 펼친다 */
+@media (min-width: 761px) {
+  body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; left: auto; right: 12px; transform: none; width: 340px; }
+  body.lean:not(.detail-open) .message-panel .alert-list { align-items: flex-end; gap: 6px; max-height: none; }
+  body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card:nth-child(n+3),
+  body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card.acked,
+  body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card.resolved { display: none; }
+  body.lean:not(.detail-open) .message-panel .alert-list:hover { max-height: calc(100vh - 120px); overflow-y: auto; }
+  body.lean:not(.detail-open) .message-panel .alert-list:has(.alert-card:nth-child(3)):not(:hover)::after { content: '알림 더 있음'; align-self: flex-end; padding: 4px 12px; border-radius: 999px; background: #0b0c0e; color: rgba(255, 255, 255, 0.8); font-size: 12px; border: 1px solid rgba(255, 255, 255, 0.25); }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency { width: 340px; box-sizing: border-box; padding: 10px 14px 10px 48px; animation: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency::before { left: 12px !important; top: 11px !important; width: 24px !important; height: 24px; font-size: 15px; }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency .alert-title { font-size: 15px; }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency .alert-detail, body.lean:not(.detail-open) .message-panel .alert-card.emergency .alert-action { font-size: 12.5px; }
+  body.lean:not(.detail-open) .message-panel .alert-card.emergency .alert-buttons { margin-top: 6px; }
+  body.lean:not(.detail-open) .message-panel .alert-card .alert-command, body.lean:not(.detail-open) .message-panel .alert-card .alert-ack { font-size: 12.5px; padding: 6px 14px; }
+}
+
+/* 임무 창 아래 줄: 올리고 시작 | 올리기만 | 버리기 가 한 줄에 들어가게 (전에는 44px 칸에 '올리기만'이 넘쳐 잘리고, 버리기가 다음 줄로 밀려 빈 긴 버튼이 됐다) */
+.mission-footer { grid-template-columns: minmax(0, 1fr) auto 44px; align-items: center; }
+.mission-footer > .mission-why, .mission-footer > .mission-start { grid-column: 1 / -1; }
+.mission-footer .command.mission-upload-only { white-space: nowrap; padding-left: 14px; padding-right: 14px; }
+.mission-footer > :empty:not(button) { display: none; }
+/* 가리킨 곳 좌표: 가운데 아래는 도크·임무 창과 겹친다 → 오른쪽 아래 구석 버튼 위로 */
+.map-readout { left: auto; right: 16px; bottom: 84px; transform: none; max-width: 46vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.map-reopen { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); padding: 12px 22px; border: 0; border-radius: 999px; background: #fff; color: #111; font-weight: 700; font-size: 15px; cursor: pointer; }
+
+.map-missing { position: absolute; left: 50%; top: 78px; transform: translateX(-50%); z-index: 8; padding: 8px 16px; border-radius: 999px; background: #ffb020; color: #1a1200; font-weight: 700; font-size: 13px; opacity: 0; transition: opacity .2s; pointer-events: none; }
+.map-missing.on { opacity: 1; }
+.compact .map-missing { display: none; }
+
+/* 비행 전 점검: 결론은 크게, 문제는 할 일과 함께 카드로, 통과한 것은 작은 타일로 */
+.safety-head { display: flex; align-items: center; gap: 12px; font-size: 20px; }
+.safety-sign { display: grid; place-items: center; width: 36px; height: 36px; border-radius: 50%; background: currentColor; }
+.safety-sign em { font-style: normal; font-size: 20px; font-weight: 800; color: #0b0c0e; }
+.safety-head b { color: #fff; }
+.safety-head i { margin-left: auto; font-style: normal; font-size: 15px; min-width: 28px; height: 28px; border-radius: 14px; display: grid; place-items: center; border: 2px solid currentColor; }
+.safety-checks { gap: 8px; }
+.safety-issue { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 18px; background: rgba(255, 176, 32, 0.16); border: 1px solid rgba(255, 176, 32, 0.45); }
+.safety-issue.fail { background: rgba(255, 69, 58, 0.2); border-color: rgba(255, 69, 58, 0.6); }
+.safety-ico { flex: none; display: grid; place-items: center; width: 38px; height: 38px; border-radius: 12px; background: #ffb020; color: #0b0c0e; }
+.safety-issue.fail .safety-ico { background: #ff453a; color: #fff; }
+.safety-issue > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.safety-issue b { font-size: 15px; color: #fff; }
+.safety-issue div > span { font-size: 13px; color: rgba(255, 255, 255, 0.85); }
+.safety-issue button { flex: none; padding: 9px 14px; border: 0; border-radius: 14px; background: #fff; color: #0b0c0e; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+.safety-issue button:disabled { opacity: 0.5; cursor: default; }
+.safety-failed { font-size: 13px; color: #ff8a94; padding: 0 4px; }
+.safety-tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.safety-tile { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px 8px; border-radius: 14px; background: rgba(255, 255, 255, 0.07); text-align: center; min-width: 0; }
+.safety-tile svg { color: #30d158; }
+.safety-tile b { font-size: 14px; color: #fff; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.safety-tile span { font-size: 11.5px; color: rgba(255, 255, 255, 0.65); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.palette-label small { margin-left: 8px; font-size: 12px; font-weight: 400; color: rgba(255, 255, 255, 0.6); }
+.palette-note { padding: 10px 14px; font-size: 13px; color: rgba(255, 255, 255, 0.65); }

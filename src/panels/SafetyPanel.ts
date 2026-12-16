@@ -3,8 +3,8 @@
  * 페일세이프는 GCS 가 아니라 기체가 스스로 하는 동작이다. 여기서는 기체에 들어 있는 값을 읽어 보여 주고 바꾼다.
  * 지금은 ArduPilot 계열의 설정 이름만 안다.
  */
-import { preflight, type ParamValues } from '../core/preflight';
-import { profileFor } from '../core/profiles';
+import { preflight, type CheckItem, type ParamValues } from '../core/preflight';
+import { profileOf } from '../core/profiles';
 import { vehicleName } from '../core/store';
 import { emit, escapeHtml, h, on, setText, type PanelContext } from './Panel';
 
@@ -51,12 +51,24 @@ const SPECS: Array<{ title: string; params: ParamSpec[] }> = [
     ],
   },
 ];
+const ICON: Record<string, string> = {
+  link: '<path d="M4 12a11 11 0 0 1 16 0M7 15a7 7 0 0 1 10 0"/><circle cx="12" cy="18.500" r="1.200"/>',
+  gps: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+  home: '<path d="M4 11l8-7 8 7M6 10v9h12v-9"/>',
+  batt: '<rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3"/>',
+  terrain: '<path d="M3 19l6-10 4 6 3-4 5 8z"/>',
+  fence: '<circle cx="12" cy="12" r="9" stroke-dasharray="3 3"/><circle cx="12" cy="12" r="1.500"/>',
+  law: '<path d="M6 3h9l4 4v14H6z"/><path d="M9 14l2 2 4-5"/>',
+  safe: '<path d="M12 3l8 3v6c0 4.500-3.200 7.800-8 9-4.800-1.200-8-4.500-8-9V6z"/>',
+  alert: '<path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/>',
+};
+const svg = (name: string): string => `<svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICON[name]}</svg>`;
 const ALL = SPECS.flatMap((g) => g.params);
 const NAMES = ALL.map((p) => p.name);
 
 export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
   const el = h('div', 'safety-panel');
-  const toggle = h('button', 'tool-button safety-toggle', '안전 점검');
+  const toggle = h('button', 'tool-button safety-toggle', '점검');
   const body = h('div', 'safety-body');
   const profileBox = h('div', 'safety-profile');
   const checkList = h('div', 'safety-checks');
@@ -71,12 +83,11 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
     s.append(h('div', 'airspace-title', title), ...children);
     return s;
   };
-  body.append(
-    section('기종', profileBox),
-    section('비행 전 점검', checkList),
-    section('페일세이프 (기체에 들어 있는 설정)', status, table, actions),
-    h('div', 'airspace-note', '페일세이프는 기체가 스스로 하는 동작이라 링크가 끊겨도 작동합니다. 값을 바꾸면 기체가 돌려준 값으로 확인합니다.'),
-  );
+  // 먼저 보이는 것은 결론 한 줄과 점검표뿐. 기종 설명과 페일세이프 설정은 「자세히」 안에
+  const head = h('div', 'safety-head');
+  const moreBox = h('details', 'safety-more');
+  moreBox.append(h('summary', '', '기종 · 페일세이프 설정'), section('기종', profileBox), section('페일세이프 (기체에 들어 있는 설정)', status, table, actions), h('div', 'airspace-note', '페일세이프는 기체가 스스로 하는 동작이라 링크가 끊겨도 작동합니다. 값을 바꾸면 기체가 돌려준 값으로 확인합니다.'));
+  body.append(head, checkList, moreBox);
   el.append(toggle, body);
   parent.append(el);
 
@@ -85,6 +96,7 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
   const loading = new Set<number>();
   let message: { text: string; kind: 'ok' | 'fail' | 'wait' } | null = null;
   let tableKey = '';
+  let headKey = '';
 
   const params = (): ParamValues => {
     const id = ctx.store.state.selectedSysId;
@@ -165,6 +177,18 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
     })();
   });
 
+  // 고칠 것 카드의 단추: 그 자리에서 해결한다
+  checkList.addEventListener('click', (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLButtonElement>('button[data-fix]');
+    const id = ctx.store.state.selectedSysId;
+    if (!b || id === null) return;
+    if (b.dataset.fix === 'push-fence') pushFence.click();
+    else if (b.dataset.fix === 'approve-zone') void ctx.session.approveZone(id, b.dataset.zone ?? '', b.dataset.name ?? '');
+    else if (b.dataset.fix === 'failsafe') { moreBox.open = true; moreBox.scrollIntoView({ block: 'start' }); }
+    else if (b.dataset.fix === 'airspace') { const a = ctx.store.state.airspace; ctx.session.setAirspace({ ...a, fence: { ...a.fence, enabled: true } }); }
+  });
+  let checkKey = '';
+
   toggle.addEventListener('click', () => {
     el.classList.toggle('open');
     if (el.classList.contains('open')) emit(ctx.bus, 'left-panel', 'safety'); // 다른 왼쪽 창은 닫는다
@@ -184,24 +208,41 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
     const items = entry ? preflight(entry, state, values) : [];
     const fails = items.filter((i) => i.status === 'fail').length;
     const warns = items.filter((i) => i.status === 'warn').length;
-    setText(toggle, !entry ? '안전 점검' : fails ? `안전 점검 · 불가 ${fails}` : warns ? `안전 점검 · 확인 ${warns}` : '안전 점검 · 통과');
+    setText(toggle, !entry ? '점검' : fails ? `점검 ✕${fails}` : warns ? `점검 !${warns}` : '점검 · 통과');
     toggle.classList.toggle('fail', fails > 0);
     toggle.classList.toggle('warn', !fails && warns > 0);
     if (!open) return;
+    const headHtml = !entry ? '<b>기체 없음</b>'
+      : `<span class="safety-sign"><em>${fails ? '✕' : warns ? '!' : '✓'}</em></span><b>${fails ? '이륙하면 안 됨' : warns ? '확인하고 이륙' : '이륙 준비 됨'}</b>${fails + warns ? `<i>${fails + warns}</i>` : ''}`;
+    if (headKey !== headHtml) { headKey = headHtml; head.innerHTML = headHtml; }
+    head.className = `safety-head ${!entry ? '' : fails ? 'fail' : warns ? 'warn' : 'ok'}`;
 
     if (!entry || id === null) {
       setText(status, '선택한 기체 없음');
       checkList.innerHTML = '';
+      checkKey = '';
       table.innerHTML = '';
       profileBox.innerHTML = '';
       return;
     }
-    const profile = profileFor(entry.info.vehicleType);
+    const profile = profileOf(entry);
     profileBox.innerHTML = `<div class="safety-profile-name">${escapeHtml(vehicleName(id))} · ${escapeHtml(profile.label)} <span>${escapeHtml(entry.info.autopilot)}</span></div>
       <div class="safety-profile-grid"><span>순항 ${profile.cruiseMs} m/s</span><span>복귀 ${profile.returnSpeedMs} m/s</span><span>체공 약 ${profile.enduranceMin}분</span><span>일시 정지 = ${escapeHtml(profile.holdText)}</span></div>
       <div class="airspace-note">${escapeHtml(profile.note)}</div>`;
-    checkList.innerHTML = items.map((i) => `<div class="safety-check ${i.status}"><span class="safety-mark">${i.status === 'ok' ? '✓' : i.status === 'warn' ? '!' : '✕'}</span>
-      <span class="safety-check-label">${escapeHtml(i.label)}</span><span class="safety-check-detail">${escapeHtml(i.detail)}</span></div>`).join('');
+    // 문제만 크게 (왜 문제인지 + 그 자리에서 할 일), 통과한 것은 값만 작은 타일로.
+    // 누르는 사이에 다시 그려 단추가 바뀌지 않게, 내용이 달라질 때만 그린다
+    const bad = items.filter((i) => i.status !== 'ok').sort((a, b) => Number(b.status === 'fail') - Number(a.status === 'fail'));
+    const good = items.filter((i) => i.status === 'ok');
+    const busyNow = message?.kind === 'wait';
+    const button = (i: CheckItem): string => {
+      if (!i.fix) return '';
+      const wait = busyNow && i.fix.kind === 'push-fence';
+      return `<button data-fix="${i.fix.kind}" data-zone="${escapeHtml(i.fix.zoneId ?? '')}" data-name="${escapeHtml(i.fix.zoneName ?? '')}"${wait ? ' disabled' : ''}>${wait ? '넣는 중' : escapeHtml(i.fix.label)}</button>`;
+    };
+    const html = bad.map((i) => `<div class="safety-issue ${i.status}"><span class="safety-ico">${svg(i.icon)}</span><div><b>${escapeHtml(i.label)}</b><span>${escapeHtml(i.detail)}</span></div>${button(i)}</div>`).join('')
+      + (message?.kind === 'fail' ? `<div class="safety-failed">${escapeHtml(message.text)}</div>` : '')
+      + `<div class="safety-tiles">${good.map((i) => `<div class="safety-tile" title="${escapeHtml(i.detail)}">${svg(i.icon)}<b>${escapeHtml(i.short)}</b><span>${escapeHtml(i.label)}</span></div>`).join('')}</div>`;
+    if (html !== checkKey) { checkKey = html; checkList.innerHTML = html; }
 
     const ardupilot = entry.info.autopilot === 'ArduPilot';
     reload.disabled = !ardupilot || loading.has(id);

@@ -40,6 +40,52 @@ export interface AirspaceConfig {
   rally: RallyPoint[];
   /** 아군으로 등록한 비행체의 호출부호·식별 번호 (피아 식별용) */
   friends: string[];
+  /** 비행 승인을 받았다고 운용자가 확인한 국가 공역 (구역 id → 확인한 날짜). 그날만 유효하다 */
+  approved?: Record<string, string>;
+}
+
+const dayOf = (d: Date): string => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+export function approveZone(config: AirspaceConfig, zoneId: string, now = new Date()): AirspaceConfig {
+  const today = dayOf(now);
+  const kept = Object.fromEntries(Object.entries(config.approved ?? {}).filter(([, day]) => day === today)); // 지난 날의 확인은 지운다
+  return { ...config, approved: { ...kept, [zoneId]: today } };
+}
+export const isApproved = (config: AirspaceConfig, zoneId: string, now = new Date()): boolean => config.approved?.[zoneId] === dayOf(now);
+
+/** 국가 공역 (법으로 정해진 구역. 서버가 국토교통부 항공정보에서 받아 준다) */
+export type NationalKind = 'prohibited' | 'restricted' | 'ctr' | 'atz' | 'ua' | 'danger' | 'moa' | 'alert';
+export interface NationalZone {
+  id: string;
+  kind: NationalKind;
+  name: string;
+  upper: string;
+  lower: string;
+  rings: number[][][];
+}
+export const NATIONAL_LABEL: Record<NationalKind, string> = {
+  prohibited: '비행금지구역', restricted: '비행제한구역', ctr: '관제권', atz: '비행장교통구역', ua: '초경량비행장치 공역', danger: '위험구역', moa: '군작전구역', alert: '경계구역',
+};
+/** 드론이 승인 없이 들어가면 안 되는 종류 (지표부터 시작하는 구역만 따진다) */
+const BLOCKING: NationalKind[] = ['prohibited', 'restricted', 'ctr', 'atz', 'danger'];
+// 관제권 층에는 접근관제구역(TCA)도 섞여 있다. 지표에서 시작하지 않으므로 뺀다
+const fromGround = (z: NationalZone): boolean => !/TCA/i.test(z.name) && (/^(SFC|GND|0)/i.test(z.lower.trim()) || z.lower.trim() === '');
+
+function inRing(point: GeoPoint, ring: number[][]): boolean {
+  let inside = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if ((yi > point.latDeg) !== (yj > point.latDeg) && point.lonDeg < ((xj - xi) * (point.latDeg - yi)) / (yj - yi) + xi) inside = !inside;
+  }
+  return inside;
+}
+/** 이 지점을 덮는 국가 공역 */
+export function nationalAt(point: GeoPoint, zones: NationalZone[]): NationalZone[] {
+  return zones.filter((z) => z.rings.some((ring) => inRing(point, ring)));
+}
+/** 그중 승인 없이는 날 수 없는 것 */
+export function nationalBlocking(point: GeoPoint, zones: NationalZone[]): NationalZone[] {
+  return nationalAt(point, zones).filter((z) => BLOCKING.includes(z.kind) && fromGround(z));
 }
 
 export const DEFAULT_AIRSPACE: AirspaceConfig = {
@@ -178,5 +224,7 @@ export function parseAirspace(raw: unknown): AirspaceConfig {
     ? r.rally.filter((p) => point(p) && typeof p.id === 'string' && typeof p.name === 'string')
     : [];
   const friends = Array.isArray(r.friends) ? r.friends.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, 200) : [];
-  return { fence: { enabled: f.enabled, radiusM: f.radiusM, maxAltM: f.maxAltM }, zones, rally, friends };
+  const approved = r.approved && typeof r.approved === 'object'
+    ? Object.fromEntries(Object.entries(r.approved).filter(([, day]) => typeof day === 'string')) : undefined;
+  return { fence: { enabled: f.enabled, radiusM: f.radiusM, maxAltM: f.maxAltM }, zones, rally, friends, ...(approved ? { approved } : {}) };
 }

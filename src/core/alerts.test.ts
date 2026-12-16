@@ -23,7 +23,7 @@ function state(f: VehicleFrame, over: Partial<VehicleEntry> = {}, server: GcsSta
     ret: f.batteryPct === null ? null : estimateReturn({ batteryPct: f.batteryPct, homeDistanceM, altRelM: f.altRelM, drainPctPerS: null }),
     homeDistanceM, armedSinceMs: 0, datumOffsetM: 0, terrainAhead: null, ...over,
   };
-  return { server, source: null, vehicles: { 1: entry }, selectedSysId: 1, draftMission: null, alerts: [], log: [], terrain: 'world', muted: false, pickingGoto: false, groupAll: false, airspace: { fence: { enabled: false, radiusM: 500, maxAltM: 120 }, zones: [], rally: [], friends: [] }, pickingPoint: null, traffic: {}, manual: null, auto: { config: DEFAULT_AUTO_CONFIG, state: EMPTY_AUTO_STATE }, detections: null };
+  return { server, source: null, vehicles: { 1: entry }, selectedSysId: 1, draftMission: null, fleetDraft: null, alerts: [], log: [], terrain: 'world', muted: false, pickingGoto: false, groupAll: false, airspace: { fence: { enabled: false, radiusM: 500, maxAltM: 120 }, zones: [], rally: [], friends: [] }, pickingPoint: null, pickingRecon: null, traffic: {}, manual: null, auto: { config: DEFAULT_AUTO_CONFIG, state: EMPTY_AUTO_STATE }, detections: null, targets: [] };
 }
 
 const ids = (s: GcsState) => evaluateConditions(s, 10_000).map((c) => `${c.level}:${c.id}`);
@@ -38,6 +38,18 @@ describe('경고 규칙', () => {
     expect(c).toHaveLength(1);
     expect(c[0]).toMatchObject({ level: 'warning', id: '1:battery' });
     expect(c[0].command?.command).toEqual({ type: 'RTL' });
+  });
+
+  it('전압이 기체의 기준 아래면 잔량 값과 상관없이 알린다. 글에는 퍼센트를 쓰지 않는다', () => {
+    const tuned = { BATT_LOW_VOLT: 14.6, BATT_CRT_VOLT: 14.2 };
+    const at = (batteryV: number, level: 'ok' | 'low' | 'critical') => evaluateConditions(state(frame({ batteryV, batteryPct: 70 }), { homeDistanceM: 50, tuned, batt: { level, next: level, sinceMs: 0 } }), 0);
+    expect(at(15.6, 'ok')).toEqual([]);
+    expect(at(14.5, 'low')[0]).toMatchObject({ level: 'warning', id: '1:battery', command: { command: { type: 'RTL' } } });
+    expect(at(14.1, 'critical')[0]).toMatchObject({ level: 'emergency', command: { command: { type: 'LAND' } } });
+    expect(at(14.5, 'low')[0].detail).toContain('14.5 V (기준 14.6 V)');
+    expect(at(14.5, 'low')[0].detail).not.toContain('%');
+    // 잔량을 알려 주지 않는 기체도 전압으로 판단한다
+    expect(evaluateConditions(state(frame({ batteryV: 14.1, batteryPct: null }), { tuned, batt: { level: 'critical', next: 'critical', sinceMs: 0 } }), 0)[0]?.level).toBe('emergency');
   });
 
   it('퍼센트가 넉넉해도 멀리 있어 돌아올 수 없으면 비상', () => {

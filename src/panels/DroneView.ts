@@ -5,12 +5,14 @@
 import { Cartesian3, Math as CesiumMath, PerspectiveFrustum } from 'cesium';
 import { CATEGORY_COLOR, classifyDetection, summarizeDetections } from '../core/detectionClasses';
 import { wrap360 } from '../coords/attitude';
+import { voltText } from '../core/battery';
 import { displayPose } from '../core/interp';
 import { vehicleName } from '../core/store';
 import { applyPoseToCamera } from '../cesium/pose';
 import { createViewer } from '../cesium/setup';
 import { h, type Panel, type PanelContext, setText } from './Panel';
 
+const TWIN_URL = (import.meta.env?.VITE_TWIN_STREAM_URL ?? 'http://localhost:5174').replace(/\/$/, '');
 const FOV_DEG = 80;
 /** 지상에 있을 때 시점이 땅에 묻히지 않도록 올리는 높이 */
 const EYE_HEIGHT_M = 0.6;
@@ -22,9 +24,48 @@ export function createDroneView(ctx: PanelContext): Panel {
   const el = h('div', 'panel drone-view');
   const host = h('div', 'cesium-host');
   const hud = h('canvas', 'hud');
-  const badge = h('div', 'view-badge', '기체 시점 · 합성 화면 (실제 영상 아님)');
+  const badge = h('div', 'view-badge', '합성');
+  badge.title = '합성 · 트윈 = 실제 영상이 아닌 그린 화면, LIVE = 기체 영상';
   const empty = h('div', 'view-empty', '기체 연결 대기 중');
-  el.append(host, hud, badge, empty);
+  // ----- 디지털 트윈(Unity) 이 그린 기체 시점: 받을 수 있으면 합성 지형 대신 이 화면을 깐다. 못 받으면 원래 합성 화면 그대로 -----
+  const twin = h('img', 'twin-fpv') as HTMLImageElement;
+  twin.alt = '';
+  twin.draggable = false;
+  el.append(host, twin, hud, badge, empty);
+  // ----- 정찰 카메라 각도 (합성 화면): 전방 / 45° 아래 / 바로 아래. 기체가 기울어도 수평을 유지하는 짐벌처럼 그린다 -----
+  // 실제 카메라 영상이 아니다. 실제 영상은 영상 서버(GCS_VIDEO_WHEP_URL)가 연결돼야 나온다
+  let gimbalDeg = 0;
+  const gimbalBar = h('div', 'gimbal-bar');
+  const gimbalButtons = ([[0, '전방'], [45, '45°'], [90, '아래']] as const).map(([deg, label]) => {
+    const b = h('button', 'gimbal-btn', label);
+    b.title = deg === 0 ? '기체가 보는 앞쪽' : `카메라를 ${deg}° 아래로 (합성 화면)`;
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      gimbalDeg = deg;
+      for (const other of gimbalButtons) other.classList.toggle('active', other === b);
+      el.classList.toggle('gimbal-down', deg !== 0);
+      setCesium(deg !== 0 || !el.classList.contains('twin'));
+    });
+    return b;
+  });
+  gimbalButtons[0].classList.add('active');
+  gimbalBar.append(...gimbalButtons);
+  el.append(gimbalBar);
+  let twinSys = -1;
+  let twinRetry: number | undefined;
+  const connectTwin = (): void => {
+    window.clearTimeout(twinRetry);
+    twin.src = `${TWIN_URL}/fpv?sys=${Math.max(0, twinSys)}&t=${Date.now()}`;
+  };
+  twin.addEventListener('load', () => el.classList.add('twin'));
+  twin.addEventListener('error', () => {
+    el.classList.remove('twin');
+    twinRetry = window.setTimeout(connectTwin, 5000);
+  });
+  window.setInterval(() => {
+    const sys = ctx.store.selected?.info.sysId ?? 0;
+    if (sys !== twinSys) { twinSys = sys; connectTwin(); }
+  }, 500);
 
   // ----- 실제 영상(WebRTC)과 객체 탐지 겹쳐 그리기: 서버에 영상 주소가 설정돼 있을 때만 -----
   const video = h('video', 'live-video') as HTMLVideoElement;
@@ -67,8 +108,9 @@ export function createDroneView(ctx: PanelContext): Panel {
     const result = state.detections;
     const fresh = result && Date.now() - result.timeMs < 3000 && !result.stale;
     setText(badge, showing
-      ? `기체 영상 · 실시간${state.source?.detector ? (fresh ? ` · ${result.detections.length ? summarizeDetections(result.detections) : '탐지 0건'}` : ' · 탐지 결과 없음') : ''}`
-      : state.source?.video ? '기체 시점 · 합성 화면 (실제 영상 연결 안 됨)' : '기체 시점 · 합성 화면 (실제 영상 아님)');
+      ? `LIVE${state.source?.detector ? (fresh ? ` · ${result.detections.length ? summarizeDetections(result.detections) : '탐지 0건'}` : ' · 탐지 결과 없음') : ''}`
+      : el.classList.contains('twin') ? '트윈'
+        : '합성');
     const w = boxes.clientWidth;
     const hgt = boxes.clientHeight;
     if (boxes.width !== w || boxes.height !== hgt) { boxes.width = w; boxes.height = hgt; }
@@ -104,17 +146,61 @@ export function createDroneView(ctx: PanelContext): Panel {
   window.setInterval(drawDetections, 100);
 
   const viewer = createViewer(host, { interactive: false });
+  if (new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsPip?: unknown }).__gcsPip = viewer;
   const frustum = viewer.camera.frustum as PerspectiveFrustum;
   frustum.fov = CesiumMath.toRadians(FOV_DEG);
   frustum.near = 0.3;
   let compact = false;
 
-  viewer.scene.preUpdate.addEventListener(() => {
+  // 디지털 트윈 화면(Unity)이 이 창을 덮고 있는 동안에는 밑에 깔린 합성 화면을 그리지 않는다.
+  // 그리면 지도와 똑같은 셰이더·지도 조각을 한 벌 더 준비하느라 처음 수십 초 동안 화면 전체가 멈칫거린다.
+  // 트윈이 안 붙으면(3초 기다려 봄) 합성 화면을 그린다.
+  let cesiumOn = false;
+  viewer.useDefaultRenderLoop = false;
+  // 큰 지도가 다 뜬 뒤에 시작한다: 같이 시작하면 지도 조각과 그리기 준비를 서로 빼앗아 둘 다 늦게 뜬다
+  let mapReady = false;
+  let wanted = false;
+  const startAfterMap = (): void => {
+    if (mapReady) return;
+    mapReady = true;
+    if (wanted) setCesium(true);
+  };
+  // 지도가 열린 순간에 바로 켜면 이 창이 준비하는 3초 동안 큰 지도까지 초당 6장면으로 끊긴다 → 손이 쉬는 틈에 켠다 (늦어도 8초)
+  window.addEventListener('gcs-map-ready', () => {
+    const openedAt = performance.now();
+    let touchedAt = openedAt;
+    const touch = (): void => { touchedAt = performance.now(); };
+    const events = ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const;
+    for (const ev of events) window.addEventListener(ev, touch, { passive: true });
+    const timer = window.setInterval(() => {
+      const now = performance.now();
+      if (now - touchedAt < 1200 && now - openedAt < 8000) return;
+      window.clearInterval(timer);
+      for (const ev of events) window.removeEventListener(ev, touch);
+      startAfterMap();
+      window.dispatchEvent(new Event('gcs-pip-start'));
+    }, 200);
+  }, { once: true });
+  window.setTimeout(startAfterMap, 30_000);
+  const setCesium = (on: boolean): void => {
+    wanted = on;
+    if (on && !mapReady) return;
+    if (on === cesiumOn || viewer.isDestroyed()) return;
+    cesiumOn = on;
+    viewer.useDefaultRenderLoop = on;
+  };
+  window.setTimeout(() => setCesium(!el.classList.contains('twin')), 3000);
+  twin.addEventListener('load', () => setCesium(gimbalDeg !== 0));
+  twin.addEventListener('error', () => setCesium(true));
+
+  const step = (): void => {
     const entry = ctx.store.selected;
     const pose = entry ? displayPose(entry, performance.now()) : null;
     empty.classList.toggle('visible', !pose);
     if (!entry || !pose) return;
     applyPoseToCamera(viewer.camera, { ...pose, altMslM: pose.altMslM + EYE_HEIGHT_M });
+    // 카메라를 아래로 내린 상태: 기체 방위는 따르고, 기울기는 짐벌이 잡아 준다고 본다
+    if (gimbalDeg !== 0) viewer.camera.setView({ destination: viewer.camera.position.clone(), orientation: { heading: CesiumMath.toRadians(pose.yawDeg), pitch: CesiumMath.toRadians(-gimbalDeg), roll: 0 } });
     // 카메라가 땅속에 들어가지 않게 한다. 기체 높이를 지형에 맞추기 전(접속 직후 몇 초)이나
     // 이 창의 지형이 성기게 그려질 때, 땅 위에 있는 기체의 눈높이가 땅 밑이 되어 화면이 검게 나오던 문제
     const eye = viewer.camera.positionCartographic;
@@ -122,8 +208,17 @@ export function createDroneView(ctx: PanelContext): Panel {
     if (groundM !== undefined && eye.height < groundM + MIN_EYE_ABOVE_GROUND_M) {
       viewer.camera.position = Cartesian3.fromRadians(eye.longitude, eye.latitude, groundM + MIN_EYE_ABOVE_GROUND_M);
     }
-    drawHud(pose.rollDeg, pose.pitchDeg, pose.yawDeg);
-  });
+    if (gimbalDeg === 0) drawHud(pose.rollDeg, pose.pitchDeg, pose.yawDeg);
+    else g.clearRect(0, 0, hud.width, hud.height);
+  };
+  viewer.scene.preUpdate.addEventListener(step);
+  // 합성 화면을 쉬는 동안에도 계기 표시(HUD)는 계속 그린다
+  const idleLoop = (): void => {
+    if (viewer.isDestroyed()) return;
+    if (!cesiumOn) step();
+    window.requestAnimationFrame(idleLoop);
+  };
+  window.requestAnimationFrame(idleLoop);
 
   const g = hud.getContext('2d') as CanvasRenderingContext2D;
 
@@ -322,7 +417,7 @@ export function createDroneView(ctx: PanelContext): Panel {
       g.font = font(15, 700);
       g.textAlign = 'left';
       g.textBaseline = 'bottom';
-      const battery = f.batteryPct === null ? '배터리 —' : `배터리 ${Math.round(f.batteryPct)}%`;
+      const battery = `배터리 ${voltText(f.batteryV)}`;
       g.fillText(`${vehicleName(f.sysId)} · ${f.mode} · ${f.armed ? '시동 걸림' : '시동 꺼짐'} · ${battery}`, 18, hgt - 16);
     }
 

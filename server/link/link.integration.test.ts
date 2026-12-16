@@ -119,4 +119,40 @@ describe('링크 ↔ 시뮬레이션 기체 (실제 UDP·MAVLink)', () => {
     expect(r.ok).toBe(false);
     expect(r.message).toContain('Not landed');
   });
+
+  it('설정값 전체 받기: 목록 개수만큼 빠짐없이 받는다', async () => {
+    const r = await link.listParams(1);
+    expect(r.ok).toBe(true);
+    expect(r.missing).toBe(0);
+    expect(Object.keys(r.values ?? {}).length).toBe(r.count);
+    expect(r.values).toMatchObject({ FRAME_CLASS: 1, FENCE_RADIUS: 300 });
+  }, 15000);
+
+  it('관심 지점 · 짐벌 · 촬영 · 속도 변경 명령이 기체에 전달되고 수락된다', async () => {
+    const target = offsetM(HOME, 100, 100);
+    expect(await link.command(1, { type: 'ROI', ...target, altMslM: 100 })).toEqual({ ok: true });
+    expect(sim.payload.roi!.latDeg).toBeCloseTo(target.latDeg, 6);
+    expect(await link.command(1, { type: 'ROI_NONE' })).toEqual({ ok: true });
+    expect(sim.payload.roi).toBeNull();
+    expect(await link.command(1, { type: 'GIMBAL', pitchDeg: -45, yawDeg: 10 })).toEqual({ ok: true });
+    expect(sim.payload.gimbal).toEqual({ pitch: -45, yaw: 10 });
+    expect(await link.command(1, { type: 'CAMERA_PHOTO' })).toEqual({ ok: true });
+    expect(sim.payload.photos).toBe(1);
+    expect(await link.command(1, { type: 'CHANGE_SPEED', speedMs: 5 })).toEqual({ ok: true });
+    expect((await link.command(1, { type: 'CHANGE_SPEED', speedMs: 500 })).ok).toBe(false);
+  }, 15000);
+
+  it('시동이 걸려 있으면 모터 시험 · 보정 · 재시작은 보내지 않고, 이 기종에 없는 VTOL 전환은 기체가 거부한다', async () => {
+    expect((await link.command(1, { type: 'MOTOR_TEST', motor: 1, throttlePct: 10, seconds: 2 })).message).toContain('시동이 꺼져');
+    expect((await link.command(1, { type: 'CALIBRATE', what: 'gyro' })).message).toContain('시동이 꺼져');
+    expect((await link.command(1, { type: 'REBOOT' })).ok).toBe(false);
+    const r = await link.command(1, { type: 'VTOL_TRANSITION', to: 'fw' });
+    expect(r.ok).toBe(false);
+  }, 15000);
+
+  it('비상정지: 공중에서도 시동이 꺼진다', async () => {
+    expect(last!.armed).toBe(true);
+    expect(await link.command(1, { type: 'EMERGENCY_STOP' })).toEqual({ ok: true });
+    expect(await until(() => !last!.armed, 3000)).toBe(true);
+  }, 10000);
 });

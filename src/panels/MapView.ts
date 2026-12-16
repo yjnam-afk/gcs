@@ -1,20 +1,33 @@
 /** 3인칭 지도: 기체 3D 모델, 지나온 궤적, 임무 경로, 이륙 지점 */
 import {
-  ClassificationType, PolygonHierarchy, ConstantPositionProperty, ConstantProperty, CallbackPositionProperty, CallbackProperty, Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRange,
-  HorizontalOrigin, LabelStyle, Math as CesiumMath, Matrix4, PolylineDashMaterialProperty, Quaternion,
+  BoundingSphere,
+  Intersect,
+  type Plane,
+  Cesium3DTileset,
+  KeyboardEventModifier,
+  CameraEventType,
+  ClassificationType, HeightReference, PolygonHierarchy, ConstantPositionProperty, ConstantProperty, CallbackPositionProperty, CallbackProperty, Cartesian2, Cartesian3, Cartographic, Color, HeadingPitchRange,
+  HorizontalOrigin, LabelStyle, Math as CesiumMath, Matrix4, type PerspectiveFrustum, PolylineDashMaterialProperty, Quaternion,
   ScreenSpaceEventHandler, ScreenSpaceEventType, ShadowMode, VerticalOrigin, type Entity, type Viewer,
+  NearFarScalar,
 } from 'cesium';
 import { displayPose } from '../core/interp';
-import { vehicleName, type VehicleEntry } from '../core/store';
+import { saveTargets, vehicleName, type VehicleEntry } from '../core/store';
+import { swathSpacingM } from '../mission/recon';
+import { loadRenderSettings, onRenderSettingsChange } from '../render/lighting';
 import type { GeoPoint, HomePosition, Mission } from '../core/types';
 import { offsetM } from '../core/geo';
+import { parseCoordinate, toMgrs } from '../core/coords';
 import { droneModelUri } from '../cesium/droneModel';
 import { profileFor } from '../core/profiles';
 import { contactName, identify, IDENTITY_LABEL, type Identity } from '../core/traffic';
 import { poseOrientation, posePosition } from '../cesium/pose';
 import { createViewer } from '../cesium/setup';
 import { missionPath } from '../mission/plan';
-import { emit, h, on, setText, type Panel, type PanelContext } from './Panel';
+import { watchMap } from '../cesium/recover';
+import { preloadAhead } from '../cesium/preload';
+import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
+import { emit, fleetColor, h, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
 
 interface VehicleVisual {
   entity: Entity;
@@ -29,7 +42,8 @@ interface VehicleVisual {
 }
 
 const SELECTED = Color.fromCssColorString('#ffd23f');
-const OTHER = Color.fromCssColorString('#b8c4d0');
+const OTHER = Color.fromCssColorString('#ffffff');
+const BEHIND = Color.fromCssColorString('#00d5ff');
 const MISSION = Color.fromCssColorString('#4fd1ff');
 const DRAFT = Color.fromCssColorString('#ffb347');
 
@@ -44,27 +58,216 @@ export function createMapView(ctx: PanelContext): Panel {
   const canvasHost = h('div', 'cesium-host');
   el.append(canvasHost);
   const viewer: Viewer = createViewer(canvasHost, { interactive: true });
+  watchMap(viewer, canvasHost, ctx.store, ctx.session);
   // 건물·구조물 윗면 높이를 충돌 검사에 넣는다 (기체 모형·경로선 같은 표시물은 뺀다)
   ctx.session.terrain.setSurfaceSampler(async (points) => {
-    if (viewer.isDestroyed() || !viewer.scene.sampleHeightSupported) return points.map(() => null);
+    // 지도가 다 뜨기 전에는 재지 않는다: 이 측정은 장면을 따로 그려서 하므로, 받는 도중에 하면 화면이 그만큼 늦게 뜬다 (그동안은 건물 자료의 높이를 쓴다)
+    if (viewer.isDestroyed() || !viewer.scene.sampleHeightSupported || document.body.dataset.mapReady !== '1') return points.map(() => null);
     const cartos = points.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg));
     const result = await viewer.scene.sampleHeightMostDetailed(cartos, viewer.entities.values.slice(), 1.0);
     return result.map((c) => (c && Number.isFinite(c.height) ? c.height : null));
   });
   // 개발 중 화면 검증용 (배포 빌드에는 들어가지 않는다)
-  if (import.meta.env.DEV) (window as unknown as { __gcsViewer?: unknown }).__gcsViewer = viewer;
-  if (import.meta.env.DEV) (window as unknown as { __gcsSession?: unknown }).__gcsSession = ctx.session;
+  if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsViewer?: unknown }).__gcsViewer = viewer;
+  if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsSession?: unknown }).__gcsSession = ctx.session;
   const { scene } = viewer;
 
   const tools = h('div', 'map-tools');
-  const followButton = h('button', 'tool-button active', '기체 따라가기');
+  const followButton = h('button', 'tool-button follow-toggle active', '따라가기');
   followButton.title = '켜면 선택한 기체가 화면 가운데에 머뭅니다';
-  const pickHint = h('div', 'pick-hint', '이동할 지점을 지도에서 누르세요 · Esc 취소');
+  // 지점 고르기: 지도를 눌러도 되고, 좌표(위경도 · 도분초 · MGRS · UTM)를 쳐 넣어도 된다
+  const pickHint = h('div', 'pick-hint');
+  const pickText = h('span', 'pick-text', '지도에서 누르기');
+  const pickInput = document.createElement('input');
+  pickInput.className = 'pick-input';
+  pickInput.type = 'search';
+  pickInput.placeholder = '또는 좌표 · MGRS 입력 후 Enter';
+  pickHint.append(pickText, pickInput);
   tools.append(followButton);
   el.append(tools, pickHint);
 
   const visuals = new Map<number, VehicleVisual>();
   let follow = true;
+  // 새로고침해도 보던 자리 그대로: 마지막 시점과 따라가기 여부를 기억한다
+  interface SavedCam { lon: number; lat: number; h: number; heading: number; pitch: number; follow: boolean; vLon?: number; vLat?: number }
+  let savedCam: SavedCam | null = null;
+  try { savedCam = JSON.parse(window.localStorage.getItem('gcs-last-cam') ?? 'null') as SavedCam | null; } catch { savedCam = null; }
+  if (savedCam && savedCam.follow === false) follow = false;
+  // 기체의 첫 위치가 오기를 기다리지 않고 바로 지난번 자리로 간다: 그동안(약 10초) 지구 전체 화면에서 아무것도 받지 않고 있었다
+  if (savedCam && Number.isFinite(savedCam.lon) && Number.isFinite(savedCam.lat) && savedCam.h > 0 && savedCam.h < 100_000) {
+    viewer.camera.setView({ destination: Cartesian3.fromDegrees(savedCam.lon, savedCam.lat, savedCam.h), orientation: { heading: savedCam.heading, pitch: savedCam.pitch, roll: 0 } });
+  }
+  window.setInterval(() => {
+    if (!framedOnce || viewer.isDestroyed()) return;
+    const c = viewer.camera.positionCartographic;
+    const at = ctx.store.selected?.frame;
+    try {
+      window.localStorage.setItem('gcs-last-cam', JSON.stringify({ lon: CesiumMath.toDegrees(c.longitude), lat: CesiumMath.toDegrees(c.latitude), h: c.height, heading: viewer.camera.heading, pitch: viewer.camera.pitch, follow, vLon: at?.lonDeg, vLat: at?.latDeg }));
+    } catch { /* 저장 못 해도 동작은 한다 */ }
+  }, 2000);
+
+  // 조작: 왼쪽 끌기 = 이동 · 오른쪽 끌기 = 돌리기/기울이기 · 휠 = 확대 (흔한 3D 지도와 같게)
+  {
+    const ctl = viewer.scene.screenSpaceCameraController;
+    ctl.tiltEventTypes = [CameraEventType.RIGHT_DRAG, CameraEventType.MIDDLE_DRAG, CameraEventType.PINCH, { eventType: CameraEventType.LEFT_DRAG, modifier: KeyboardEventModifier.CTRL }];
+    ctl.zoomEventTypes = [CameraEventType.PINCH]; // 휠은 아래에서 직접 다룬다
+    ctl.lookEventTypes = [];
+    // 기울이다가 시야가 땅 밑으로 내려가지 않게: 지평선 아래로는 못 기울이고, 그래도 땅에 닿으면 땅 위로 밀어 올린다
+    ctl.enableCollisionDetection = true;
+    ctl.maximumTiltAngle = CesiumMath.toRadians(84);
+    ctl.minimumZoomDistance = 8;
+    const MIN_ABOVE_M = 4;
+    const MAX_PITCH = CesiumMath.toRadians(-6);
+    const scratchUp = new Cartesian3();
+    viewer.scene.preRender.addEventListener(() => {
+      const camera = viewer.camera;
+      // 자유 시점: 지평선 위(하늘)로는 고개를 들지 못한다. 넘어가면 지도가 화면 아래로 사라진다
+      if (Matrix4.equals(camera.transform, Matrix4.IDENTITY) && camera.pitch > MAX_PITCH) camera.setView({ orientation: { heading: camera.heading, pitch: MAX_PITCH, roll: 0 } });
+      const carto = camera.positionCartographic;
+      const ground = viewer.scene.globe.getHeight(carto);
+      if (ground === undefined) return;
+      const lack = ground + MIN_ABOVE_M - carto.height;
+      if (lack <= 0) return;
+      if (Matrix4.equals(camera.transform, Matrix4.IDENTITY)) {
+        // 자유 시점: 그 자리에서 수직으로 올린다
+        viewer.scene.globe.ellipsoid.geodeticSurfaceNormal(camera.positionWC, scratchUp);
+        Cartesian3.add(camera.position, Cartesian3.multiplyByScalar(scratchUp, lack, scratchUp), camera.position);
+      } else {
+        // 기체를 따라가는 중: 기체를 계속 바라보면서 카메라만 올린다 (기체 기준 좌표의 z 가 위쪽)
+        camera.position.z += lack;
+        Cartesian3.normalize(Cartesian3.negate(camera.position, camera.direction), camera.direction);
+        Cartesian3.normalize(Cartesian3.cross(camera.direction, Cartesian3.UNIT_Z, camera.right), camera.right);
+        Cartesian3.normalize(Cartesian3.cross(camera.right, camera.direction, camera.up), camera.up);
+      }
+    });
+    // 따라가는 중의 휠: 기체까지의 거리를 늘리고 줄인다. 엔진 기본 동작은 화면 가운데에 걸린 물체(앞을 가린 건물)까지만 다가가서,
+    // 건물 사이에 있는 기체는 79 m 앞에서 확대가 막혔다
+    let wantRange = 0;
+    // 자유 시점의 휠: 마우스가 가리킨 땅 쪽으로 한 칸에 약 17 % 씩 다가가고 물러난다.
+    // 엔진 기본 휠은 장면 수에 따라 움직이는 양이 달라져, 화면이 무거우면 열 칸을 돌려도 20 % 밖에 안 움직였다
+    let pivot: Cartesian3 | null = null;
+    /** 아직 덜 움직인 양 (자연로그 배율. 음수면 다가가기) */
+    let owed = 0;
+    let zoomAt = 0;
+    const FREE_MIN_M = 25;
+    const FREE_MAX_M = 2_000_000;
+    canvasHost.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      if (!viewer.trackedEntity || Matrix4.equals(viewer.camera.transform, Matrix4.IDENTITY)) {
+        viewer.camera.cancelFlight();
+        const now = performance.now();
+        if (!pivot || now - zoomAt > 250) {
+          const r = viewer.canvas.getBoundingClientRect();
+          const hitAt = (x: number, y: number): Cartesian3 | undefined => {
+            const ray = viewer.camera.getPickRay(new Cartesian2(x, y));
+            return ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
+          };
+          const hit = hitAt(e.clientX - r.left, e.clientY - r.top) ?? hitAt(r.width / 2, r.height / 2) ?? hitAt(r.width / 2, r.height * 0.85);
+          if (!hit) return;
+          pivot = Cartesian3.clone(hit);
+        }
+        zoomAt = now;
+        owed += Math.max(-240, Math.min(240, dy)) * 0.0016;
+        viewer.scene.requestRender();
+        return;
+      }
+      const now = Cartesian3.magnitude(viewer.camera.position);
+      wantRange = Math.min(30_000, Math.max(12, (wantRange || now) * Math.exp(Math.max(-240, Math.min(240, dy)) * 0.0016)));
+      viewer.scene.requestRender();
+    }, { capture: true, passive: false });
+    let zoomFrame = 0;
+    viewer.scene.preUpdate.addEventListener(() => {
+      const t = performance.now();
+      const dt = Math.min(200, t - zoomFrame);
+      zoomFrame = t;
+      if (!owed || !pivot) return;
+      if (!Matrix4.equals(viewer.camera.transform, Matrix4.IDENTITY)) { owed = 0; return; }
+      // 지난 시간만큼 나아간다: 장면이 느려도 같은 시간에 같은 만큼 움직인다
+      const part = Math.abs(owed) < 0.004 ? owed : owed * (1 - Math.exp(-dt / 70));
+      owed = part === owed ? 0 : owed - part;
+      const away = Cartesian3.subtract(viewer.camera.position, pivot, new Cartesian3());
+      const d = Cartesian3.magnitude(away);
+      const next = Math.min(FREE_MAX_M, Math.max(Math.min(FREE_MIN_M, d), d * Math.exp(part)));
+      Cartesian3.multiplyByScalar(away, next / d, away);
+      Cartesian3.add(pivot, away, viewer.camera.position);
+      if (owed) viewer.scene.requestRender();
+    });
+    viewer.scene.preUpdate.addEventListener(() => {
+      if (!wantRange) return;
+      const camera = viewer.camera;
+      if (!viewer.trackedEntity || Matrix4.equals(camera.transform, Matrix4.IDENTITY)) { wantRange = 0; return; }
+      const now = Cartesian3.magnitude(camera.position);
+      const next = now + (wantRange - now) * 0.35;
+      const done = Math.abs(wantRange - next) < Math.max(0.2, wantRange * 0.004);
+      Cartesian3.multiplyByScalar(camera.position, (done ? wantRange : next) / now, camera.position);
+      if (done) wantRange = 0;
+      viewer.scene.requestRender();
+    });
+    // 따라가는 중에 지도를 끌면 따라가기를 풀고 바로 움직인다 (따라가기 단추를 먼저 끌 필요가 없다)
+    let downAt: { x: number; y: number } | null = null;
+    viewer.canvas.addEventListener('pointerdown', (e) => { downAt = e.button === 0 && !e.shiftKey ? { x: e.clientX, y: e.clientY } : null; });
+    viewer.canvas.addEventListener('pointermove', (e) => {
+      if (!downAt || !follow || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8) return;
+      follow = false;
+      applyFollow();
+    });
+    window.addEventListener('pointerup', () => { downAt = null; });
+    window.addEventListener('keydown', (e) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (e.key === 'f' || e.key === 'F') { follow = !follow; applyFollow(); }
+      // N: 북쪽이 위로
+      if (e.key === 'n' || e.key === 'N') {
+        const c = viewer.camera.positionCartographic;
+        viewer.camera.flyTo({ destination: Cartesian3.fromRadians(c.longitude, c.latitude, c.height), orientation: { heading: 0, pitch: viewer.camera.pitch, roll: 0 }, duration: 0.5 });
+      }
+    });
+
+    // Shift + 끌기: 네모 안의 기체를 한 묶음으로 고른다
+    const box = h('div', 'select-box');
+    viewer.container.append(box);
+    let from: { x: number; y: number } | null = null;
+    viewer.canvas.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0 || !e.shiftKey) return;
+      const r = viewer.canvas.getBoundingClientRect();
+      from = { x: e.clientX - r.left, y: e.clientY - r.top };
+      ctl.enableInputs = false;
+      viewer.canvas.setPointerCapture(e.pointerId);
+    });
+    viewer.canvas.addEventListener('pointermove', (e) => {
+      if (!from) return;
+      const r = viewer.canvas.getBoundingClientRect();
+      const x = e.clientX - r.left;
+      const y = e.clientY - r.top;
+      box.style.cssText = `display:block;left:${Math.min(x, from.x)}px;top:${Math.min(y, from.y)}px;width:${Math.abs(x - from.x)}px;height:${Math.abs(y - from.y)}px`;
+    });
+    // 끌다가 창 밖에서 놓치는 등 중간에 끊기면 조작을 되살린다 (안 그러면 이동·확대가 통째로 막힌 채 남는다)
+    viewer.canvas.addEventListener('pointercancel', () => { if (from) { from = null; box.style.display = 'none'; ctl.enableInputs = true; } });
+    viewer.canvas.addEventListener('pointerup', (e) => {
+      if (!from) return;
+      const r = viewer.canvas.getBoundingClientRect();
+      const x0 = Math.min(from.x, e.clientX - r.left);
+      const x1 = Math.max(from.x, e.clientX - r.left);
+      const y0 = Math.min(from.y, e.clientY - r.top);
+      const y1 = Math.max(from.y, e.clientY - r.top);
+      from = null;
+      box.style.display = 'none';
+      ctl.enableInputs = true;
+      if (x1 - x0 < 6 || y1 - y0 < 6) return;
+      const ids: number[] = [];
+      for (const [id, v] of visuals) {
+        const p = viewer.scene.cartesianToCanvasCoordinates(v.position);
+        if (p && p.x >= x0 && p.x <= x1 && p.y >= y0 && p.y <= y1) ids.push(id);
+      }
+      if (!ids.length) return;
+      ids.sort((a, b) => a - b);
+      ctx.store.update((s) => {
+        if (ids.length === 1) { s.selectedSysId = ids[0]; s.groupAll = false; s.groupIds = null; } else { s.groupAll = true; s.groupIds = ids; }
+      });
+    });
+  }
   let compact = false;
   let framedOnce = false;
 
@@ -84,18 +287,31 @@ export function createMapView(ctx: PanelContext): Panel {
       // 강 쪽이 아니라 도심 건물이 배경에 들어오도록 북동쪽 위에서 내려다본다
       viewFrom: new Cartesian3(300, 380, 210),
       model: {
-        uri: droneModelUri(profileFor(entry.info.vehicleType).key), minimumPixelSize: 44, maximumScale: 120, shadows: ShadowMode.ENABLED,
+        uri: droneModelUri(profileFor(entry.info.vehicleType).key), minimumPixelSize: 64, maximumScale: 160, shadows: ShadowMode.ENABLED,
+        // 윤곽선: 어두운 건물·도로 앞에서도 기체 모양이 떨어져 보이게
+        silhouetteColor: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : BEHIND), false),
+        silhouetteSize: 2,
+        // 하늘빛 반사 계산은 끈다: 작은 기체 모형에서는 차이가 안 보이는데, 그 계산용 프로그램을 만드느라 첫 화면이 몇 초 멈춘다
+        environmentMapOptions: { enabled: false },
         // 프로펠러는 시동이 걸렸을 때만 돈다
         runAnimations: new CallbackProperty(() => ctx.store.state.vehicles[sysId]?.frame?.armed ?? false, false),
       },
+      // 건물·산에 가려도 보이는 자리 표시: 모형은 건물 뒤로 숨을 수 있지만 이 점은 늘 위에 그린다
+      point: {
+        pixelSize: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? 13 : 9), false),
+        color: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : BEHIND), false),
+        outlineColor: Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        // 아주 가까이서는 모형이 크게 보이므로 점을 흐리게 한다
+        translucencyByDistance: new NearFarScalar(40, 0, 140, 1),
+      },
       label: {
         text: new CallbackProperty(() => visual.labelText, false),
-        font: '600 14px "Segoe UI", "Malgun Gothic", sans-serif',
+        font: '700 16px "Segoe UI", "Malgun Gothic", sans-serif',
         fillColor: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : OTHER), false),
         outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE,
-        showBackground: true, backgroundColor: Color.fromCssColorString('#0b1118').withAlpha(0.75),
+        showBackground: true, backgroundColor: Color.fromCssColorString('#0b1118').withAlpha(0.9),
         backgroundPadding: new Cartesian2(7, 4),
-        pixelOffset: new Cartesian2(0, -52), verticalOrigin: VerticalOrigin.BOTTOM,
+        pixelOffset: new Cartesian2(0, -34), verticalOrigin: VerticalOrigin.BOTTOM,
         horizontalOrigin: HorizontalOrigin.CENTER, disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
@@ -132,7 +348,9 @@ export function createMapView(ctx: PanelContext): Panel {
       const groundH = f.terrainM === null ? 0 : f.terrainM + entry.datumOffsetM;
       Cartesian3.fromDegrees(pose.lonDeg, pose.latDeg, groundH, undefined, v.ground);
       const lost = entry.link === 'lost' ? ' · 연결 끊김' : '';
-      v.labelText = `${vehicleName(entry.info.sysId)} · ${f.mode} · ${f.altRelM.toFixed(0)} m${lost}`;
+      // 여러 대(7대 이상)면 고른 기체만 자세히, 나머지는 번호만 (이름표가 서로 덮는다)
+      const crowd = Object.keys(ctx.store.state.vehicles).length > 6 && entry.info.sysId !== ctx.store.state.selectedSysId;
+      v.labelText = crowd ? `${entry.info.sysId}${lost}` : `${vehicleName(entry.info.sysId)} · ${f.mode} · ${f.altRelM.toFixed(0)} m${lost}`;
       const last = v.trail[v.trail.length - 1];
       if (!last || Cartesian3.distance(last, v.position) > 2) {
         v.trail.push(Cartesian3.clone(v.position));
@@ -143,13 +361,103 @@ export function createMapView(ctx: PanelContext): Panel {
     if (selected?.frame && !framedOnce) {
       framedOnce = true;
       const v = visuals.get(selected.info.sysId);
-      if (v) {
-        viewer.camera.lookAt(v.position, new HeadingPitchRange(CesiumMath.toRadians(218), CesiumMath.toRadians(-24), 520));
+      const near = savedCam && v ? Cartesian3.distance(Cartesian3.fromDegrees(savedCam.lon, savedCam.lat, 0), v.position) < 30_000
+        // 운용 장소가 바뀌었으면(기체가 지난번 자리에서 3 km 넘게 떨어져 있으면) 지난번 시점을 버리고 기체가 있는 새 장소로 간다
+        && Cartesian3.distance(Cartesian3.fromDegrees(savedCam.vLon ?? savedCam.lon, savedCam.vLat ?? savedCam.lat, 0), v.position) < 3000 : false;
+      if (savedCam && !follow && near) {
+        viewer.camera.setView({ destination: Cartesian3.fromDegrees(savedCam.lon, savedCam.lat, savedCam.h), orientation: { heading: savedCam.heading, pitch: savedCam.pitch, roll: 0 } });
+      } else if (savedCam && v && Cartesian3.distance(Cartesian3.fromDegrees(savedCam.lon, savedCam.lat, 0), v.position) < 2500) {
+        // 따라가던 중이었고 기체가 그 근처에 있다: 이미 그 자리를 받아 두었으니 시점을 다시 잡지 않고 그대로 따라간다
+        follow = true;
+      } else if (v) {
+        follow = true;
+        viewer.camera.lookAt(v.position, new HeadingPitchRange(CesiumMath.toRadians(218), CesiumMath.toRadians(Number(new URLSearchParams(window.location.search).get('pitch') ?? -24)), Number(new URLSearchParams(window.location.search).get('range') ?? 520)));
         viewer.camera.lookAtTransform(Matrix4.IDENTITY);
       }
     }
     applyFollow();
   });
+
+  /** 앞길에 아직 못 받은 건물이 있는가 */
+  let aheadPending = false;
+  // 건물을 다 받지 못했으면 빈 하늘로 보이는 곳을 믿지 않게 알린다
+  const missing = h('div', 'map-missing', '건물 받는 중 · 빈 곳을 믿지 마세요');
+  el.append(missing);
+  let missingSince = 0;
+  window.setInterval(() => {
+    if (viewer.isDestroyed() || document.body.dataset.mapReady !== '1') return;
+    // 화면에 보이는 것과, 날고 있을 때의 앞길만 본다. 보이지 않는 둘레를 천천히 미리 받는 것은 빈 곳이 아니다
+    let waiting = aheadPending && document.body.dataset.flying === '1';
+    for (let i = 0; i < viewer.scene.primitives.length && !waiting; i += 1) {
+      const t = viewer.scene.primitives.get(i) as unknown;
+      if (!(t instanceof Cesium3DTileset) || !t.show || t.tilesLoaded) continue;
+      // 받는 중인 조각 가운데 화면 안에 들어오는 것이 있는가
+      type Tile = { boundingSphere: BoundingSphere };
+      const q = t as unknown as { _requestedTilesInFlight?: Tile[]; _processingQueue?: Tile[] };
+      const cam = viewer.camera;
+      const view = cam.frustum.computeCullingVolume(cam.positionWC, cam.directionWC, cam.upWC);
+      waiting = [...(q._requestedTilesInFlight ?? []), ...(q._processingQueue ?? [])].some((tile) => view.computeVisibility({ intersectPlane: (plane: Plane) => BoundingSphere.intersectPlane(tile.boundingSphere, plane) } as never) !== Intersect.OUTSIDE);
+    }
+    const now = performance.now();
+    missingSince = waiting ? missingSince || now : 0;
+    missing.classList.toggle('on', missingSince > 0 && now - missingSince > 1200); // 잠깐씩 지나가는 것은 알리지 않는다
+  }, 300);
+
+  // 지도에 점을 찍는 작업(경로·수색 중심·랠리·이동 지점) 중에는 위에서 수직으로 내려다본다:
+  // 기울여 보면 건물·산에 가려 찍는 자리가 어긋난다. 작업이 끝나면 보던 자리·각도로 돌아간다
+  let wasPicking = false;
+  let beforePick: { pitch: number; follow: boolean } | null = null;
+  let tiltToken = 0;
+  /**
+   * 화면 가운데의 땅을 축으로, 거리와 방향은 그대로 두고 기울기만 부드럽게 바꾼다.
+   * (날아가듯 옮기면 멀어졌다 다가오며 화면이 출렁인다. 보던 자리가 가운데에 그대로 있어야 자연스럽다)
+   */
+  function tiltTo(pitch: number, ms: number, done?: () => void): void {
+    const cam = viewer.camera;
+    const token = (tiltToken += 1);
+    cam.cancelFlight();
+    const canvas = viewer.scene.canvas;
+    const ray = cam.getPickRay(new Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
+    const hit = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
+    if (!hit) { done?.(); return; }
+    const centre = Cartesian3.clone(hit);
+    const range = Math.min(20_000, Math.max(80, Cartesian3.distance(cam.positionWC, centre)));
+    const heading = cam.heading;
+    const from = cam.pitch;
+    // 시계가 아니라 그린 장면을 따라 나아간다: 한 장면이 오래 걸려도 각도를 건너뛰지 않는다 (건너뛰면 지도가 사라졌다 나타난 것처럼 보인다)
+    let done01 = 0;
+    let last = performance.now();
+    const step = (): void => {
+      if (token !== tiltToken || viewer.isDestroyed()) return;
+      const now = performance.now();
+      done01 += Math.min(now - last, 80) / ms;
+      last = now;
+      const k = Math.min(1, done01);
+      const e = k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2; // 천천히 출발해 천천히 멈춘다
+      cam.lookAt(centre, new HeadingPitchRange(heading, from + (pitch - from) * e, range));
+      cam.lookAtTransform(Matrix4.IDENTITY);
+      viewer.scene.requestRender();
+      if (k < 1) window.requestAnimationFrame(step);
+      else done?.();
+    };
+    window.requestAnimationFrame(step);
+  }
+  function enterTopDown(): void {
+    const cam = viewer.camera;
+    if (cam.pitch < CesiumMath.toRadians(-80)) { beforePick = null; return; }
+    beforePick = { pitch: cam.pitch, follow };
+    follow = false;
+    applyFollow();
+    cam.lookAtTransform(Matrix4.IDENTITY);
+    tiltTo(CesiumMath.toRadians(-89.5), 900);
+  }
+  function leaveTopDown(): void {
+    const b = beforePick;
+    beforePick = null;
+    if (!b) return;
+    // 작업하며 옮겨 간 자리는 그대로 두고 기울기만 되돌린다. 따라가던 중이었으면 그 뒤에 다시 따라간다
+    tiltTo(b.pitch, 900, () => { if (b.follow) { follow = true; applyFollow(); } });
+  }
 
   function applyFollow(): void {
     const id = ctx.store.state.selectedSysId;
@@ -162,6 +470,31 @@ export function createMapView(ctx: PanelContext): Panel {
     follow = !follow;
     applyFollow();
   });
+
+  // ----- 앞길의 건물 미리 받기 -----
+  // 따라가는 기체가 6~60초 뒤에 있을 자리에서 지금과 같은 각도로 볼 화면들. 임무를 만들어 두었으면 이륙하기 전에 그 길 전체를 받는다
+  if (new URLSearchParams(window.location.search).get('ahead') !== '0') preloadAhead(viewer, () => {
+    const entry = ctx.store.selected;
+    const f = entry?.frame;
+    if (!entry || !f || document.body.dataset.mapReady !== '1') return [];
+    const draft = ctx.store.state.draftMission ?? ctx.store.state.fleetDraft?.find((it) => it.sysId === entry.info.sysId)?.mission ?? null;
+    const here: RoutePoint = { latDeg: f.latDeg, lonDeg: f.lonDeg, altRelM: f.altRelM };
+    const flying = f.armed && f.altRelM > 1;
+    const plan = !flying && draft ? draft : !flying ? entry.mission : null;
+    const route = flying ? ctx.session.routeOf(entry.info.sysId) : plan ? [here, ...missionRoute(plan, 0, entry.info.home)] : [];
+    // 맨 앞은 지금 있는 곳의 둘레: 방향을 바꿔도 건물이 이미 있게
+    const step = flying ? [8, 16, 25, 35, 50].map((t) => Math.max(4, f.groundSpeedMs) * t) : Array.from({ length: 12 }, (_, i) => (i + 1) * 120);
+    const cam = viewer.camera;
+    const from = Cartesian3.fromDegrees(here.lonDeg, here.latDeg, here.altRelM);
+    // 따라가는 중이 아니면 카메라가 기체와 함께 움직이지 않는다: 다시 따라갈 때를 위해 기체 둘레만 본다
+    const base = follow ? cam.positionWC : null;
+    if (!base) return [];
+    return [here, ...pointsAlong(route, step)].map((p, i) => {
+      const center = Cartesian3.fromDegrees(p.lonDeg, p.latDeg, p.altRelM);
+      const move = Cartesian3.subtract(center, from, new Cartesian3());
+      return { position: Cartesian3.add(base, move, move), direction: Cartesian3.clone(cam.directionWC), up: Cartesian3.clone(cam.upWC), center, radiusM: i === 0 ? 750 : 600 };
+    });
+  }, (pending) => { aheadPending = pending; });
 
   // ----- 임무 경로·이륙 지점 -----
   let missionEntities: Entity[] = [];
@@ -201,6 +534,8 @@ export function createMapView(ctx: PanelContext): Panel {
     const offset = entry?.datumOffsetM ?? 0;
     const key = [
       state.selectedSysId, entry?.mission?.createdAtMs, entry?.mission?.items.length, state.draftMission?.createdAtMs,
+      state.fleetDraft?.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${state.vehicles[it.sysId]?.info.home?.altMslM ?? ''}`).join(','),
+      Object.values(state.vehicles).map((v) => `${v.info.sysId}:${v.mission?.createdAtMs ?? ''}:${v.mission?.items.length ?? 0}`).join(','),
       home?.latDeg, home?.lonDeg, home?.altMslM, offset.toFixed(1),
     ].join('|');
     if (key !== missionKey) {
@@ -218,15 +553,38 @@ export function createMapView(ctx: PanelContext): Panel {
             disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         }));
-        if (entry?.mission) drawMission(entry.mission, home, offset, MISSION, false);
+        // 여러 대면 기체마다 정해진 색 하나로 (초안은 점선, 올라간 임무는 실선으로만 구분한다)
+        const many = Object.keys(state.vehicles).length > 1;
+        if (entry?.mission) drawMission(entry.mission, home, offset, many ? Color.fromCssColorString(fleetColor(state.vehicles, entry.info.sysId)).withAlpha(state.fleetDraft ? 0.4 : 1) : MISSION, false);
         if (state.draftMission) drawMission(state.draftMission, home, offset, DRAFT, true);
       }
+      // 다른 기체에 올라가 있는 임무도 옅은 실선으로 보인다 (군집을 시작하기 전에 누가 어디로 가는지 확인할 수 있게)
+      Object.values(state.vehicles).forEach((v) => {
+        if (v === entry || !v.mission?.items.length || !v.info.home) return;
+        drawMission(v.mission, v.info.home, v.datumOffsetM, Color.fromCssColorString(fleetColor(state.vehicles, v.info.sysId)).withAlpha(state.fleetDraft ? 0.35 : 0.75), false);
+      });
+      // 군집 임무: 기체마다 맡은 몫을 다른 색 점선으로 (각자의 이륙 지점 기준 높이)
+      state.fleetDraft?.forEach((item) => {
+        const v = state.vehicles[item.sysId];
+        const vHome = v?.info.home;
+        if (vHome) drawMission(item.mission, vHome, v.datumOffsetM, Color.fromCssColorString(fleetColor(state.vehicles, item.sysId)), true);
+      });
     }
     applyFollow();
-    const picking = (state.pickingGoto || state.pickingPoint !== null) && !compact;
-    setText(pickHint, state.pickingPoint === 'rally' ? '랠리 포인트로 쓸 지점을 지도에서 누르세요 · Esc 취소'
-      : state.pickingPoint === 'zone' ? '구역의 중심을 지도에서 누르세요 · Esc 취소'
-        : '이동할 지점을 지도에서 누르세요 · Esc 취소');
+    const picking = (state.pickingGoto || state.pickingPoint !== null || state.pickingRecon !== null || !!state.pickingPath) && !compact;
+    if (picking !== wasPicking) {
+      wasPicking = picking;
+      if (picking) enterTopDown();
+      else leaveTopDown();
+    }
+    drawPickedPath();
+    setText(pickText, state.pickingPath ? `경로 찍기 ${state.pickingPath.length} · Enter 완료` : state.pickingRecon === 'grid' ? '수색 중심 찍기'
+      : state.pickingRecon === 'orbit' ? '감시 지점 찍기'
+      : state.pickingRecon === 'perimeter' ? '구역 중심 찍기'
+      : state.pickingRecon === 'spiral' ? '마지막 본 곳 찍기'
+      : state.pickingPoint === 'rally' ? '랠리 지점 찍기'
+      : state.pickingPoint === 'zone' ? '구역 중심 찍기'
+        : '이동 지점 찍기');
     pickHint.classList.toggle('visible', picking);
     canvasHost.classList.toggle('picking', picking);
   }
@@ -349,6 +707,25 @@ export function createMapView(ctx: PanelContext): Panel {
 
   // ----- 공간분석 서버가 계산한 가시권 (GeoJSON, 지면에 붙여 그린다) -----
   let viewshedEntities: Entity[] = [];
+  // 디지털 트윈과 같은 자리 보기: 지금 카메라 자세를 알려 주고, 트윈에서 돌아올 때는 그쪽 자세로 맞춘다
+  on<(pose: MapPose) => void>(ctx.bus, 'map-pose-request', (reply) => {
+    const c = viewer.camera.positionCartographic;
+    const frustum = viewer.camera.frustum as PerspectiveFrustum;
+    reply({
+      lonDeg: CesiumMath.toDegrees(c.longitude), latDeg: CesiumMath.toDegrees(c.latitude), heightM: c.height,
+      headingDeg: CesiumMath.toDegrees(viewer.camera.heading), pitchDeg: CesiumMath.toDegrees(viewer.camera.pitch),
+      fovYDeg: CesiumMath.toDegrees(frustum.fovy ?? 0),
+    });
+  });
+  on<MapPose>(ctx.bus, 'map-pose-set', (p) => {
+    // 기체를 따라가는 중이면 지도는 계속 기체를 따라간다 (자리를 옮기면 따라가기와 싸운다)
+    if (follow) return;
+    viewer.camera.setView({
+      destination: Cartesian3.fromDegrees(p.lonDeg, p.latDeg, p.heightM),
+      orientation: { heading: CesiumMath.toRadians(p.headingDeg), pitch: CesiumMath.toRadians(p.pitchDeg), roll: 0 },
+    });
+  });
+
   on<unknown>(ctx.bus, 'viewshed', (geojson) => {
     for (const e of viewshedEntities) viewer.entities.remove(e);
     viewshedEntities = [];
@@ -397,8 +774,116 @@ export function createMapView(ctx: PanelContext): Panel {
     // 화면의 높이(타원체 기준)를 기체가 쓰는 해발 기준으로 되돌린다
     const msl = carto.height - (entry?.datumOffsetM ?? 0);
     const rel = home ? ` · 이륙 지점보다 ${msl - home.altMslM >= 0 ? '+' : ''}${Math.round(msl - home.altMslM)} m` : '';
-    setText(readout, `가리킨 곳 ${CesiumMath.toDegrees(carto.latitude).toFixed(5)}, ${CesiumMath.toDegrees(carto.longitude).toFixed(5)} · 표면 높이 해발 ${Math.round(msl)} m${rel}`);
+    setText(readout, `가리킨 곳 ${CesiumMath.toDegrees(carto.latitude).toFixed(5)}, ${CesiumMath.toDegrees(carto.longitude).toFixed(5)} · ${toMgrs({ latDeg: CesiumMath.toDegrees(carto.latitude), lonDeg: CesiumMath.toDegrees(carto.longitude) })} · 표면 높이 해발 ${Math.round(msl)} m${rel}`);
   }, ScreenSpaceEventType.MOUSE_MOVE);
+
+  // ----- 표적 표시 -----
+  const targetEntities = new Map<number, Entity>();
+  let targetsKey = '';
+  ctx.store.subscribe((state) => {
+    const key = state.targets.map((t) => t.id).join(',');
+    if (key === targetsKey) return;
+    targetsKey = key;
+    for (const [id, e] of targetEntities) if (!state.targets.some((t) => t.id === id)) { viewer.entities.remove(e); targetEntities.delete(id); }
+    for (const t of state.targets) {
+      if (targetEntities.has(t.id)) continue;
+      targetEntities.set(t.id, viewer.entities.add({
+        position: Cartesian3.fromDegrees(t.lonDeg, t.latDeg),
+        point: { pixelSize: 14, color: Color.fromCssColorString('#ff3b3b'), outlineColor: Color.WHITE, outlineWidth: 2, heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        label: {
+          text: `표적 ${t.id}`, font: '600 13px "Segoe UI", "Malgun Gothic", sans-serif', fillColor: Color.fromCssColorString('#ff8a8a'),
+          outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cartesian2(0, -18),
+          heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
+      }));
+    }
+  });
+  // 찾은 곳으로 옮겨 가기. 땅 높이를 먼저 알아야 한다 (높은 산이면 정해 둔 높이가 땅속이 된다)
+  let focusPin: Entity | null = null;
+  on<GeoPoint & { name?: string }>(ctx.bus, 'map-focus', (p) => {
+    follow = false;
+    applyFollow();
+    viewer.camera.lookAtTransform(Matrix4.IDENTITY);
+    void ctx.session.terrain.sample([p]).catch(() => [null]).then(([ground]) => {
+      if (viewer.isDestroyed()) return;
+      const z = ground ?? 0;
+      viewer.camera.flyTo({ destination: Cartesian3.fromDegrees(p.lonDeg, p.latDeg - 0.0048, z + 620), orientation: { heading: 0, pitch: CesiumMath.toRadians(-50), roll: 0 }, duration: 1.2 });
+      if (focusPin) viewer.entities.remove(focusPin);
+      focusPin = null;
+      if (!p.name) return;
+      const pin = viewer.entities.add({
+        position: Cartesian3.fromDegrees(p.lonDeg, p.latDeg),
+        point: { pixelSize: 12, color: Color.WHITE, outlineColor: Color.BLACK, outlineWidth: 2, heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+        label: { text: p.name, font: '600 14px "Segoe UI", "Malgun Gothic", sans-serif', fillColor: Color.WHITE, outlineColor: Color.BLACK, outlineWidth: 4, style: LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cartesian2(0, -20), heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+      });
+      focusPin = pin;
+      window.setTimeout(() => { if (focusPin === pin && !viewer.isDestroyed()) { viewer.entities.remove(pin); focusPin = null; viewer.scene.requestRender(); } }, 60_000);
+    });
+  });
+  on<number>(ctx.bus, 'target-focus', (id) => {
+    const t = ctx.store.state.targets.find((x) => x.id === id);
+    if (!t) return;
+    follow = false;
+    viewer.camera.flyTo({ destination: Cartesian3.fromDegrees(t.lonDeg, t.latDeg - 0.0035, 450), orientation: { heading: 0, pitch: CesiumMath.toRadians(-50), roll: 0 }, duration: 1.2 });
+  });
+
+  // ----- 본 구역: 비행 중 카메라가 아래로 훑은 띠 (화각 70° 로 아래를 본다고 보고, 지면 위 높이로 폭을 정한다) -----
+  const COVER_STEP_M = 20;
+  const COVER_MAX = 500;
+  const cover = new Map<number, { last: GeoPoint | null; list: Entity[] }>();
+  let coverOn = loadRenderSettings().coverage;
+  onRenderSettingsChange(() => {
+    coverOn = loadRenderSettings().coverage;
+    if (!coverOn) {
+      for (const c of cover.values()) { for (const e of c.list) viewer.entities.remove(e); c.list = []; c.last = null; }
+    }
+  });
+  window.setInterval(() => {
+    if (!coverOn || viewer.isDestroyed()) return;
+    for (const v of Object.values(ctx.store.state.vehicles)) {
+      const f = v.frame;
+      if (!f || !f.armed || f.altRelM < 8) continue;
+      let c = cover.get(v.info.sysId);
+      if (!c) cover.set(v.info.sysId, (c = { last: null, list: [] }));
+      const here: GeoPoint = { latDeg: f.latDeg, lonDeg: f.lonDeg };
+      if (!c.last) { c.last = here; continue; }
+      const moved = Math.hypot((here.lonDeg - c.last.lonDeg) * 111_320 * Math.cos(CesiumMath.toRadians(here.latDeg)), (here.latDeg - c.last.latDeg) * 110_540);
+      if (moved < COVER_STEP_M) continue;
+      if (moved < 400) {
+        c.list.push(viewer.entities.add({
+          corridor: {
+            positions: Cartesian3.fromDegreesArray([c.last.lonDeg, c.last.latDeg, here.lonDeg, here.latDeg]),
+            width: swathSpacingM(f.altRelM, 70, 0),
+            material: Color.fromCssColorString(fleetColor(ctx.store.state.vehicles, v.info.sysId)).withAlpha(0.16),
+            classificationType: ClassificationType.TERRAIN,
+          },
+        }));
+        if (c.list.length > COVER_MAX) viewer.entities.remove(c.list.shift() as Entity);
+      }
+      c.last = here;
+    }
+  }, 500);
+
+  // ----- 찍는 중인 경유점: 번호 점과 잇는 선 -----
+  let pathEntities: Entity[] = [];
+  let pathKey = '';
+  function drawPickedPath(): void {
+    const list = ctx.store.state.pickingPath ?? [];
+    const key = list.map((p) => `${p.latDeg.toFixed(6)},${p.lonDeg.toFixed(6)}`).join('|');
+    if (key === pathKey) return;
+    pathKey = key;
+    for (const e of pathEntities) viewer.entities.remove(e);
+    pathEntities = [];
+    const white = Color.fromCssColorString('#ffffff');
+    if (list.length >= 2) {
+      pathEntities.push(viewer.entities.add({ polyline: { positions: Cartesian3.fromDegreesArray(list.flatMap((p) => [p.lonDeg, p.latDeg])), width: 3, clampToGround: true, material: Color.fromCssColorString('#c8f751') } }));
+    }
+    list.forEach((p, i) => pathEntities.push(viewer.entities.add({
+      position: Cartesian3.fromDegrees(p.lonDeg, p.latDeg),
+      point: { pixelSize: 12, color: Color.fromCssColorString('#c8f751'), outlineColor: Color.BLACK, outlineWidth: 2, heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+      label: { text: String(i + 1), font: '700 13px sans-serif', fillColor: white, outlineColor: Color.BLACK, outlineWidth: 3, style: 2, pixelOffset: new Cartesian2(0, -16), heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+    })));
+  }
 
   // ----- 지점 이동 목표 표시 -----
   let gotoMarker: Entity | null = null;
@@ -439,15 +924,14 @@ export function createMapView(ctx: PanelContext): Panel {
     menu.classList.remove('visible');
   }
   canvasHost.addEventListener('contextmenu', (e) => e.preventDefault());
-  handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
-    if (compact) return;
-    const point = pointAt(event.position);
-    if (!point) return;
+  /** 그 지점에서 할 수 있는 일 목록을 화면 (x, y) 에 연다. 지도와 디지털 트윈 화면이 같이 쓴다 */
+  function openMenu(point: GeoPoint, at: { x: number; y: number }): void {
+    const event = { position: at };
     const state = ctx.store.state;
     const entry = ctx.store.selected;
     const flying = !!entry?.frame && entry.frame.armed && entry.frame.altRelM > 1;
     menu.textContent = '';
-    menu.append(h('div', 'map-menu-title', `${point.latDeg.toFixed(5)}, ${point.lonDeg.toFixed(5)}`));
+    menu.append(h('div', 'map-menu-title', `${point.latDeg.toFixed(5)}, ${point.lonDeg.toFixed(5)} · ${toMgrs(point)}`));
     const item = (label: string, note: string, enabled: boolean, run: () => void): void => {
       const b = h('button', 'map-menu-item');
       b.append(h('span', '', label));
@@ -462,9 +946,18 @@ export function createMapView(ctx: PanelContext): Panel {
     const name = entry ? vehicleName(entry.info.sysId) : '기체';
     const gotoNote = !entry ? '선택한 기체 없음' : state.groupAll ? '한 대씩만 가능 (전체 선택 중)' : !flying ? '비행 중일 때만' : '지형·공역 점검 후 확인';
     item(`${name} 여기로 이동`, gotoNote, !!entry && flying && !state.groupAll && state.server === 'ok', () => emit<GeoPoint>(ctx.bus, 'goto-picked', point));
+    item(`${name} 카메라로 여기 보기 (ROI)`, !entry ? '선택한 기체 없음' : '기수·짐벌이 이 지점을 계속 향한다', !!entry && state.server === 'ok', () => emit<GeoPoint>(ctx.bus, 'roi-picked', point));
     const hasHome = !!entry?.info.home;
     item('여기를 정찰 · 격자 수색', hasHome ? '경로 자동 생성 → 점검 → 올리기' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'grid', point }));
     item('여기를 정찰 · 선회 감시', hasHome ? '이 지점을 둘러 도는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'orbit', point }));
+    item('여기를 정찰 · 경계 순찰', hasHome ? '이 지점을 중심으로 구역 둘레를 도는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'perimeter', point }));
+    item('여기를 정찰 · 확대 수색', hasHome ? '이 지점부터 바깥으로 넓혀 가며 찾는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'spiral', point }));
+    item('여기를 정찰 · 도로 따라', hasHome ? '가장 가까운 실제 도로를 따라갔다 돌아오는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-road-picked', { point }));
+    item('표적으로 표시', '표적 목록에 남기고 지도에 찍는다', true, () => ctx.store.update((st) => {
+      const id = st.targets.reduce((m, t) => Math.max(m, t.id), 0) + 1;
+      st.targets = [...st.targets, { id, latDeg: point.latDeg, lonDeg: point.lonDeg, atMs: Date.now(), note: '' }];
+      saveTargets(st.targets);
+    }));
     item('랠리 포인트로 추가', '', true, () => emit(ctx.bus, 'airspace-picked', { kind: 'rally', point }));
     item('금지·제한 구역 추가', '공역 창의 설정값으로', true, () => emit(ctx.bus, 'airspace-picked', { kind: 'zone', point }));
     const host = el.getBoundingClientRect();
@@ -473,17 +966,44 @@ export function createMapView(ctx: PanelContext): Panel {
     const y = Math.min(event.position.y + 6, host.height - menu.offsetHeight - 8);
     menu.style.left = `${Math.max(8, x)}px`;
     menu.style.top = `${Math.max(8, y)}px`;
+  }
+  /** 고르기 중이면 그 지점을 고른 것으로 넘긴다. 넘겼으면 true */
+  function pickPoint(point: GeoPoint): boolean {
+    if (ctx.store.state.pickingPath) {
+      // 경유점은 찍을 때마다 쌓인다 (Enter 로 끝낸다)
+      ctx.store.update((st) => { st.pickingPath = [...(st.pickingPath ?? []), point]; });
+      return true;
+    }
+    const pickingPoint = ctx.store.state.pickingPoint;
+    const pickingRecon = ctx.store.state.pickingRecon;
+    if (!ctx.store.state.pickingGoto && !pickingPoint && !pickingRecon) return false;
+    if (pickingRecon) {
+      ctx.store.update((st) => { st.pickingRecon = null; });
+      emit(ctx.bus, 'recon-picked', { kind: pickingRecon, point });
+    } else if (pickingPoint) emit(ctx.bus, 'airspace-picked', { kind: pickingPoint, point });
+    else emit<GeoPoint>(ctx.bus, 'goto-picked', point);
+    return true;
+  }
+  handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
+    if (compact) return;
+    const point = pointAt(event.position);
+    if (point) openMenu(point, event.position);
   }, ScreenSpaceEventType.RIGHT_CLICK);
+  // 디지털 트윈 화면에서 누른 지점 (Unity 가 화면 → 실제 좌표로 바꿔 준 것)
+  on<{ point: GeoPoint; x: number; y: number; right: boolean }>(ctx.bus, 'twin-pick', (p) => {
+    if (compact) return;
+    if (p.right) openMenu(p.point, { x: p.x, y: p.y });
+    else { closeMenu(); pickPoint(p.point); }
+  });
+  on(ctx.bus, 'twin-menu-close', closeMenu);
   viewer.camera.moveStart.addEventListener(closeMenu);
   handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
     if (compact) return;
     const pickingPoint = ctx.store.state.pickingPoint;
     closeMenu();
-    if (ctx.store.state.pickingGoto || pickingPoint) {
+    if (ctx.store.state.pickingGoto || pickingPoint || ctx.store.state.pickingRecon || ctx.store.state.pickingPath) {
       const point = pointAt(event.position);
-      if (!point) return;
-      if (pickingPoint) emit(ctx.bus, 'airspace-picked', { kind: pickingPoint, point });
-      else emit<GeoPoint>(ctx.bus, 'goto-picked', point);
+      if (point) pickPoint(point);
       return;
     }
     const picked = scene.pick(event.position) as { id?: Entity } | undefined;
@@ -491,10 +1011,31 @@ export function createMapView(ctx: PanelContext): Panel {
     if (typeof id === 'string' && id.startsWith('vehicle-')) ctx.session.select(Number(id.slice(8)));
   }, ScreenSpaceEventType.LEFT_CLICK);
 
+  // 잡는 단계에서 먼저 본다: 오른쪽 클릭 메뉴가 떠 있으면 Esc 는 메뉴만 닫는다 (같은 키로 임무 창까지 닫히지 않게)
+  window.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && menu.classList.contains('visible')) {
+      closeMenu();
+      e.stopImmediatePropagation();
+    }
+  }, true);
+  pickInput.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const point = parseCoordinate(pickInput.value);
+    pickInput.classList.toggle('bad', !point);
+    if (!point) return;
+    pickInput.value = '';
+    pickInput.blur();
+    viewer.camera.flyTo({ destination: Cartesian3.fromDegrees(point.lonDeg, point.latDeg, viewer.camera.positionCartographic.height), duration: 0.8 });
+    pickPoint(point);
+  });
+  pickInput.addEventListener('input', () => pickInput.classList.remove('bad'));
   window.addEventListener('keydown', (e) => {
     const s = ctx.store.state;
     if (e.key === 'Escape') closeMenu();
-    if (e.key === 'Escape' && (s.pickingGoto || s.pickingPoint)) ctx.store.update((st) => { st.pickingGoto = false; st.pickingPoint = null; });
+    if (e.key === 'Escape' && (s.pickingGoto || s.pickingPoint || s.pickingRecon || s.pickingPath)) ctx.store.update((st) => { st.pickingGoto = false; st.pickingPoint = null; st.pickingRecon = null; st.pickingPath = null; });
+    const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT';
+    if (s.pickingPath && !typing && e.key === 'Enter') { e.preventDefault(); emit(ctx.bus, 'path-done', null); }
+    if (s.pickingPath && !typing && e.key === 'Backspace') { e.preventDefault(); ctx.store.update((st) => { st.pickingPath = (st.pickingPath ?? []).slice(0, -1); }); }
   });
 
   return {

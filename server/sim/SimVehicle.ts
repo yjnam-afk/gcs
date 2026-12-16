@@ -42,6 +42,18 @@ const PROFILES: Record<'quad' | 'hexa' | 'vtol', Profile> = {
 const DEFAULT_PARAMS: Record<string, number> = {
   FS_GCS_ENABLE: 1, FS_THR_ENABLE: 1, FS_OPTIONS: 16,
   BATT_LOW_VOLT: 14.56, BATT_CRT_VOLT: 14.22, BATT_FS_LOW_ACT: 2, BATT_FS_CRT_ACT: 1,
+  // 기체 설정 창을 시험할 수 있게 실제 ArduCopter 에 있는 이름·기본값 일부를 둔다 (값을 바꿔도 비행 모형에는 반영하지 않는다)
+  FRAME_CLASS: 1, FRAME_TYPE: 1, ARMING_CHECK: 1, DISARM_DELAY: 10, PILOT_SPEED_UP: 250, LAND_SPEED: 50, WPNAV_SPEED_UP: 250, WPNAV_SPEED_DN: 150, WPNAV_RADIUS: 200,
+  FLTMODE1: 0, FLTMODE2: 5, FLTMODE3: 6, FLTMODE4: 4, FLTMODE5: 3, FLTMODE6: 9, FLTMODE_CH: 5,
+  BATT_MONITOR: 4, BATT_CAPACITY: 5200, BATT_VOLT_MULT: 10.1, BATT_AMP_PERVLT: 17, BATT_LOW_MAH: 0, BATT_CRT_MAH: 0,
+  SERIAL1_PROTOCOL: 2, SERIAL1_BAUD: 57, SERIAL2_PROTOCOL: 2, SERIAL2_BAUD: 57, SERIAL3_PROTOCOL: 5, SERIAL3_BAUD: 38,
+  ATC_RAT_RLL_P: 0.135, ATC_RAT_RLL_I: 0.135, ATC_RAT_RLL_D: 0.0036, ATC_RAT_PIT_P: 0.135, ATC_RAT_PIT_I: 0.135, ATC_RAT_PIT_D: 0.0036, ATC_RAT_YAW_P: 0.18, ATC_RAT_YAW_I: 0.018,
+  ATC_ANG_RLL_P: 4.5, ATC_ANG_PIT_P: 4.5, ATC_ANG_YAW_P: 4.5, PSC_POSXY_P: 1, PSC_VELXY_P: 2, PSC_POSZ_P: 1,
+  MOT_SPIN_ARM: 0.1, MOT_SPIN_MIN: 0.15, MOT_PWM_MIN: 1000, MOT_PWM_MAX: 2000, MOT_THST_HOVER: 0.35, SERVO1_FUNCTION: 33, SERVO2_FUNCTION: 34, SERVO3_FUNCTION: 35, SERVO4_FUNCTION: 36, SERVO9_FUNCTION: 0,
+  RC1_MIN: 1100, RC1_MAX: 1900, RC1_TRIM: 1500, RC2_MIN: 1100, RC2_MAX: 1900, RC2_TRIM: 1500, RC3_MIN: 1100, RC3_MAX: 1900, RC3_TRIM: 1100, RC4_MIN: 1100, RC4_MAX: 1900, RC4_TRIM: 1500,
+  RCMAP_ROLL: 1, RCMAP_PITCH: 2, RCMAP_THROTTLE: 3, RCMAP_YAW: 4, COMPASS_USE: 1, COMPASS_AUTODEC: 1, GPS_TYPE: 1, MNT1_TYPE: 0, CAM1_TYPE: 0, RNGFND1_TYPE: 0, FLOW_TYPE: 0, PRX1_TYPE: 0,
+  INS_ACCOFFS_X: 0, INS_ACCOFFS_Y: 0, INS_ACCOFFS_Z: 0, COMPASS_OFS_X: 0, COMPASS_OFS_Y: 0, COMPASS_OFS_Z: 0, COMPASS_DEV_ID: 97539,
+  INS_GYRO_FILTER: 20, INS_ACCEL_FILTER: 20, LOG_BITMASK: 176126, SYSID_THISMAV: 1, SYSID_MYGCS: 255,
   RTL_ALT: 3000, FENCE_ENABLE: 0, FENCE_TYPE: 3, FENCE_RADIUS: 300, FENCE_ALT_MAX: 100, FENCE_ACTION: 1, FENCE_MARGIN: 2,
 };
 
@@ -89,10 +101,15 @@ export class SimVehicle {
   private batteryPct = 100;
 
   private holdAlt = 0;
+  /** 관심 지점·짐벌·촬영 수: 명령을 받았는지만 기억한다 (화면에 그리지는 않는다) */
+  private roi: { latDeg: number; lonDeg: number } | null = null;
+  private gimbal = { pitch: 0, yaw: 0 };
+  private photos = 0;
+  private maxSpeedMs = 0;
   private guidedTarget: { north: number; east: number; alt: number } | null = null;
   private rtlPhase: 'climb' | 'return' | 'land' = 'climb';
   private rtlAlt = 30;
-  private readonly p: Profile;
+  private p: Profile;
   private params = new Map<string, number>(Object.entries(DEFAULT_PARAMS));
   private velTarget: { vn: number; ve: number; vz: number; yawRate: number; atMs: number } | null = null;
   private fenceBreached = false;
@@ -118,6 +135,7 @@ export class SimVehicle {
     this.opt = options;
     this.home = { ...options.home };
     this.p = PROFILES[options.kind ?? 'quad'];
+    this.maxSpeedMs = this.p.cruiseMs * 1.5;
     this.params.set('WPNAV_SPEED', this.p.cruiseMs * 100);
   }
 
@@ -252,9 +270,17 @@ export class SimVehicle {
       case 'SET_MODE': this.setMode(this.fromWire(n(f, 'custom_mode'))); break;
       case 'PARAM_REQUEST_READ': {
         const name = String(f.param_id ?? '').trim();
+        const at = n(f, 'param_index');
         if (this.params.has(name)) this.sendParam(name);
+        else if (at >= 0) {
+          const byIndex = [...this.params.keys()][at];
+          if (byIndex) this.sendParam(byIndex);
+        }
         break;
       }
+      case 'PARAM_REQUEST_LIST':
+        for (const name of this.params.keys()) this.sendParam(name);
+        break;
       case 'PARAM_SET': {
         const name = String(f.param_id ?? '').trim();
         if (!this.params.has(name)) break;
@@ -358,13 +384,118 @@ export class SimVehicle {
           return this.ack(command, R.ACCEPTED);
         }
         return this.ack(command, R.UNSUPPORTED);
+      case MAV.CMD.DO_CHANGE_SPEED: {
+        const s = n(f, 'param2');
+        if (!(s > 0.5 && s <= this.maxSpeedMs)) {
+          this.text(3, 'Speed: out of range');
+          return this.ack(command, R.FAILED);
+        }
+        this.p = { ...this.p, cruiseMs: s };
+        this.params.set('WPNAV_SPEED', s * 100);
+        return this.ack(command, R.ACCEPTED);
+      }
+      case MAV.CMD.DO_SET_ROI_NONE:
+        this.roi = null;
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_GIMBAL_MANAGER_PITCHYAW:
+        this.gimbal = { pitch: n(f, 'param1'), yaw: n(f, 'param2') };
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.IMAGE_START_CAPTURE:
+        this.photos += 1;
+        this.text(6, `Camera: photo ${this.photos}`);
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.VIDEO_START_CAPTURE:
+      case MAV.CMD.VIDEO_STOP_CAPTURE:
+      case MAV.CMD.SET_CAMERA_ZOOM:
+      case MAV.CMD.DO_SET_SERVO:
+      case MAV.CMD.DO_SET_RELAY:
+      case MAV.CMD.DO_GRIPPER:
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_VTOL_TRANSITION:
+        if (this.p.mavType !== 20) return this.ack(command, R.UNSUPPORTED);
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_SET_MISSION_CURRENT: {
+        const seq = Math.round(n(f, 'param1'));
+        if (!(seq >= 1 && seq < this.mission.length)) return this.ack(command, R.FAILED);
+        this.missionIndex = seq;
+        return this.ack(command, R.ACCEPTED);
+      }
+      case MAV.CMD.ACCELCAL_VEHICLE_POS: {
+        if (!this.accelStep || n(f, 'param1') !== this.accelStep) return;
+        if (this.accelStep < 6) {
+          this.accelStep += 1;
+          return this.send('COMMAND_LONG', { target_system: 255, target_component: 0, command: MAV.CMD.ACCELCAL_VEHICLE_POS, param1: this.accelStep });
+        }
+        this.accelStep = 0;
+        this.params.set('INS_ACCOFFS_X', 0.012); this.params.set('INS_ACCOFFS_Y', -0.02); this.params.set('INS_ACCOFFS_Z', 0.05);
+        this.text(6, 'Calibration successful');
+        return this.send('COMMAND_LONG', { target_system: 255, target_component: 0, command: MAV.CMD.ACCELCAL_VEHICLE_POS, param1: 16777215 });
+      }
+      case MAV.CMD.DO_START_MAG_CAL:
+        if (this.armed) return this.ack(command, R.FAILED);
+        this.magCal = { startMs: Date.now(), autosave: n(f, 'param3') === 1, sentPct: -1, reported: false };
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_ACCEPT_MAG_CAL:
+        if (!this.magCal?.reported) return this.ack(command, R.FAILED);
+        this.saveMag();
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_CANCEL_MAG_CAL:
+        this.magCal = null;
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.DO_MOTOR_TEST:
+        if (this.armed) return this.ack(command, R.FAILED);
+        this.text(6, `Motor test: ${n(f, 'param1')}`);
+        return this.ack(command, R.ACCEPTED);
+      case MAV.CMD.PREFLIGHT_CALIBRATION:
+        if (this.armed) return this.ack(command, R.FAILED);
+        if (n(f, 'param5') === 1) {
+          // 6면 보정: 놓을 자세를 차례로 요구한다
+          this.accelStep = 1;
+          this.ack(command, R.ACCEPTED);
+          this.text(6, 'Place vehicle level and press any key.');
+          return this.send('COMMAND_LONG', { target_system: 255, target_component: 0, command: MAV.CMD.ACCELCAL_VEHICLE_POS, param1: 1 });
+        }
+        if (n(f, 'param5') === 4) { for (const a of ['X', 'Y', 'Z']) this.params.set(`INS_ACCOFFS_${a}`, 0.01); }
+        this.text(6, 'Calibration successful');
+        return this.ack(command, R.ACCEPTED);
       default:
         return this.ack(command, R.UNSUPPORTED);
     }
   }
 
+  /** 받은 임무 장비 명령 (시험에서 확인한다) */
+  get payload(): { roi: { latDeg: number; lonDeg: number } | null; gimbal: { pitch: number; yaw: number }; photos: number } {
+    return { roi: this.roi, gimbal: this.gimbal, photos: this.photos };
+  }
+
+  private accelStep = 0;
+  private magCal: { startMs: number; autosave: boolean; sentPct: number; reported: boolean } | null = null;
+  private saveMag(): void {
+    this.params.set('COMPASS_OFS_X', 42); this.params.set('COMPASS_OFS_Y', -17); this.params.set('COMPASS_OFS_Z', 88);
+    this.magCal = null;
+  }
+  /** 나침반 보정 흉내: 4초에 걸쳐 진행률을 올리고 결과를 알린다 */
+  private tickMagCal(): void {
+    const m = this.magCal;
+    if (!m || m.reported) return;
+    const pct = Math.min(100, Math.floor((Date.now() - m.startMs) / 40));
+    if (pct !== m.sentPct && pct % 5 === 0) {
+      m.sentPct = pct;
+      this.send('MAG_CAL_PROGRESS', { compass_id: 0, cal_mask: 1, cal_status: 2, attempt: 1, completion_pct: pct, completion_mask: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0], direction_x: 0, direction_y: 0, direction_z: 0 });
+    }
+    if (pct >= 100) {
+      m.reported = true;
+      this.send('MAG_CAL_REPORT', { compass_id: 0, cal_mask: 1, cal_status: 4, autosaved: m.autosave ? 1 : 0, fitness: 6.2, ofs_x: 42, ofs_y: -17, ofs_z: 88, diag_x: 1, diag_y: 1, diag_z: 1, offdiag_x: 0, offdiag_y: 0, offdiag_z: 0, orientation_confidence: 0, old_orientation: 0, new_orientation: 0, scale_factor: 1 });
+      if (m.autosave) this.saveMag();
+    }
+  }
+
   private onCommandInt(f: Fields): void {
     const command = n(f, 'command');
+    if (command === MAV.CMD.DO_SET_ROI_LOCATION) {
+      this.roi = { latDeg: n(f, 'x') / 1e7, lonDeg: n(f, 'y') / 1e7 };
+      return this.ack(command, MAV.RESULT.ACCEPTED);
+    }
     if (command !== MAV.CMD.DO_REPOSITION) return this.ack(command, MAV.RESULT.UNSUPPORTED);
     if (!this.armed || this.alt < 1) {
       this.text(3, 'Reposition: Not flying');
@@ -694,8 +825,11 @@ export class SimVehicle {
       this.acc.hud = now;
       this.send('VFR_HUD', { airspeed: groundSpeed, groundspeed: groundSpeed, alt: this.home.altMslM + rel, climb: this.vz, heading: Math.round(this.yawDeg) % 360, throttle: this.armed ? 50 : 0 });
     }
+    this.tickMagCal();
     if (now - this.acc.slow >= 500) {
       this.acc.slow = now;
+      // 조종기: 스틱을 놓아 둔 상태 (스로틀만 맨 아래)
+      this.send('RC_CHANNELS', { time_boot_ms: boot, chan_raw: [1500, 1500, 1100, 1500, 1800, 1500, 1500, 1500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chancount: 8, rssi: 200 });
       this.send('SYS_STATUS', {
         voltage_battery: Math.round((14.0 + 2.8 * (this.batteryPct / 100)) * 1000), current_battery: this.armed ? 1800 : 50,
         battery_remaining: Math.round(this.batteryPct),
