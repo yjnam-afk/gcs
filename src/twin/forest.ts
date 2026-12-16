@@ -5,7 +5,8 @@
  *    항공사진은 잎이 무성한 때의 것이므로 그 위에 반투명으로 덧입힌다. 여름에는 아무것도 덧입히지 않는다
  * 0.04° 칸 단위로 받아 디스크에 30일 둔다.
  */
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { saveLater } from './cacheFile';
 import { join } from 'node:path';
 import { politeFetch } from './dem';
 import { tileBounds } from './geo';
@@ -77,13 +78,21 @@ function cell(cx: number, cy: number): Promise<Stand[]> {
         try { return JSON.parse(await readFile(file, 'utf8')) as Stand[]; } catch { /* 깨진 파일은 다시 받는다 */ }
       }
       const bbox = [cx * CELL, cy * CELL, (cx + 1) * CELL, (cy + 1) * CELL].map((v) => v.toFixed(6)).join(',');
-      const res = await politeFetch(`${GATEWAY}/collections/forest/items?bbox=${bbox}&crs=4326&out_crs=4326&limit=${LIMIT}`);
-      if (res.status === 404) return [];
-      if (!res.ok) throw new Error(`임상도 응답 ${res.status}`);
-      const features = ((await res.json()) as { features?: Feature[] }).features ?? [];
+      let features: Feature[];
+      try {
+        const res = await politeFetch(`${GATEWAY}/collections/forest/items?bbox=${bbox}&crs=4326&out_crs=4326&limit=${LIMIT}`);
+        if (res.status === 404) return [];
+        if (!res.ok) throw new Error(`임상도 응답 ${res.status}`);
+        features = ((await res.json()) as { features?: Feature[] }).features ?? [];
+      } catch (err) {
+        // 새로 받지 못하면 지난번에 받은 것을 쓴다 (나무 높이는 한 달 사이에 크게 바뀌지 않는다)
+        const old = st ? await readFile(file, 'utf8').then((t) => JSON.parse(t) as Stand[]).catch(() => null) : null;
+        if (old) return old;
+        throw err;
+      }
       if (features.length >= LIMIT) console.warn(`[임상도] 칸 ${key}: ${LIMIT}개에서 잘렸습니다 (일부 숲이 빠질 수 있음)`);
       const stands = slim(features);
-      void mkdir(DIR, { recursive: true }).then(() => writeFile(file, JSON.stringify(stands))).catch(() => undefined);
+      saveLater(file, JSON.stringify(stands));
       return stands;
     })();
     hit.catch(() => cells.delete(key));
@@ -93,10 +102,11 @@ function cell(cx: number, cy: number): Promise<Stand[]> {
   return hit;
 }
 
+/** 이 범위의 숲 조각. 한 칸이라도 받지 못하면 던진다 (숲이 없는 것으로 보이지 않게) */
 async function standsIn(west: number, south: number, east: number, north: number): Promise<Stand[]> {
   const jobs: Promise<Stand[]>[] = [];
   for (let cx = Math.floor(west / CELL); cx <= Math.floor(east / CELL); cx += 1) {
-    for (let cy = Math.floor(south / CELL); cy <= Math.floor(north / CELL); cy += 1) jobs.push(cell(cx, cy).catch(() => [] as Stand[]));
+    for (let cy = Math.floor(south / CELL); cy <= Math.floor(north / CELL); cy += 1) jobs.push(cell(cx, cy));
   }
   // 칸 경계에 걸친 조각은 두 칸에 다 들어 있다: 그리거나 높이를 재는 데는 겹쳐도 결과가 같다
   return (await Promise.all(jobs)).flat().filter((s) => s.bbox[2] >= west && s.bbox[0] <= east && s.bbox[3] >= south && s.bbox[1] <= north);
@@ -122,18 +132,26 @@ function inStand(s: Stand, lon: number, lat: number): boolean {
   return false;
 }
 
-/** 여러 점의 임분고 (m, 지면 위). 숲이 아니거나 높이 자료가 없으면 0 */
-export async function forestHeights(points: Array<[number, number]>): Promise<number[]> {
-  if (!points.length) return [];
-  let w = 180, s = 90, e = -180, n = -90;
-  for (const [lon, lat] of points) { w = Math.min(w, lon); e = Math.max(e, lon); s = Math.min(s, lat); n = Math.max(n, lat); }
-  if (e - w > 0.6 || n - s > 0.6) return points.map(() => 0); // 너무 넓은 물음 (칸 수백 개)은 받지 않는다
-  const stands = (await standsIn(w, s, e, n)).filter((st) => st.h > 0);
-  return points.map(([lon, lat]) => {
+/** 한 번의 물음에 새로 받는 칸 수의 한도 (멀리 흩어진 기체들이 물어도 점이 있는 칸만 받는다) */
+const ASK_CELLS = 60;
+/** 여러 점의 임분고 (m, 지면 위). 숲이 아니거나 높이 자료가 없으면 0, 그 칸을 받지 못했으면 null */
+export async function forestHeights(points: Array<[number, number]>): Promise<Array<number | null>> {
+  const asked = new Map<string, Promise<Stand[] | null>>();
+  return Promise.all(points.map(async ([lon, lat]) => {
+    const cx = Math.floor(lon / CELL), cy = Math.floor(lat / CELL);
+    const key = `${cx}_${cy}`;
+    let job = asked.get(key);
+    if (!job) {
+      if (asked.size >= ASK_CELLS) return null;
+      job = cell(cx, cy).catch(() => null);
+      asked.set(key, job);
+    }
+    const stands = await job;
+    if (!stands) return null;
     let best = 0;
     for (const st of stands) if (st.h > best && inStand(st, lon, lat)) best = st.h;
     return best;
-  });
+  }));
 }
 
 export interface ForestLabel { at: [number, number]; h: number; kind: ForestKind; sp: string; dn: string; areaM2: number }
@@ -199,7 +217,6 @@ function tintOf(kind: ForestKind, month: number): Tint | null {
 
 const SIZE = 256;
 const EMPTY = encodePng(new Uint8Array(4), 1, 1);
-export const emptyPng = (): Uint8Array => EMPTY;
 
 /** 계절 색 타일 (투명 바탕). 줌 12~16 만 그린다 */
 export async function forestTile(z: number, x: number, y: number, month: number): Promise<Uint8Array> {

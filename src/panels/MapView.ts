@@ -12,11 +12,12 @@ import {
   NearFarScalar,
 } from 'cesium';
 import { displayPose } from '../core/interp';
-import { saveTargets, vehicleName, type VehicleEntry } from '../core/store';
+import { groupMembers, saveTargets, vehicleName, type VehicleEntry } from '../core/store';
 import { swathSpacingM } from '../mission/recon';
 import { loadRenderSettings, onRenderSettingsChange } from '../render/lighting';
 import type { GeoPoint, HomePosition, Mission } from '../core/types';
-import { offsetM } from '../core/geo';
+import { isFlying } from '../core/flight';
+import { distanceM, offsetM } from '../core/geo';
 import { parseCoordinate, toMgrs } from '../core/coords';
 import { droneModelUri } from '../cesium/droneModel';
 import { profileFor } from '../core/profiles';
@@ -27,7 +28,8 @@ import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
 import { preloadAhead } from '../cesium/preload';
 import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
-import { emit, fleetColor, h, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
+import { createDroneMenu } from './DroneMenu';
+import { emit, fleetColor, formatDistance, h, isTyping, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
 
 interface VehicleVisual {
   entity: Entity;
@@ -88,6 +90,8 @@ export function createMapView(ctx: PanelContext): Panel {
 
   const visuals = new Map<number, VehicleVisual>();
   let follow = true;
+  /** 끌어서 보내는 중인 기체 */
+  let sending: { id: number; from: { x: number; y: number }; moved: boolean } | null = null;
   // 새로고침해도 보던 자리 그대로: 마지막 시점과 따라가기 여부를 기억한다
   interface SavedCam { lon: number; lat: number; h: number; heading: number; pitch: number; follow: boolean; vLon?: number; vLat?: number }
   let savedCam: SavedCam | null = null;
@@ -151,32 +155,79 @@ export function createMapView(ctx: PanelContext): Panel {
     let zoomAt = 0;
     const FREE_MIN_M = 25;
     const FREE_MAX_M = 2_000_000;
-    canvasHost.addEventListener('wheel', (e) => {
-      e.preventDefault();
-      e.stopPropagation();
-      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
-      if (!viewer.trackedEntity || Matrix4.equals(viewer.camera.transform, Matrix4.IDENTITY)) {
-        viewer.camera.cancelFlight();
-        const now = performance.now();
-        if (!pivot || now - zoomAt > 250) {
-          const r = viewer.canvas.getBoundingClientRect();
-          const hitAt = (x: number, y: number): Cartesian3 | undefined => {
-            const ray = viewer.camera.getPickRay(new Cartesian2(x, y));
-            return ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
-          };
-          const hit = hitAt(e.clientX - r.left, e.clientY - r.top) ?? hitAt(r.width / 2, r.height / 2) ?? hitAt(r.width / 2, r.height * 0.85);
-          if (!hit) return;
-          pivot = Cartesian3.clone(hit);
-        }
-        zoomAt = now;
-        owed += Math.max(-240, Math.min(240, dy)) * 0.0016;
+    /** 확대(음수)·축소(양수). power 는 자연로그 배율, at 은 화면 위의 자리 (없으면 지도 가운데) */
+    const zoomBy = (power: number, at?: { x: number; y: number }): void => {
+      if (viewer.trackedEntity && !Matrix4.equals(viewer.camera.transform, Matrix4.IDENTITY)) {
+        const now = Cartesian3.magnitude(viewer.camera.position);
+        wantRange = Math.min(30_000, Math.max(12, (wantRange || now) * Math.exp(power)));
         viewer.scene.requestRender();
         return;
       }
-      const now = Cartesian3.magnitude(viewer.camera.position);
-      wantRange = Math.min(30_000, Math.max(12, (wantRange || now) * Math.exp(Math.max(-240, Math.min(240, dy)) * 0.0016)));
+      viewer.camera.cancelFlight();
+      const now = performance.now();
+      if (!pivot || now - zoomAt > 250) {
+        const r = viewer.canvas.getBoundingClientRect();
+        // 건물이 앞에 있으면 건물 겉면까지만 다가간다. 땅만 보고 잡으면 건물을 뚫고 뒤쪽 땅까지 들어가 뭉갠 화면만 남는다
+        const hitAt = (x: number, y: number): Cartesian3 | undefined => {
+          const spot = new Cartesian2(x, y);
+          const ray = viewer.camera.getPickRay(spot);
+          const ground = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
+          const solid = viewer.scene.pickPositionSupported ? viewer.scene.pickPosition(spot) : undefined;
+          if (!solid) return ground;
+          const eye = viewer.camera.positionWC;
+          return !ground || Cartesian3.distance(eye, solid) < Cartesian3.distance(eye, ground) ? solid : ground;
+        };
+        const hit = (at ? hitAt(at.x - r.left, at.y - r.top) : undefined) ?? hitAt(r.width / 2, r.height / 2) ?? hitAt(r.width / 2, r.height * 0.85);
+        if (!hit) return;
+        pivot = Cartesian3.clone(hit);
+      }
+      zoomAt = now;
+      owed += power;
       viewer.scene.requestRender();
+    };
+    const wheelPower = (e: WheelEvent): number => {
+      const dy = e.deltaMode === 1 ? e.deltaY * 33 : e.deltaY;
+      // 터치패드 오므리기는 ctrl 이 붙은 아주 작은 휠로 온다: 손가락이 벌어진 만큼 그대로 커지게 한다
+      if (e.ctrlKey && Math.abs(dy) < 50) return dy * 0.01;
+      return Math.max(-240, Math.min(240, dy)) * 0.0016;
+    };
+    canvasHost.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      zoomBy(wheelPower(e), { x: e.clientX, y: e.clientY });
     }, { capture: true, passive: false });
+    // 지도 위에 떠 있는 것(작은 화면·아래 단추·상태 줄·알림) 위에서 휠을 굴려도 지도가 움직인다. 스스로 스크롤되는 목록은 건드리지 않는다
+    window.addEventListener('wheel', (e) => {
+      const on = e.target as HTMLElement | null;
+      if (compact || !on?.closest?.('.slot-pip, .dock, .dock-status, .dock-corner, .alert-layer, .alert-card, .top-bar, .map-tools, .map-zoom, .manual-bar')) return;
+      for (let p: HTMLElement | null = on; p && p !== document.body; p = p.parentElement) {
+        if (p.scrollHeight > p.clientHeight + 1 && /auto|scroll/.test(getComputedStyle(p).overflowY)) return;
+      }
+      e.preventDefault();
+      zoomBy(wheelPower(e));
+    }, { capture: true, passive: false }); // 작은 화면(엔진)이 휠을 먼저 삼키므로 그보다 앞에서 받는다
+    // 확대·축소 단추: 한 번 누르면 한 단계, 누르고 있으면 계속
+    const zoomBox = h('div', 'map-zoom');
+    for (const [sign, text, name] of [[-1, '+', '확대'], [1, '−', '축소']] as const) {
+      const b = h('button', 'map-zoom-button', text);
+      b.title = `${name} (${text === '+' ? '+' : '-'} 키)`;
+      b.setAttribute('aria-label', name);
+      let hold = 0;
+      const stop = (): void => { window.clearTimeout(hold); hold = 0; };
+      const again = (): void => { zoomBy(sign * 0.14); hold = window.setTimeout(again, 90); };
+      b.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0) return;
+        stop();
+        zoomBy(sign * 0.4);
+        hold = window.setTimeout(again, 380);
+      });
+      for (const ev of ['pointerup', 'pointerleave', 'pointercancel'] as const) b.addEventListener(ev, stop);
+      window.addEventListener('blur', stop);
+      // 키보드(Tab 뒤 Enter)로 누른 것은 pointerdown 이 없다
+      b.addEventListener('click', (e) => { if (e.detail === 0) zoomBy(sign * 0.4); });
+      zoomBox.append(b);
+    }
+    el.append(zoomBox);
     let zoomFrame = 0;
     viewer.scene.preUpdate.addEventListener(() => {
       const t = performance.now();
@@ -207,7 +258,7 @@ export function createMapView(ctx: PanelContext): Panel {
     });
     // 따라가는 중에 지도를 끌면 따라가기를 풀고 바로 움직인다 (따라가기 단추를 먼저 끌 필요가 없다)
     let downAt: { x: number; y: number } | null = null;
-    viewer.canvas.addEventListener('pointerdown', (e) => { downAt = e.button === 0 && !e.shiftKey ? { x: e.clientX, y: e.clientY } : null; });
+    viewer.canvas.addEventListener('pointerdown', (e) => { downAt = e.button === 0 && !e.shiftKey && !sending ? { x: e.clientX, y: e.clientY } : null; });
     viewer.canvas.addEventListener('pointermove', (e) => {
       if (!downAt || !follow || Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 8) return;
       follow = false;
@@ -218,6 +269,8 @@ export function createMapView(ctx: PanelContext): Panel {
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'f' || e.key === 'F') { follow = !follow; applyFollow(); }
+      if (!compact && (e.key === '+' || e.key === '=')) zoomBy(-0.4);
+      if (!compact && (e.key === '-' || e.key === '_')) zoomBy(0.4);
       // N: 북쪽이 위로
       if (e.key === 'n' || e.key === 'N') {
         const c = viewer.camera.positionCartographic;
@@ -263,13 +316,124 @@ export function createMapView(ctx: PanelContext): Panel {
       }
       if (!ids.length) return;
       ids.sort((a, b) => a - b);
-      ctx.store.update((s) => {
-        if (ids.length === 1) { s.selectedSysId = ids[0]; s.groupAll = false; s.groupIds = null; } else { s.groupAll = true; s.groupIds = ids; }
-      });
+      ctx.session.selectGroup(ids);
+      // 묶었으면 바로 시킬 수 있게 연다
+      droneMenu.open(ids[0]);
     });
   }
   let compact = false;
   let framedOnce = false;
+
+  // ----- 드론을 직접 눌러 고르고 시킨다 -----
+  const scratchTo = new Cartesian3();
+  /** 화면에서 기체가 보이는 자리. 카메라 뒤이거나 화면 밖이면 null */
+  function screenOf(sysId: number): { x: number; y: number } | null {
+    const v = visuals.get(sysId);
+    if (!v?.ready) return null;
+    const cam = viewer.camera;
+    if (Cartesian3.dot(Cartesian3.subtract(v.position, cam.positionWC, scratchTo), cam.directionWC) <= 0) return null;
+    const p = viewer.scene.cartesianToCanvasCoordinates(v.position);
+    return p && p.x >= 0 && p.y >= 0 && p.x <= viewer.canvas.clientWidth && p.y <= viewer.canvas.clientHeight ? { x: p.x, y: p.y } : null;
+  }
+  /** 그 자리에서 가장 가까운 기체. 작은 점을 정확히 맞추지 않아도 잡히게 한다 */
+  function vehicleNear(x: number, y: number, withinPx: number): number | null {
+    let best: number | null = null;
+    let far = withinPx;
+    for (const id of visuals.keys()) {
+      const p = screenOf(id);
+      const d = p ? Math.hypot(p.x - x, p.y - y) : Infinity;
+      if (d < far) { far = d; best = id; }
+    }
+    return best;
+  }
+  const droneMenu = createDroneMenu(ctx, el, screenOf);
+  viewer.scene.postRender.addEventListener(() => droneMenu.follow());
+
+  // 날고 있는 기체를 끌어다 놓으면 그 자리로 보낸다. 놓은 뒤에는 「지점 이동」과 똑같이 지형·공역을 점검하고 확인을 받는다
+  const sendLine = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  sendLine.setAttribute('class', 'send-line');
+  sendLine.innerHTML = '<line/><circle r="9"/>';
+  const sendTip = h('div', 'send-tip');
+  el.append(sendLine, sendTip);
+  const pickingNow = (): boolean => {
+    const s = ctx.store.state;
+    return s.pickingGoto || s.pickingPoint !== null || s.pickingRecon !== null || !!s.pickingPath;
+  };
+  const canSend = (id: number): boolean => {
+    const v = ctx.store.state.vehicles[id];
+    return !!v && v.link !== 'lost' && isFlying(v.frame) && ctx.store.state.server === 'ok';
+  };
+  const local = (e: PointerEvent): { x: number; y: number } => {
+    const r = viewer.canvas.getBoundingClientRect();
+    return { x: e.clientX - r.left, y: e.clientY - r.top };
+  };
+  const endSend = (): void => {
+    if (!sending) return;
+    sending = null;
+    sendLine.classList.remove('on');
+    sendTip.classList.remove('on');
+    viewer.scene.screenSpaceCameraController.enableInputs = !compact;
+  };
+  canvasHost.addEventListener('pointerdown', (e) => {
+    if (compact || e.button !== 0 || e.shiftKey || e.ctrlKey || pickingNow()) return;
+    const at = local(e);
+    const id = vehicleNear(at.x, at.y, 22);
+    if (id === null || !canSend(id)) return;
+    sending = { id, from: at, moved: false };
+    viewer.scene.screenSpaceCameraController.enableInputs = false;
+  }, true);
+  window.addEventListener('pointermove', (e) => {
+    if (!sending) {
+      if (e.buttons === 0 && e.target === viewer.canvas && !compact) {
+        const at = local(e);
+        canvasHost.classList.toggle('on-drone', !pickingNow() && vehicleNear(at.x, at.y, 22) !== null);
+      }
+      return;
+    }
+    const at = local(e);
+    if (!sending.moved && Math.hypot(at.x - sending.from.x, at.y - sending.from.y) < 8) return;
+    if (!sending.moved) { sending.moved = true; droneMenu.close(); ctx.session.select(sending.id); }
+    const start = screenOf(sending.id) ?? sending.from;
+    const line = sendLine.querySelector('line')!;
+    line.setAttribute('x1', String(start.x)); line.setAttribute('y1', String(start.y));
+    line.setAttribute('x2', String(at.x)); line.setAttribute('y2', String(at.y));
+    const dot = sendLine.querySelector('circle')!;
+    dot.setAttribute('cx', String(at.x)); dot.setAttribute('cy', String(at.y));
+    sendLine.classList.add('on');
+    const ray = viewer.camera.getPickRay(new Cartesian2(at.x, at.y));
+    const ground = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
+    const f = ctx.store.state.vehicles[sending.id]?.frame;
+    let far = '';
+    if (ground && f) {
+      const c = Cartographic.fromCartesian(ground);
+      far = formatDistance(distanceM({ latDeg: f.latDeg, lonDeg: f.lonDeg }, { latDeg: CesiumMath.toDegrees(c.latitude), lonDeg: CesiumMath.toDegrees(c.longitude) }));
+    }
+    setText(sendTip, `${vehicleName(sending.id)} 보내기${far ? ` · ${far}` : ''}`);
+    sendTip.style.transform = `translate(${at.x + 18}px, ${at.y - 14}px)`;
+    sendTip.classList.add('on');
+  });
+  window.addEventListener('pointerup', (e) => {
+    const s = sending;
+    if (!s) return;
+    endSend();
+    // 단추·창 위에 놓으면 취소로 본다
+    if (!s.moved || !canSend(s.id) || document.elementFromPoint(e.clientX, e.clientY) !== viewer.canvas) return;
+    const at = local(e);
+    const point = pointAt(new Cartesian2(at.x, at.y));
+    if (point) emit<GeoPoint>(ctx.bus, 'goto-picked', point);
+  });
+  window.addEventListener('pointercancel', endSend);
+  window.addEventListener('blur', endSend);
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || (!sending && !droneMenu.isOpen())) return;
+    endSend();
+    droneMenu.close();
+    e.stopImmediatePropagation();
+  }, true);
+
+  /** 명령을 받을 기체들 (고른 한 대 또는 묶음). 지도에서 같은 색으로 보인다 */
+  let chosen = new Set<number>();
+  ctx.store.subscribe((s) => { chosen = new Set(s.groupAll ? groupMembers(s).map((v) => v.info.sysId) : s.selectedSysId !== null ? [s.selectedSysId] : []); });
 
   function ensureVisual(entry: VehicleEntry): VehicleVisual {
     const sysId = entry.info.sysId;
@@ -289,7 +453,7 @@ export function createMapView(ctx: PanelContext): Panel {
       model: {
         uri: droneModelUri(profileFor(entry.info.vehicleType).key), minimumPixelSize: 64, maximumScale: 160, shadows: ShadowMode.ENABLED,
         // 윤곽선: 어두운 건물·도로 앞에서도 기체 모양이 떨어져 보이게
-        silhouetteColor: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : BEHIND), false),
+        silhouetteColor: new CallbackProperty(() => (chosen.has(sysId) ? SELECTED : BEHIND), false),
         silhouetteSize: 2,
         // 하늘빛 반사 계산은 끈다: 작은 기체 모형에서는 차이가 안 보이는데, 그 계산용 프로그램을 만드느라 첫 화면이 몇 초 멈춘다
         environmentMapOptions: { enabled: false },
@@ -298,8 +462,8 @@ export function createMapView(ctx: PanelContext): Panel {
       },
       // 건물·산에 가려도 보이는 자리 표시: 모형은 건물 뒤로 숨을 수 있지만 이 점은 늘 위에 그린다
       point: {
-        pixelSize: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? 13 : 9), false),
-        color: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : BEHIND), false),
+        pixelSize: new CallbackProperty(() => (chosen.has(sysId) ? 13 : 9), false),
+        color: new CallbackProperty(() => (chosen.has(sysId) ? SELECTED : BEHIND), false),
         outlineColor: Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY,
         // 아주 가까이서는 모형이 크게 보이므로 점을 흐리게 한다
         translucencyByDistance: new NearFarScalar(40, 0, 140, 1),
@@ -307,7 +471,7 @@ export function createMapView(ctx: PanelContext): Panel {
       label: {
         text: new CallbackProperty(() => visual.labelText, false),
         font: '700 16px "Segoe UI", "Malgun Gothic", sans-serif',
-        fillColor: new CallbackProperty(() => (ctx.store.state.selectedSysId === sysId ? SELECTED : OTHER), false),
+        fillColor: new CallbackProperty(() => (chosen.has(sysId) ? SELECTED : OTHER), false),
         outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE,
         showBackground: true, backgroundColor: Color.fromCssColorString('#0b1118').withAlpha(0.9),
         backgroundPadding: new Cartesian2(7, 4),
@@ -338,7 +502,9 @@ export function createMapView(ctx: PanelContext): Panel {
     const now = performance.now();
     const state = ctx.store.state;
     for (const v of visuals.values()) v.ready = true;
-    for (const entry of Object.values(state.vehicles)) {
+    const entries = Object.values(state.vehicles);
+    const many = entries.length > 6;
+    for (const entry of entries) {
       const pose = displayPose(entry, now);
       if (!pose || !entry.frame) continue;
       const v = ensureVisual(entry);
@@ -349,7 +515,7 @@ export function createMapView(ctx: PanelContext): Panel {
       Cartesian3.fromDegrees(pose.lonDeg, pose.latDeg, groundH, undefined, v.ground);
       const lost = entry.link === 'lost' ? ' · 연결 끊김' : '';
       // 여러 대(7대 이상)면 고른 기체만 자세히, 나머지는 번호만 (이름표가 서로 덮는다)
-      const crowd = Object.keys(ctx.store.state.vehicles).length > 6 && entry.info.sysId !== ctx.store.state.selectedSysId;
+      const crowd = many && entry.info.sysId !== state.selectedSysId;
       v.labelText = crowd ? `${entry.info.sysId}${lost}` : `${vehicleName(entry.info.sysId)} · ${f.mode} · ${f.altRelM.toFixed(0)} m${lost}`;
       const last = v.trail[v.trail.length - 1];
       if (!last || Cartesian3.distance(last, v.position) > 2) {
@@ -463,7 +629,11 @@ export function createMapView(ctx: PanelContext): Panel {
     const id = ctx.store.state.selectedSysId;
     const visual = follow && id !== null ? visuals.get(id) : undefined;
     const target = visual?.ready ? visual.entity : undefined;
-    if (viewer.trackedEntity !== target) viewer.trackedEntity = target;
+    if (viewer.trackedEntity !== target) {
+      // 다른 기체로 옮겨 가도 보던 거리·방향을 지킨다 (안 그러면 누를 때마다 배율이 처음 값으로 돌아간다)
+      if (target && viewer.trackedEntity && !Matrix4.equals(viewer.camera.transform, Matrix4.IDENTITY)) target.viewFrom = new ConstantPositionProperty(Cartesian3.clone(viewer.camera.position));
+      viewer.trackedEntity = target;
+    }
     followButton.classList.toggle('active', follow);
   }
   followButton.addEventListener('click', () => {
@@ -473,13 +643,13 @@ export function createMapView(ctx: PanelContext): Panel {
 
   // ----- 앞길의 건물 미리 받기 -----
   // 따라가는 기체가 6~60초 뒤에 있을 자리에서 지금과 같은 각도로 볼 화면들. 임무를 만들어 두었으면 이륙하기 전에 그 길 전체를 받는다
-  if (new URLSearchParams(window.location.search).get('ahead') !== '0') preloadAhead(viewer, () => {
+  preloadAhead(viewer, () => {
     const entry = ctx.store.selected;
     const f = entry?.frame;
     if (!entry || !f || document.body.dataset.mapReady !== '1') return [];
-    const draft = ctx.store.state.draftMission ?? ctx.store.state.fleetDraft?.find((it) => it.sysId === entry.info.sysId)?.mission ?? null;
+    const draft = (ctx.store.state.draftSysId === entry.info.sysId ? ctx.store.state.draftMission : null) ?? ctx.store.state.fleetDraft?.find((it) => it.sysId === entry.info.sysId)?.mission ?? null;
     const here: RoutePoint = { latDeg: f.latDeg, lonDeg: f.lonDeg, altRelM: f.altRelM };
-    const flying = f.armed && f.altRelM > 1;
+    const flying = isFlying(f);
     const plan = !flying && draft ? draft : !flying ? entry.mission : null;
     const route = flying ? ctx.session.routeOf(entry.info.sysId) : plan ? [here, ...missionRoute(plan, 0, entry.info.home)] : [];
     // 맨 앞은 지금 있는 곳의 둘레: 방향을 바꿔도 건물이 이미 있게
@@ -532,7 +702,10 @@ export function createMapView(ctx: PanelContext): Panel {
     const entry = ctx.store.selected;
     const home = entry?.info.home ?? null;
     const offset = entry?.datumOffsetM ?? 0;
+    // 만드는 중인 경로는 주인 기체의 이륙 지점 높이로 그린다 (다른 기체를 골라 보는 중이라도)
+    const owner = state.draftMission ? state.vehicles[state.draftSysId ?? -1] ?? entry : null;
     const key = [
+      owner?.info.sysId, owner?.info.home?.altMslM, owner?.datumOffsetM.toFixed(1),
       state.selectedSysId, entry?.mission?.createdAtMs, entry?.mission?.items.length, state.draftMission?.createdAtMs,
       state.fleetDraft?.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${state.vehicles[it.sysId]?.info.home?.altMslM ?? ''}`).join(','),
       Object.values(state.vehicles).map((v) => `${v.info.sysId}:${v.mission?.createdAtMs ?? ''}:${v.mission?.items.length ?? 0}`).join(','),
@@ -556,8 +729,8 @@ export function createMapView(ctx: PanelContext): Panel {
         // 여러 대면 기체마다 정해진 색 하나로 (초안은 점선, 올라간 임무는 실선으로만 구분한다)
         const many = Object.keys(state.vehicles).length > 1;
         if (entry?.mission) drawMission(entry.mission, home, offset, many ? Color.fromCssColorString(fleetColor(state.vehicles, entry.info.sysId)).withAlpha(state.fleetDraft ? 0.4 : 1) : MISSION, false);
-        if (state.draftMission) drawMission(state.draftMission, home, offset, DRAFT, true);
       }
+      if (state.draftMission && owner?.info.home) drawMission(state.draftMission, owner.info.home, owner.datumOffsetM, DRAFT, true);
       // 다른 기체에 올라가 있는 임무도 옅은 실선으로 보인다 (군집을 시작하기 전에 누가 어디로 가는지 확인할 수 있게)
       Object.values(state.vehicles).forEach((v) => {
         if (v === entry || !v.mission?.items.length || !v.info.home) return;
@@ -578,13 +751,15 @@ export function createMapView(ctx: PanelContext): Panel {
       else leaveTopDown();
     }
     drawPickedPath();
-    setText(pickText, state.pickingPath ? `경로 찍기 ${state.pickingPath.length} · Enter 완료` : state.pickingRecon === 'grid' ? '수색 중심 찍기'
+    // 누구에게 시키는 중인지 늘 앞에 붙인다
+    const whom = state.pickingPoint ? '' : state.groupAll ? `${groupMembers(state).length}대 · ` : ctx.store.selected ? `${vehicleName(ctx.store.selected.info.sysId)} · ` : '';
+    setText(pickText, whom + (state.pickingPath ? `경로 찍기 ${state.pickingPath.length} · Enter 완료` : state.pickingRecon === 'grid' ? '수색 중심 찍기'
       : state.pickingRecon === 'orbit' ? '감시 지점 찍기'
       : state.pickingRecon === 'perimeter' ? '구역 중심 찍기'
       : state.pickingRecon === 'spiral' ? '마지막 본 곳 찍기'
       : state.pickingPoint === 'rally' ? '랠리 지점 찍기'
       : state.pickingPoint === 'zone' ? '구역 중심 찍기'
-        : '이동 지점 찍기');
+        : '이동 지점 찍기'));
     pickHint.classList.toggle('visible', picking);
     canvasHost.classList.toggle('picking', picking);
   }
@@ -593,13 +768,15 @@ export function createMapView(ctx: PanelContext): Panel {
   // ----- 공역: 지오펜스 · 구역 · 랠리 포인트 -----
   let airspaceEntities: Entity[] = [];
   let airspaceKey = '';
+  let airspaceSeen: unknown = null;
   function refreshAirspace(): void {
     const state = ctx.store.state;
     const entry = ctx.store.selected;
     const home = entry?.info.home ?? null;
     const offset = entry?.datumOffsetM ?? 0;
-    const key = JSON.stringify([state.airspace, home?.latDeg, home?.lonDeg, home?.altMslM, offset.toFixed(1)]);
-    if (key === airspaceKey) return;
+    const key = `${home?.latDeg},${home?.lonDeg},${home?.altMslM},${offset.toFixed(1)}`;
+    if (state.airspace === airspaceSeen && key === airspaceKey) return;
+    airspaceSeen = state.airspace;
     airspaceKey = key;
     for (const e of airspaceEntities) viewer.entities.remove(e);
     airspaceEntities = [];
@@ -663,7 +840,7 @@ export function createMapView(ctx: PanelContext): Panel {
   refreshAirspace();
 
   // ----- 주변 비행체 (피아 식별 색: 아군 파랑 / 식별 흰색 / 미확인 빨강) -----
-  const trafficEntities = new Map<string, { entity: Entity; identity: Identity }>();
+  const trafficEntities = new Map<string, { entity: Entity; identity: Identity; position: ConstantPositionProperty; text: ConstantProperty }>();
   const TRAFFIC_COLOR: Record<Identity, Color> = {
     friendly: Color.fromCssColorString('#4da3ff'), identified: Color.fromCssColorString('#f1f4f8'), unknown: Color.fromCssColorString('#ff4d5e'),
   };
@@ -678,8 +855,8 @@ export function createMapView(ctx: PanelContext): Panel {
     }
     for (const c of Object.values(state.traffic)) {
       const identity = identify(c, state.airspace.friends);
-      const position = Cartesian3.fromDegrees(c.lonDeg, c.latDeg, c.altMslM + offset);
-      const text = `${IDENTITY_LABEL[identity]} · ${contactName(c)} · ${Math.round(c.altMslM)} m · ${Math.round(c.speedMs)} m/s`;
+      const at = Cartesian3.fromDegrees(c.lonDeg, c.latDeg, c.altMslM + offset);
+      const words = `${IDENTITY_LABEL[identity]} · ${contactName(c)} · ${Math.round(c.altMslM)} m · ${Math.round(c.speedMs)} m/s`;
       let t = trafficEntities.get(c.id);
       if (t && t.identity !== identity) {
         viewer.entities.remove(t.entity);
@@ -687,6 +864,8 @@ export function createMapView(ctx: PanelContext): Panel {
       }
       if (!t) {
         const color = TRAFFIC_COLOR[identity];
+        const position = new ConstantPositionProperty(at);
+        const text = new ConstantProperty(words);
         const entity = viewer.entities.add({
           position,
           point: { pixelSize: identity === 'unknown' ? 15 : 12, color, outlineColor: Color.BLACK, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
@@ -695,11 +874,12 @@ export function createMapView(ctx: PanelContext): Panel {
             style: LabelStyle.FILL_AND_OUTLINE, pixelOffset: new Cartesian2(0, -16), disableDepthTestDistance: Number.POSITIVE_INFINITY,
           },
         });
-        t = { entity, identity };
+        t = { entity, identity, position, text };
         trafficEntities.set(c.id, t);
       } else {
-        t.entity.position = new ConstantPositionProperty(position);
-        if (t.entity.label) t.entity.label.text = new ConstantProperty(text);
+        // 값이 달라졌을 때만 알린다 (setValue 가 같은 값이면 아무 일도 하지 않는다)
+        t.position.setValue(at);
+        t.text.setValue(words);
       }
     }
   }
@@ -929,7 +1109,7 @@ export function createMapView(ctx: PanelContext): Panel {
     const event = { position: at };
     const state = ctx.store.state;
     const entry = ctx.store.selected;
-    const flying = !!entry?.frame && entry.frame.armed && entry.frame.altRelM > 1;
+    const flying = isFlying(entry?.frame);
     menu.textContent = '';
     menu.append(h('div', 'map-menu-title', `${point.latDeg.toFixed(5)}, ${point.lonDeg.toFixed(5)} · ${toMgrs(point)}`));
     const item = (label: string, note: string, enabled: boolean, run: () => void): void => {
@@ -1006,10 +1186,26 @@ export function createMapView(ctx: PanelContext): Panel {
       if (point) pickPoint(point);
       return;
     }
-    const picked = scene.pick(event.position) as { id?: Entity } | undefined;
-    const id = picked?.id?.id;
-    if (typeof id === 'string' && id.startsWith('vehicle-')) ctx.session.select(Number(id.slice(8)));
+    const id = vehicleAt(event.position);
+    if (id === null) { droneMenu.close(); return; }
+    ctx.session.select(id);
+    droneMenu.open(id);
   }, ScreenSpaceEventType.LEFT_CLICK);
+  /** 누른 기체: 점 가까이를 눌렀거나, 이름표·모형을 눌렀거나 */
+  function vehicleAt(position: Cartesian2): number | null {
+    const near = vehicleNear(position.x, position.y, 22);
+    if (near !== null) return near;
+    const id = (scene.pick(position) as { id?: Entity } | undefined)?.id?.id;
+    return typeof id === 'string' && id.startsWith('vehicle-') ? Number(id.slice(8)) : null;
+  }
+  // Ctrl + 누르기: 묶음에 넣고 뺀다
+  handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
+    if (compact || pickingNow()) return;
+    const id = vehicleAt(event.position);
+    if (id === null) return;
+    ctx.session.toggleInGroup(id);
+    droneMenu.open(id);
+  }, ScreenSpaceEventType.LEFT_CLICK, KeyboardEventModifier.CTRL);
 
   // 잡는 단계에서 먼저 본다: 오른쪽 클릭 메뉴가 떠 있으면 Esc 는 메뉴만 닫는다 (같은 키로 임무 창까지 닫히지 않게)
   window.addEventListener('keydown', (e) => {
@@ -1033,7 +1229,7 @@ export function createMapView(ctx: PanelContext): Panel {
     const s = ctx.store.state;
     if (e.key === 'Escape') closeMenu();
     if (e.key === 'Escape' && (s.pickingGoto || s.pickingPoint || s.pickingRecon || s.pickingPath)) ctx.store.update((st) => { st.pickingGoto = false; st.pickingPoint = null; st.pickingRecon = null; st.pickingPath = null; });
-    const typing = (e.target as HTMLElement | null)?.tagName === 'INPUT';
+    const typing = isTyping(e.target);
     if (s.pickingPath && !typing && e.key === 'Enter') { e.preventDefault(); emit(ctx.bus, 'path-done', null); }
     if (s.pickingPath && !typing && e.key === 'Backspace') { e.preventDefault(); ctx.store.update((st) => { st.pickingPath = (st.pickingPath ?? []).slice(0, -1); }); }
   });

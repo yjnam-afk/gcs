@@ -7,6 +7,7 @@ import type { Alert, LogEntry } from '../core/alerts';
 import { AUTO_DELAYS_S, AUTO_KINDS, type AutoConfig } from '../core/autoResponse';
 import { vehicleName } from '../core/store';
 import type { VehicleCommand } from '../core/types';
+import { respond } from './AlertLayer';
 import { h, setText, type Panel, type PanelContext } from './Panel';
 
 interface Card {
@@ -19,6 +20,10 @@ interface Card {
   autoRow: HTMLElement;
   autoText: HTMLElement;
   command: VehicleCommand | null;
+  job: Alert['job'] | null;
+  sysId: number | null;
+  failed: string;
+  failedUntilMs: number;
 }
 
 export function createMessagePanel(ctx: PanelContext): Panel {
@@ -81,25 +86,20 @@ export function createMessagePanel(ctx: PanelContext): Panel {
     autoRow.append(autoText, autoCancel);
     autoCancel.addEventListener('click', () => ctx.session.cancelAuto(alert.id));
     root.append(title, detail, action, autoRow, buttons);
-    const card: Card = { root, title, detail, action, commandButton, ackButton, autoRow, autoText, command: null };
+    const card: Card = { root, title, detail, action, commandButton, ackButton, autoRow, autoText, command: null, job: null, sysId: alert.sysId, failed: '', failedUntilMs: 0 };
     // 경고를 누르면 그 기체가 선택된다 (계기·명령 대상이 바로 그 기체로 바뀐다)
-    if (alert.sysId !== null) {
-      const sysId = alert.sysId;
-      root.classList.add('selectable');
-      root.title = `누르면 ${vehicleName(sysId)} 선택`;
-      root.addEventListener('click', (e) => {
-        if ((e.target as HTMLElement).closest('button')) return;
-        if (ctx.store.state.vehicles[sysId] && ctx.store.state.selectedSysId !== sysId) ctx.session.select(sysId);
-      });
-    }
+    root.addEventListener('click', (e) => {
+      if ((e.target as HTMLElement).closest('button')) return;
+      if (card.sysId !== null && ctx.store.state.vehicles[card.sysId]) ctx.session.select(card.sysId);
+    });
     ackButton.addEventListener('click', () => ctx.session.ack(alert.id));
     commandButton.addEventListener('click', () => {
-      if (!card.command || alert.sysId === null) return;
+      if (card.sysId === null || (!card.command && !card.job)) return;
       commandButton.disabled = true;
-      ctx.session.cancelAuto(alert.id, false); // 직접 조치했으니 자동으로 또 보내지 않는다
-      void ctx.session.command(alert.sysId, card.command).then((result) => {
+      void respond(ctx, alert.id, card.sysId, card.command, card.job).then((result) => {
         commandButton.disabled = false;
-        if (!result.ok) setText(card.action, `명령 거부: ${result.message ?? '사유 없음'}`);
+        card.failed = result.ok ? '' : `명령 거부: ${result.message ?? '사유 없음'}`;
+        card.failedUntilMs = performance.now() + 10_000;
       });
     });
     return card;
@@ -124,13 +124,17 @@ export function createMessagePanel(ctx: PanelContext): Panel {
         card = createCard(alert);
         cards.set(alert.id, card);
       }
-      card.root.className = `alert-card ${alert.level}${alert.acked ? ' acked' : ''}${alert.active ? '' : ' resolved'}`;
+      card.sysId = alert.sysId;
+      card.root.className = `alert-card ${alert.level}${alert.acked ? ' acked' : ''}${alert.active ? '' : ' resolved'}${alert.sysId === null ? '' : ' selectable'}`;
+      card.root.title = alert.sysId === null ? '' : `누르면 ${vehicleName(alert.sysId)} 선택`;
       card.root.style.order = String(index);
       setText(card.title, `${alert.level === 'emergency' ? '비상' : '경고'} · ${alert.title}`);
       setText(card.detail, alert.active ? alert.detail : `${alert.detail} (지금은 해소됨)`);
-      if (!card.commandButton.disabled) setText(card.action, `할 일: ${alert.action}`);
+      setText(card.action, card.failed && performance.now() < card.failedUntilMs ? card.failed : `할 일: ${alert.action}`);
       card.command = alert.active && alert.command ? alert.command.command : null;
-      card.commandButton.style.display = card.command ? '' : 'none';
+      card.job = alert.active && alert.job ? alert.job : null;
+      card.commandButton.style.display = card.command || card.job ? '' : 'none';
+      if (card.job) setText(card.commandButton, card.job.label);
       if (alert.command) setText(card.commandButton, alert.command.label);
       card.ackButton.style.display = alert.acked ? 'none' : '';
       const waiting = auto.state.pending[alert.id];

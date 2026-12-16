@@ -82,6 +82,8 @@ export interface GcsState {
   selectedSysId: number | null;
   /** 기체에 올리기 전, 화면에서 작성 중인 임무 */
   draftMission: Mission | null;
+  /** 작성 중인 임무가 누구의 것인가. 만든 뒤 다른 기체를 골라도 바뀌지 않는다 */
+  draftSysId?: number | null;
   /** 여러 대에 나눠 맡긴 작성 중인 임무 (군집). 한 대짜리 draftMission 과 함께 있지 않는다 */
   fleetDraft: FleetDraftItem[] | null;
   alerts: Alert[];
@@ -99,6 +101,8 @@ export interface GcsState {
   airspace: AirspaceConfig;
   /** 국가 공역 (지도가 보는 곳 둘레). 아직 못 받았으면 없음 */
   national?: NationalZone[];
+  /** 국가 공역을 받은 칸 (nationalCellOf). 여기 없는 자리는 모르는 것이다 */
+  nationalCells?: string[];
   /** 지도에서 공역 지점을 고르는 중 (이 창에서만) */
   pickingPoint: 'rally' | 'zone' | null;
   /** 지도에서 정찰 지점을 고르는 중 (이 창에서만) */
@@ -170,8 +174,8 @@ export function groupMembers(state: GcsState): VehicleEntry[] {
   const live = Object.values(state.vehicles).filter((v) => v.frame);
   const ids = state.groupIds;
   if (!ids?.length) return live;
-  const chosen = live.filter((v) => ids.includes(v.info.sysId));
-  return chosen.length ? chosen : live;
+  // 묶음의 기체가 하나도 없으면 빈 목록이다 (전체로 넓히면 고르지 않은 기체에 명령이 간다)
+  return live.filter((v) => ids.includes(v.info.sysId));
 }
 
 export function vehicleName(sysId: number): string {

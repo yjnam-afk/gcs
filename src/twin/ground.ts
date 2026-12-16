@@ -467,6 +467,7 @@ function stroke(out: Uint8Array, SIZE: number, mask: Uint8Array | null, pts: [nu
         out[k] = out[k] * (1 - a) + color[0] * a;
         out[k + 1] = out[k + 1] * (1 - a) + color[1] * a;
         out[k + 2] = out[k + 2] * (1 - a) + color[2] * a;
+        if (out[k + 3] < 255 * a) out[k + 3] = 255 * a; // 포장면 자료가 없는 자리(투명)에 놓인 실측 선도 보이게
       }
     }
   }
@@ -504,6 +505,7 @@ function surveyedArea(out: Uint8Array, SIZE: number, area: MarkArea, px: (lon: n
     out[k] = out[k] * (1 - a) + color[0] * a;
     out[k + 1] = out[k + 1] * (1 - a) + color[1] * a;
     out[k + 2] = out[k + 2] * (1 - a) + color[2] * a;
+    if (out[k + 3] < 255 * a) out[k + 3] = 255 * a;
   });
 }
 
@@ -566,7 +568,8 @@ function bboxOf(rings: number[][][]): [number, number, number, number] {
   return bb;
 }
 
-export async function groundTile(z: number, x: number, y: number, style: 'real' | 'map' = 'real', gate?: () => Promise<void>): Promise<{ png: Uint8Array } | { redirect: string }> {
+export async function groundTile(z: number, x: number, y: number, style: 'real' | 'map' = 'real', gate?: () => Promise<void>): Promise<{ png: Uint8Array; /** 자료 일부를 받지 못한 그림: 보여 주되 저장하지 않는다 */ incomplete: boolean } | { redirect: string }> {
+  let incomplete = false;
   if (z < GROUND_MIN_ZOOM - 2) return { redirect: SATELLITE.replace('{z}', String(z)).replace('{x}', String(x)).replace('{y}', String(y)) };
   const SIZE = sizeFor(z);
   let list: Layered[];
@@ -613,7 +616,7 @@ export async function groundTile(z: number, x: number, y: number, style: 'real' 
   // 자리는 중심선, 폭은 자료 값(도로폭)이다. 면 자료가 이미 덮은 구간은 건드리지 않는다 (면이 더 정확하다)
   if (roadMask && z >= GROUND_MIN_ZOOM) {
     const shift = z - GROUND_MIN_ZOOM;
-    const lines = await laneHints15(x >> shift, y >> shift).catch(() => [] as LaneHint[]);
+    const lines = await laneHints15(x >> shift, y >> shift).catch(() => { incomplete = true; return [] as LaneHint[]; });
     pixelM = myPixelM;
     mapColors = style === 'map';
     const had = roadMask.slice();
@@ -699,7 +702,7 @@ export async function groundTile(z: number, x: number, y: number, style: 'real' 
   // 차로 수·폭은 자료 값이고, 선의 자리는 폭을 차로 수로 고르게 나눈 것이다 (측량된 차선 위치가 아니다)
   if (style === 'map' && myPixelM <= 1.3) {
     const shift = Math.max(0, z - GROUND_MIN_ZOOM);
-    const hints = z >= GROUND_MIN_ZOOM ? await laneHints15(x >> shift, y >> shift).catch(() => [] as LaneHint[]) : [];
+    const hints = z >= GROUND_MIN_ZOOM ? await laneHints15(x >> shift, y >> shift).catch(() => { incomplete = true; return [] as LaneHint[]; }) : [];
     if (hints.length) {
       const cellM = 12;
       const kx = 111_320 * scale, ky = 110_540;
@@ -735,5 +738,5 @@ export async function groundTile(z: number, x: number, y: number, style: 'real' 
       }
     }
   }
-  return { png: await encodePngAsync(out, SIZE, SIZE) };
+  return { png: await encodePngAsync(out, SIZE, SIZE), incomplete };
 }

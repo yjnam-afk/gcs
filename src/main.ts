@@ -1,3 +1,5 @@
+import { watchAirspace } from './cesium/airspaceLayer';
+import type { NationalZone } from './core/airspace';
 import './styles/main.css';
 import { mountRenderPanel } from './panels/RenderPanel';
 import { mountTwinPanel } from './panels/TwinPanel';
@@ -62,7 +64,16 @@ mountSettingsMenu(document.body);
 // 지도만 보이는 화면: 아래 한 줄에서 조작한다 (명령 창이 있는 주 창에서만)
 if (layout.main.panel === 'MapView' && layout.right?.some((ref) => ref.panel === 'CommandPanel')) {
   mountDock(ctx, document.body);
-  window.addEventListener('gcs-national', (e) => ctx.store.update((st) => { st.national = (e as CustomEvent).detail; }));
+  window.addEventListener('gcs-national', (e) => ctx.store.update((st) => { const d = (e as CustomEvent<{ zones: NationalZone[]; cells: string[] }>).detail; st.national = d.zones; st.nationalCells = d.cells; }));
+  // 공역은 화면이 보는 곳만이 아니라 기체·이륙 지점·임무가 지나는 곳의 것이 있어야 한다
+  watchAirspace(() => {
+    const { vehicles, draftMission, fleetDraft } = ctx.store.state;
+    const missions = [draftMission, ...(fleetDraft ?? []).map((x) => x.mission), ...Object.values(vehicles).map((v) => v.mission)];
+    return [
+      ...Object.values(vehicles).flatMap((v) => [v.frame, v.info.home]),
+      ...missions.flatMap((m) => m?.items.filter((it) => it.latDeg || it.lonDeg) ?? []),
+    ].filter((p) => !!p);
+  });
   mountPalette(ctx, document.body);
 }
 

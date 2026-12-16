@@ -24,10 +24,10 @@ async function ask(): Promise<void> {
       const pts = part.map(([, p]) => `${p.lonDeg.toFixed(5)},${p.latDeg.toFixed(5)}`).join(';');
       const res = await fetch(`/twin/forest-height?pts=${pts}`);
       if (!res.ok) throw new Error(`응답 ${res.status}`);
-      const { heights } = (await res.json()) as { heights: number[] };
-      part.forEach(([k], j) => known.set(k, heights[j] > 0 ? heights[j] + CANOPY_EXTRA_M : 0));
+      const { heights } = (await res.json()) as { heights: Array<number | null> };
+      part.forEach(([k], j) => { const v = heights[j]; if (typeof v === 'number') known.set(k, v > 0 ? v + CANOPY_EXTRA_M : 0); });
     } catch (err) {
-      console.warn('임상도(나무 높이)를 받지 못했습니다 — 지형·건물만 봅니다:', err);
+      console.warn('임상도(나무 높이)를 받지 못했습니다:', err);
     } finally {
       for (const [k] of part) asking.delete(k);
     }
@@ -36,8 +36,8 @@ async function ask(): Promise<void> {
 }
 const keyOf = (p: GeoPoint): string => `${Math.round(p.lonDeg / GRID)},${Math.round(p.latDeg / GRID)}`;
 
-/** 여러 점의 나무 높이 (지면 위 m, 여유 포함). 숲이 아니거나 자료를 받지 못하면 0 */
-export async function canopyHeights(points: readonly GeoPoint[]): Promise<number[]> {
+/** 여러 점의 나무 높이 (지면 위 m, 여유 포함). 숲이 아니면 0, 자료를 받지 못하면 null */
+export async function canopyHeights(points: readonly GeoPoint[]): Promise<Array<number | null>> {
   if (!points.length || typeof window === 'undefined') return points.map(() => 0);
   let wait = false;
   for (const p of points) {
@@ -50,11 +50,11 @@ export async function canopyHeights(points: readonly GeoPoint[]): Promise<number
     round ??= ask().finally(() => { round = null; });
     await round;
   }
-  return points.map((p) => known.get(keyOf(p)) ?? 0);
+  return points.map((p) => known.get(keyOf(p)) ?? null);
 }
 
-/** 지면 위 장애물 높이 = 건물과 나무 중 높은 쪽 */
-export async function groundObstacles(points: readonly GeoPoint[]): Promise<number[]> {
+/** 지면 위 장애물 높이 = 건물과 나무 중 높은 쪽. 어느 한쪽이라도 모르면 null */
+export async function groundObstacles(points: readonly GeoPoint[]): Promise<Array<number | null>> {
   const [b, c] = await Promise.all([obstacleHeights(points), canopyHeights(points)]);
-  return b.map((v, i) => Math.max(v, c[i]));
+  return b.map((v, i) => { const t = c[i]; return v === null || t === null ? null : Math.max(v, t); });
 }

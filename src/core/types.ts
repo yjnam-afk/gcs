@@ -49,6 +49,8 @@ export interface TelemetryFrame {
 
   mode: FlightMode;
   armed: boolean;
+  /** 기체가 스스로 판단한 땅에 있음/떠 있음. 알려 주지 않으면 null (그때만 고도로 짐작한다) */
+  landed?: boolean | null;
 
   gpsFix: GpsFix;
   gpsSats: number;
@@ -80,7 +82,8 @@ export interface HomePosition extends GeoPoint {
   altMslM: number;
 }
 
-export type MissionItemKind = 'TAKEOFF' | 'WAYPOINT' | 'JUMP' | 'RTL' | 'LAND';
+/** OTHER = 이 GCS 가 만들지 않는 항목 (카메라 작동, 속도 변경, 대기 등). 자리가 없고, 원래 내용은 raw 에 그대로 둔다 */
+export type MissionItemKind = 'TAKEOFF' | 'WAYPOINT' | 'JUMP' | 'RTL' | 'LAND' | 'OTHER';
 
 export interface MissionItem extends GeoPoint {
   kind: MissionItemKind;
@@ -89,6 +92,8 @@ export interface MissionItem extends GeoPoint {
   /** JUMP 전용: 돌아갈 항목 번호(이 목록의 0부터 세는 순번)와 반복 횟수(-1 = 계속) */
   jumpTo?: number;
   repeat?: number;
+  /** 기체에서 읽어 온 원래 명령. 다시 올릴 때 다른 GCS 가 넣은 설정이 사라지지 않게 한다 */
+  raw?: { command: number; frame: number; params: [number, number, number, number]; x: number; y: number; z: number };
 }
 
 export interface Mission {
@@ -199,7 +204,8 @@ export interface SetupLive {
 /** 링크 서버 → 브라우저 이벤트 */
 export type LinkEvent =
   | { type: 'hello'; source: SourceInfo; vehicles: VehicleInfo[] }
-  | { type: 'frame'; frame: TelemetryFrame }
+  /** ageMs: 새로 접속한 화면에 주는 마지막 값이 몇 ms 전 것인지 */
+  | { type: 'frame'; frame: TelemetryFrame; ageMs?: number }
   | { type: 'vehicle'; vehicle: VehicleInfo }
   | { type: 'statustext'; sysId: number; status: StatusText }
   | { type: 'mission'; sysId: number; mission: Mission }

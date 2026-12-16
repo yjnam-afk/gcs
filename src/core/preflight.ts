@@ -1,5 +1,5 @@
 /** 비행 전 점검: 이륙을 누르기 전에 GCS 가 스스로 확인할 수 있는 항목들 (순수 계산) */
-import { isApproved, nationalBlocking, NATIONAL_LABEL } from './airspace';
+import { isApproved, nationalBlocking, NATIONAL_LABEL, nationalUnknown } from './airspace';
 import { batteryLevel, THRESHOLDS } from './alerts';
 import { nearLow, voltLimits, voltsOf, voltText } from './battery';
 import type { GcsState, VehicleEntry } from './store';
@@ -49,7 +49,8 @@ export function preflight(entry: VehicleEntry, state: GcsState, params: ParamVal
     state.terrain === 'world' ? '지형 높이로 경로를 점검함' : '자료가 없어 평지로 보고 계산함', '있음');
 
   // 국가 공역은 지오펜스와 다른 것이다: 펜스는 우리가 정한 범위, 이것은 법으로 정해진 구역이라 승인이 있어야 난다
-  if (state.national) {
+  if (nationalUnknown([f], state.nationalCells)) add('law', '비행 승인', 'warn', '국가 공역 자료를 받지 못함. 비행금지·관제권인지 직접 확인');
+  else if (state.national) {
     const z = nationalBlocking(f, state.national).find((x) => !isApproved(state.airspace, x.id));
     const zoneName = z ? `${NATIONAL_LABEL[z.kind]} ${z.name}` : '';
     add('law', '비행 승인', z ? 'warn' : 'ok', z ? `지금 자리가 ${zoneName} 안` : '승인이 필요한 구역이 아니거나 승인을 확인함', '문제 없음',

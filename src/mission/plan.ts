@@ -52,7 +52,7 @@ export async function buildFigureEight(
 
 /**
  * 두 지점 사이를 같은 높이로 곧게 날 때, 지면 여유를 지키려면 필요한 최소 상대 고도.
- * 지면 높이를 읽지 못하면 null
+ * 한 곳이라도 지면 높이를 읽지 못하면 null (모르는 곳에 건물이 있을 수 있다)
  */
 export async function requiredAltForLeg(
   from: GeoPoint,
@@ -67,9 +67,12 @@ export async function requiredAltForLeg(
     points.push({ latDeg: from.latDeg + (to.latDeg - from.latDeg) * t, lonDeg: from.lonDeg + (to.lonDeg - from.lonDeg) * t });
   }
   const ground = await sampleTerrain(points);
-  let highest: number | null = null;
-  for (const g of ground) if (g !== null && (highest === null || g > highest)) highest = g;
-  return highest === null ? null : Math.ceil(highest + MIN_CLEARANCE_M - home.altMslM);
+  let highest = -Infinity;
+  for (const g of ground) {
+    if (g === null) return null;
+    highest = Math.max(highest, g);
+  }
+  return Math.ceil(highest + MIN_CLEARANCE_M - home.altMslM);
 }
 
 export interface MissionCheck {
@@ -88,12 +91,45 @@ export function missionPath(mission: Mission): MissionItem[] {
   return mission.items.filter((it) => it.kind === 'TAKEOFF' || it.kind === 'WAYPOINT' || it.kind === 'LAND');
 }
 
+interface Leg {
+  a: MissionItem;
+  b: MissionItem;
+  where: string;
+}
+
+/**
+ * 실제로 날게 되는 구간들: 이륙 지점 → 항목들 → (되돌아가기·복귀).
+ * 이륙 항목은 적힌 자리가 아니라 기체가 있는 이륙 지점에서 곧게 올라간다. 복귀는 지금 높이와 기체의 복귀 높이(RTL_ALT) 중 높은 쪽으로 난다.
+ */
+export function flightLegs(mission: Mission, home: HomePosition | null, rtlAltM: number | null = null): Leg[] {
+  const legs: Leg[] = [];
+  const at = (altRelM: number): MissionItem => ({ kind: 'WAYPOINT', latDeg: home!.latDeg, lonDeg: home!.lonDeg, altRelM });
+  let last: { item: MissionItem; name: string } | null = null;
+  const go = (item: MissionItem, name: string): void => {
+    if (last) legs.push({ a: last.item, b: item, where: `${last.name}→${name} 구간` });
+    else if (home && item.kind !== 'TAKEOFF') legs.push({ a: at(item.altRelM), b: item, where: `이륙 지점→${name} 구간` });
+    last = { item, name };
+  };
+  mission.items.forEach((it, i) => {
+    const name = `항목 ${i + 1}`;
+    if (it.kind === 'TAKEOFF') go(home ? { ...it, latDeg: home.latDeg, lonDeg: home.lonDeg } : it, name);
+    else if (it.kind === 'WAYPOINT' || it.kind === 'LAND') go(it.kind === 'LAND' && last ? { ...it, altRelM: (last as { item: MissionItem }).item.altRelM } : it, name);
+    else if (it.kind === 'RTL' && home && last) go(at(Math.max((last as { item: MissionItem }).item.altRelM, rtlAltM ?? 0)), '이륙 지점(복귀)');
+    else if (it.kind === 'JUMP' && last && it.jumpTo !== undefined) {
+      const to = mission.items[it.jumpTo];
+      if (to && (to.kind === 'WAYPOINT' || to.kind === 'LAND')) legs.push({ a: (last as { item: MissionItem }).item, b: to, where: `${(last as { name: string }).name}→항목 ${it.jumpTo + 1} 되돌아가는 구간` });
+    }
+  });
+  return legs;
+}
+
 export async function checkMission(
   mission: Mission,
   home: HomePosition | null,
   sampleTerrain: TerrainSampler,
   terrainKnown: boolean,
   airspace?: AirspaceConfig, national?: NationalZone[],
+  rtlAltM: number | null = null,
 ): Promise<MissionCheck> {
   const problems: string[] = [];
   const notes: string[] = [];
@@ -106,8 +142,9 @@ export async function checkMission(
       problems.push(`항목 ${i + 1}: 되돌아갈 항목 번호가 잘못됨`);
   });
 
-  let total = 0;
-  for (let i = 1; i < path.length; i++) total += distanceM(path[i - 1], path[i]);
+  const legs = flightLegs(mission, home, rtlAltM);
+  const total = legs.reduce((sum, { a, b }) => sum + distanceM(a, b), 0);
+  if (mission.items.some((it) => it.kind === 'OTHER')) notes.push('다른 프로그램이 넣은 항목(카메라·속도 등)이 있음. 그대로 올라가지만 여기서 점검하지는 않음');
   if (home && path.length && distanceM(home, path[0]) > 500)
     problems.push(`첫 항목이 이륙 지점에서 ${Math.round(distanceM(home, path[0]))} m 떨어져 있음. 다른 장소의 임무일 수 있음`);
 
@@ -115,11 +152,10 @@ export async function checkMission(
   if (home && path.length >= 2 && !problems.length) {
     // 구간마다 10 m 간격으로 지면·건물 높이를 재서 직선 비행 고도와 비교
     const samples: Array<{ point: GeoPoint; altMslM: number; leg: number }> = [];
-    for (let i = 1; i < path.length; i++) {
-      const a = path[i - 1];
-      const b = path[i];
+    for (let i = 0; i < legs.length; i++) {
+      const { a, b } = legs[i];
       const n = Math.max(1, Math.ceil(distanceM(a, b) / 10));
-      for (let k = i === 1 ? 0 : 1; k <= n; k++) {
+      for (let k = 0; k <= n; k++) {
         const t = k / n;
         samples.push({
           point: { latDeg: a.latDeg + (b.latDeg - a.latDeg) * t, lonDeg: a.lonDeg + (b.lonDeg - a.lonDeg) * t },
@@ -138,42 +174,30 @@ export async function checkMission(
         unknown++;
         continue;
       }
-      // 이륙 직후 구간의 시작점(지상)은 제외
-      if (s.leg === 1 && s.altMslM - home.altMslM < MIN_CLEARANCE_M) continue;
       const clearance = s.altMslM - g;
       if (minClearanceM === null || clearance < minClearanceM) {
         minClearanceM = clearance;
         worstLeg = s.leg;
       }
     }
-    if (unknown) notes.push(`지면 높이를 못 읽은 지점 ${unknown}곳은 점검에서 빠짐`);
+    // 높이를 못 읽은 곳을 괜찮다고 보면 안 된다: 바로 그곳에 건물이 있을 수 있다
+    if (unknown && terrainKnown) problems.push(`지면 높이를 못 읽은 지점이 ${unknown}곳 있음. 잠시 뒤 다시 점검할 것`);
     if (minClearanceM !== null && minClearanceM < MIN_CLEARANCE_M) {
-      const from = mission.items.indexOf(path[worstLeg - 1]) + 1;
-      const to = mission.items.indexOf(path[worstLeg]) + 1;
       problems.push(
-        `항목 ${from}→${to} 구간에서 지면 여유 ${Math.round(minClearanceM)} m (최소 ${MIN_CLEARANCE_M} m 필요). 고도를 올릴 것`,
+        `${legs[worstLeg].where}에서 지면 여유 ${Math.round(minClearanceM)} m (최소 ${MIN_CLEARANCE_M} m 필요). 고도를 올릴 것`,
       );
     }
     if (!terrainKnown) notes.push('지형 자료 없음: 이륙 지점 높이의 평지로 보고 계산함. 실제 지형은 직접 확인');
   }
   if (home && airspace && path.length >= 2) {
-    const samples = [];
-    for (let i = 1; i < path.length; i++) {
-      const from = mission.items.indexOf(path[i - 1]) + 1;
-      const to = mission.items.indexOf(path[i]) + 1;
-      samples.push(...sampleLeg(path[i - 1], path[i - 1].altRelM, path[i], path[i].altRelM, `항목 ${from}→${to} 구간`));
-    }
-    const result = checkPath(samples, home, airspace);
+    const result = checkPath(legs.flatMap(({ a, b, where }) => sampleLeg(a, a.altRelM, b, b.altRelM, where)), home, airspace);
     problems.push(...result.problems);
     notes.push(...result.notes);
   }
-  if (national?.length && path.length >= 1) {
+  if (national?.length) {
     // 국가 공역: 경로가 금지·제한구역, 관제권을 지나면 승인이 필요하다고 알린다 (승인 여부는 알 수 없어 막지는 않는다)
     const seen = new Map<string, NationalZone>();
-    const pts = home ? [home, ...path] : path;
-    for (let i = 0; i < pts.length; i++) {
-      const a = pts[Math.max(0, i - 1)];
-      const b = pts[i];
+    for (const { a, b } of legs) {
       const n = Math.max(1, Math.ceil(distanceM(a, b) / 50));
       for (let k = 0; k <= n; k++) {
         const p = { latDeg: a.latDeg + (b.latDeg - a.latDeg) * (k / n), lonDeg: a.lonDeg + (b.lonDeg - a.lonDeg) * (k / n) };

@@ -6,7 +6,7 @@
 import { preflight, type CheckItem, type ParamValues } from '../core/preflight';
 import { profileOf } from '../core/profiles';
 import { vehicleName } from '../core/store';
-import { emit, escapeHtml, h, on, setText, type PanelContext } from './Panel';
+import { emit, escapeHtml, h, on, setHtml, setText, type PanelContext } from './Panel';
 
 interface ParamSpec {
   name: string;
@@ -222,13 +222,13 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
       checkList.innerHTML = '';
       checkKey = '';
       table.innerHTML = '';
-      profileBox.innerHTML = '';
+      setHtml(profileBox, '');
       return;
     }
     const profile = profileOf(entry);
-    profileBox.innerHTML = `<div class="safety-profile-name">${escapeHtml(vehicleName(id))} · ${escapeHtml(profile.label)} <span>${escapeHtml(entry.info.autopilot)}</span></div>
+    setHtml(profileBox, `<div class="safety-profile-name">${escapeHtml(vehicleName(id))} · ${escapeHtml(profile.label)} <span>${escapeHtml(entry.info.autopilot)}</span></div>
       <div class="safety-profile-grid"><span>순항 ${profile.cruiseMs} m/s</span><span>복귀 ${profile.returnSpeedMs} m/s</span><span>체공 약 ${profile.enduranceMin}분</span><span>일시 정지 = ${escapeHtml(profile.holdText)}</span></div>
-      <div class="airspace-note">${escapeHtml(profile.note)}</div>`;
+      <div class="airspace-note">${escapeHtml(profile.note)}</div>`);
     // 문제만 크게 (왜 문제인지 + 그 자리에서 할 일), 통과한 것은 값만 작은 타일로.
     // 누르는 사이에 다시 그려 단추가 바뀌지 않게, 내용이 달라질 때만 그린다
     const bad = items.filter((i) => i.status !== 'ok').sort((a, b) => Number(b.status === 'fail') - Number(a.status === 'fail'));

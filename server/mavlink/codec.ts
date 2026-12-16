@@ -17,13 +17,13 @@ const STX_V2 = 0xfd;
 const STX_V1 = 0xfe;
 
 /** X.25 CRC (MAVLink 체크섬) */
-export function crcAccumulate(byte: number, crc: number): number {
+function crcAccumulate(byte: number, crc: number): number {
   let tmp = byte ^ (crc & 0xff);
   tmp = (tmp ^ (tmp << 4)) & 0xff;
   return ((crc >> 8) ^ (tmp << 8) ^ (tmp << 3) ^ (tmp >> 4)) & 0xffff;
 }
 
-export function crcCalculate(bytes: Uint8Array, start: number, end: number, crcExtra: number): number {
+function crcCalculate(bytes: Uint8Array, start: number, end: number, crcExtra: number): number {
   let crc = 0xffff;
   for (let i = start; i < end; i++) crc = crcAccumulate(bytes[i], crc);
   return crcAccumulate(crcExtra, crc);
@@ -125,69 +125,58 @@ export function encode(name: string, fields: Fields, sysId: number, compId: numb
   return out;
 }
 
+/** 잘라 낸 프레임 하나. 정의에 없는 메시지도 머리(순번·번호)는 읽는다 */
+export interface RawFrame {
+  bytes: Uint8Array;
+  sysId: number;
+  compId: number;
+  seq: number;
+  msgId: number;
+  /** 이 GCS 가 모르는 메시지면 undefined */
+  def: MessageDef | undefined;
+  payload: Uint8Array;
+}
+
 /**
- * 이어지는 바이트(TCP·시리얼)에서 온전한 프레임을 잘라 낸다. 아직 다 오지 않은 끝부분은 rest 로 돌려준다.
- * CRC 는 보지 않는다 (decodeAll 이 본다).
+ * 바이트에서 온전한 프레임을 잘라 낸다 (v1·v2). 아는 메시지는 CRC 까지 본다.
+ * CRC 가 틀리면 시작 바이트가 우연히 겹친 것일 수 있으니 한 바이트만 넘겨 다시 찾는다.
+ * stream 이면 (TCP·시리얼) 아직 다 오지 않은 끝부분을 rest 로 돌려준다.
  */
-export function splitFrames(data: Uint8Array): { frames: Uint8Array[]; rest: Uint8Array } {
-  const frames: Uint8Array[] = [];
+export function readFrames(data: Uint8Array, stream = false): { frames: RawFrame[]; rest: Uint8Array } {
+  const frames: RawFrame[] = [];
   let i = 0;
   while (i < data.length) {
     const stx = data[i];
     if (stx !== STX_V2 && stx !== STX_V1) { i++; continue; }
     const v2 = stx === STX_V2;
     const headerLen = v2 ? 10 : 6;
-    if (i + headerLen > data.length) break;
-    const total = headerLen + data[i + 1] + 2 + (v2 && (data[i + 2] & 0x01) !== 0 ? 13 : 0);
-    if (i + total > data.length) break;
-    frames.push(data.subarray(i, i + total));
+    const signed = v2 && (data[i + 2] & 0x01) !== 0;
+    const total = headerLen + data[i + 1] + 2 + (signed ? 13 : 0);
+    if (i + headerLen > data.length || i + total > data.length) {
+      if (stream) break;
+      i++;
+      continue;
+    }
+    const msgId = v2 ? data[i + 7] | (data[i + 8] << 8) | (data[i + 9] << 16) : data[i + 5];
+    const def = MESSAGES.byId.get(msgId);
+    const end = i + headerLen + data[i + 1];
+    if (def && crcCalculate(data, i + 1, end, def.crcExtra) !== (data[end] | (data[end + 1] << 8))) { i++; continue; }
+    frames.push({
+      bytes: data.subarray(i, i + total),
+      seq: data[i + (v2 ? 4 : 2)], sysId: data[i + (v2 ? 5 : 3)], compId: data[i + (v2 ? 6 : 4)],
+      msgId, def, payload: data.subarray(i + headerLen, end),
+    });
     i += total;
   }
   return { frames, rest: data.subarray(i) };
 }
 
-/**
- * 데이터그램 하나에서 패킷을 모두 꺼낸다 (v1·v2).
- * 정의에 없는 메시지와 CRC가 틀린 패킷은 건너뛴다.
- */
+/** 프레임을 필드까지 푼다. 모르는 메시지면 null */
+export function decodeFrame(f: RawFrame): MavPacket | null {
+  return f.def ? { sysId: f.sysId, compId: f.compId, seq: f.seq, msgId: f.msgId, name: f.def.name, fields: decodePayload(f.def, f.payload) } : null;
+}
+
+/** 데이터그램 하나에서 아는 패킷을 모두 꺼낸다 */
 export function decodeAll(data: Uint8Array): MavPacket[] {
-  const packets: MavPacket[] = [];
-  let i = 0;
-  while (i < data.length) {
-    const stx = data[i];
-    if (stx !== STX_V2 && stx !== STX_V1) {
-      i++;
-      continue;
-    }
-    const v2 = stx === STX_V2;
-    const headerLen = v2 ? 10 : 6;
-    if (i + headerLen > data.length) break;
-    const len = data[i + 1];
-    const signed = v2 && (data[i + 2] & 0x01) !== 0;
-    const total = headerLen + len + 2 + (signed ? 13 : 0);
-    if (i + total > data.length) {
-      i++;
-      continue;
-    }
-    const seq = v2 ? data[i + 4] : data[i + 2];
-    const sysId = v2 ? data[i + 5] : data[i + 3];
-    const compId = v2 ? data[i + 6] : data[i + 4];
-    const msgId = v2 ? data[i + 7] | (data[i + 8] << 8) | (data[i + 9] << 16) : data[i + 5];
-    const def = MESSAGES.byId.get(msgId);
-    if (def) {
-      const crc = crcCalculate(data, i + 1, i + headerLen + len, def.crcExtra);
-      const got = data[i + headerLen + len] | (data[i + headerLen + len + 1] << 8);
-      if (crc === got) {
-        const payload = data.subarray(i + headerLen, i + headerLen + len);
-        packets.push({ sysId, compId, seq, msgId, name: def.name, fields: decodePayload(def, payload) });
-        i += total;
-        continue;
-      }
-      // CRC 불일치: 시작 바이트가 우연히 겹친 것일 수 있으니 한 바이트만 넘긴다
-      i++;
-      continue;
-    }
-    i += total;
-  }
-  return packets;
+  return readFrames(data).frames.map(decodeFrame).filter((p) => p !== null);
 }

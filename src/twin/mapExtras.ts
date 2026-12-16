@@ -4,7 +4,7 @@
  *   /twin/names?lon=&lat=&r=          도로명(사내 road_name_section)·동 이름(adm_emd)·옛 지명(placename)
  * 지도의 지형은 꼭짓점 법선이 없어 햇빛 명암이 생기지 않는다 → 음영을 그림으로 덧씌워 능선·골짜기가 드러나게 한다.
  */
-import { DEM_MAX_ZOOM, demTileStrict, heightAt, politeFetch } from './dem';
+import { DEM_MAX_ZOOM, demTileStrict, heightAtOrZero, politeFetch } from './dem';
 import { encodePng } from './ground';
 import { tileBounds, toRad } from './geo';
 
@@ -123,7 +123,7 @@ async function build(lon: number, lat: number, r: number): Promise<MapNames> {
             while (i < seg.length - 1 && seg[i] < total / 2) i += 1;
             const t = (total / 2 - seg[i - 1]) / Math.max(1e-6, seg[i] - seg[i - 1]);
             const at: [number, number] = [run[i - 1][0] + (run[i][0] - run[i - 1][0]) * t, run[i - 1][1] + (run[i][1] - run[i - 1][1]) * t];
-            const ground = await heightAt(at[0], at[1], 14);
+            const ground = await heightAtOrZero(at[0], at[1], 14);
             roads.push({ name, cls, widthM: Number(p.road_bt) || 0, at: [at[0], at[1], ground], line: run.flatMap((q) => [Number(q[0].toFixed(6)), Number(q[1].toFixed(6))]) });
           }
         }
@@ -149,16 +149,53 @@ async function build(lon: number, lat: number, r: number): Promise<MapNames> {
     if (!best || !best.length) continue;
     const c = best.reduce((a, q) => [a[0] + q[0] / best!.length, a[1] + q[1] / best!.length], [0, 0]);
     if (!inside(c)) continue;
-    places.push({ name, kind: 'dong', at: [c[0], c[1], await heightAt(c[0], c[1], 14)] });
+    places.push({ name, kind: 'dong', at: [c[0], c[1], await heightAtOrZero(c[0], c[1], 14)] });
   }
   for (const f of old) {
     const name = String(f.properties?.name ?? '').trim();
     const g = f.geometry;
     if (!name || !g) continue;
     const pts = g.type === 'Point' ? [g.coordinates as number[]] : g.type === 'MultiPoint' ? (g.coordinates as number[][]) : [];
-    for (const q of pts) if (inside(q)) places.push({ name, kind: 'place', at: [q[0], q[1], await heightAt(q[0], q[1], 14)] });
+    for (const q of pts) if (inside(q)) places.push({ name, kind: 'place', at: [q[0], q[1], await heightAtOrZero(q[0], q[1], 14)] });
   }
   return { roads, places, widths: [] };
+}
+
+interface Dong { name: string; full: string; polys: number[][][][] }
+const dongCache = new Map<string, Promise<Dong[]>>();
+const inRing = (ring: number[][], x: number, y: number): boolean => {
+  let on = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
+    const [xi, yi] = ring[i];
+    const [xj, yj] = ring[j];
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) on = !on;
+  }
+  return on;
+};
+/**
+ * 그 자리의 행정구역 이름 (사내 adm_emd 의 동 경계 안에 드는지로 정한다. 위치를 밖으로 내보내지 않는다).
+ * 경계는 약 2 km 칸마다 한 번만 받는다. 어느 동에도 안 들면 null (바다·자료 없는 곳)
+ */
+export async function dongAt(lonDeg: number, latDeg: number): Promise<{ name: string; full: string } | null> {
+  const CELL = 0.02;
+  const i = Math.floor(lonDeg / CELL);
+  const j = Math.floor(latDeg / CELL);
+  const key = `${i}/${j}`;
+  let hit = dongCache.get(key);
+  if (!hit) {
+    hit = layer('adm_emd', [i * CELL, j * CELL, (i + 1) * CELL, (j + 1) * CELL].map((v) => v.toFixed(6)).join(','), 200).then((list) => list.flatMap((f) => {
+      const name = String(f.properties?.name ?? '').trim();
+      const g = f.geometry;
+      if (!name || !g) return [];
+      const polys = g.type === 'Polygon' ? [g.coordinates as number[][][]] : g.type === 'MultiPolygon' ? (g.coordinates as number[][][][]) : [];
+      return [{ name, full: String(f.properties?.full_nm ?? '').trim() || name, polys }];
+    }));
+    hit.catch(() => dongCache.delete(key));
+    dongCache.set(key, hit);
+    if (dongCache.size > 60) dongCache.delete(dongCache.keys().next().value as string);
+  }
+  const at = (await hit).find((d) => d.polys.some((p) => p.length > 0 && inRing(p[0], lonDeg, latDeg) && !p.slice(1).some((hole) => inRing(hole, lonDeg, latDeg))));
+  return at ? { name: at.name, full: at.full } : null;
 }
 
 const widthCache = new Map<string, Promise<MapNames['widths']>>();
@@ -205,7 +242,7 @@ async function buildWidths(lon: number, lat: number): Promise<MapNames['widths']
     const t = (total / 2 - seg[i - 1]) / Math.max(1e-6, seg[i] - seg[i - 1]);
     const at: [number, number] = [path[i - 1][0] + (path[i][0] - path[i - 1][0]) * t, path[i - 1][1] + (path[i][1] - path[i - 1][1]) * t];
     if (at[0] < wbox[0] || at[0] > wbox[2] || at[1] < wbox[1] || at[1] > wbox[3]) continue;
-    widths.push({ name: String(p['도로명'] ?? '').trim(), widthM, lanes: Number(p['차로수']) || 0, oneWay: p['일방통행'] === '일방통행', at: [Number(at[0].toFixed(6)), Number(at[1].toFixed(6)), await heightAt(at[0], at[1], 14)] });
+    widths.push({ name: String(p['도로명'] ?? '').trim(), widthM, lanes: Number(p['차로수']) || 0, oneWay: p['일방통행'] === '일방통행', at: [Number(at[0].toFixed(6)), Number(at[1].toFixed(6)), await heightAtOrZero(at[0], at[1], 14)] });
   }
   return widths;
 }

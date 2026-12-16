@@ -12,7 +12,10 @@ import { buildSwarmMission, planSwarmGrid, planSwarmOrbit, planSwarmPerimeter, p
 import { distanceM } from '../core/geo';
 import { profileOf } from '../core/profiles';
 import type { GeoPoint, Mission } from '../core/types';
-import { buildFigureEight, checkMission, type MissionCheck } from '../mission/plan';
+import { buildFigureEight, checkMission, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
+import { nationalUnknown } from '../core/airspace';
+import { isFlying } from '../core/flight';
+import { reconSvg } from './icons';
 import { detectMissionFile, fromKml, fromQgcPlan, fromWaypoints, toQgcPlan, toWaypoints } from '../mission/files';
 import { emit, escapeHtml, fleetColor, formatDistance, h, on, setHtml, setText, type PanelContext } from './Panel';
 
@@ -95,7 +98,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (now.length === 1 && ctx.store.state.selectedSysId !== now[0].info.sysId) ctx.session.select(now[0].info.sysId);
     // 지도만 보이는 화면에서는 대상을 아래에서 고른다: 여기서 범위를 바꾸지 않는다 (일부만 묶은 것이 풀린다)
     if (document.body.classList.contains('lean')) return;
-    if (ctx.store.state.groupAll !== all) ctx.store.update((s) => { s.groupAll = all; });
+    if (ctx.store.state.groupAll !== all) { if (all) ctx.session.selectGroup(null); else if (now[0]) ctx.session.select(now[0].info.sysId); }
   }
 
   function renderTargets(): void {
@@ -178,23 +181,17 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     spiral: '고른 지점에서 시작해 바깥으로 넓혀 가며 찾습니다 (한 변 = 가로·세로 중 큰 값). 군집이면 안쪽·바깥쪽 띠로 나눠 맡습니다',
   };
   const KINDS: ReconKind[] = ['grid', 'orbit', 'perimeter', 'spiral'];
-  const KIND_ICON: Record<ReconKind, string> = {
-    grid: '<path d="M4 5h16M20 5v5H4v5h16v5H4"/>',
-    orbit: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.5" fill="currentColor"/>',
-    perimeter: '<rect x="4" y="6" width="16" height="12" rx="1"/><path d="M9 6l3-2 M9 6l3 2"/>',
-    spiral: '<path d="M12 12h2v3H9V9h8v9H6V6h14"/>',
-  };
   const pickButtons = new Map<ReconKind, HTMLButtonElement>();
   for (const kind of KINDS) {
     const b = h('button', 'command plain mkind');
-    b.innerHTML = `<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${KIND_ICON[kind]}</svg><span>${RECON_LABEL[kind]}</span>`;
+    b.innerHTML = `${reconSvg(kind, 26)}<span>${RECON_LABEL[kind]}</span>`;
     b.title = KIND_HELP[kind];
     pickButtons.set(kind, b);
     pickRow.append(b);
   }
   // 직접 찍기: 지도에 경유점을 차례로 찍고 Enter (또는 완료)
   const pathButton = h('button', 'command plain mkind');
-  pathButton.innerHTML = '<svg viewBox="0 0 24 24" width="26" height="26" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 18l4-9 6 5 4-9"/><circle cx="5" cy="18" r="1.6" fill="currentColor"/><circle cx="9" cy="9" r="1.6" fill="currentColor"/><circle cx="15" cy="14" r="1.6" fill="currentColor"/><circle cx="19" cy="5" r="1.6" fill="currentColor"/></svg><span>직접 찍기</span>';
+  pathButton.innerHTML = `${reconSvg('path', 26)}<span>직접 찍기</span>`;
   pathButton.title = '지도에 경유점을 차례로 찍습니다 · Enter 완료 · ⌫ 마지막 점 지우기 · Esc 취소';
   pickRow.prepend(pathButton);
   const pathDone = h('button', 'command confirm-yes mission-path-done', '완료');
@@ -217,7 +214,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     workingSince = Date.now();
     message = '경로 계산 중';
     render();
-    void buildWaypointRoute(home, pts, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.sampleGround)
+    void buildWaypointRoute(home, pts, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId))
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   };
   pathDone.addEventListener('click', finishPath);
@@ -304,7 +301,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
 
   let open = false;
   let check: MissionCheck | null = null;
-  let checkedFor = 0;
+  let checkedFor = '';
   /** 군집 임무의 기체별 점검 결과 */
   let fleetChecks = new Map<number, MissionCheck>();
   let fleetCheckedFor = '';
@@ -317,7 +314,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   let startArmed = false;
   let startTimer: number | undefined;
 
-  const fleetKey = (fleet: FleetDraftItem[] | null): string => (fleet ? fleet.map((it) => `${it.sysId}:${it.mission.createdAtMs}`).join(',') : '');
+  const fleetKey = (fleet: FleetDraftItem[] | null): string => (fleet ? `${fleet.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${homeKey(ctx.store.state.vehicles[it.sysId])}`).join(';')}|${airKey()}|${ctx.store.state.terrain}` : '');
 
   function clearDrafts(): void {
     check = null;
@@ -343,15 +340,38 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     render();
   }
 
+  /** 작성 중인 임무의 주인. 만든 뒤 다른 기체를 골라도 바뀌지 않는다 (높이가 그 기체의 이륙 지점 기준이다) */
+  function draftOwner(): VehicleEntry | null {
+    const { draftMission, draftSysId, vehicles } = ctx.store.state;
+    return draftMission ? vehicles[draftSysId ?? -1] ?? null : null;
+  }
+  /** 점검 결과가 유효한 조건: 임무·기체·이륙 지점·공역 설정이 그대로여야 한다 */
+  const homeKey = (v: VehicleEntry | null | undefined): string => { const p = v?.info.home; return p ? `${p.latDeg.toFixed(6)},${p.lonDeg.toFixed(6)},${p.altMslM.toFixed(0)}` : ''; };
+  let airSeen: unknown = null;
+  let airNo = 0;
+  const airKey = (): number => { if (airSeen !== ctx.store.state.airspace) { airSeen = ctx.store.state.airspace; airNo += 1; } return airNo; };
+  const draftKey = (): string => { const s = ctx.store.state; return s.draftMission ? `${s.draftMission.createdAtMs}|${s.draftSysId}|${homeKey(draftOwner())}|${airKey()}|${s.terrain}` : ''; };
+  async function checkOne(mission: Mission, entry: VehicleEntry | undefined): Promise<MissionCheck> {
+    const s = ctx.store.state;
+    const rtl = entry?.tuned?.RTL_ALT; // cm
+    const result = await checkMission(mission, entry?.info.home ?? null, ctx.session.samplerFor(entry?.info.sysId ?? null), s.terrain === 'world', s.airspace, s.national, typeof rtl === 'number' ? rtl / 100 : null);
+    if (nationalUnknown(missionPath(mission), ctx.store.state.nationalCells)) result.notes.push('국가 공역 자료를 받지 못한 구간이 있음. 비행금지·관제권인지 직접 확인');
+    return result;
+  }
+
   async function runCheck(): Promise<void> {
     const draft = ctx.store.state.draftMission;
-    const entry = targets()[0] ?? ctx.store.selected;
+    const entry = draftOwner();
     if (!draft || !entry) {
       check = null;
       return;
     }
-    checkedFor = draft.createdAtMs;
-    check = await checkMission(draft, entry.info.home, ctx.session.sampleGround, ctx.store.state.terrain === 'world', ctx.store.state.airspace, ctx.store.state.national);
+    const key = draftKey();
+    checkedFor = key;
+    check = null;
+    const result = await checkOne(draft, entry);
+    if (draftKey() !== key) return; // 그사이 경로나 공역이 바뀌었다
+    check = result;
     render();
   }
 
@@ -361,8 +381,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     const key = fleetKey(fleet);
     fleetCheckedFor = key;
     const state = ctx.store.state;
-    const results = await Promise.all(fleet.map((item) =>
-      checkMission(item.mission, state.vehicles[item.sysId]?.info.home ?? null, ctx.session.sampleGround, state.terrain === 'world', state.airspace, state.national)));
+    const results = await Promise.all(fleet.map((item) => checkOne(item.mission, state.vehicles[item.sysId])));
     if (fleetKey(ctx.store.state.fleetDraft) !== key) return; // 그사이 다시 만들었다
     fleetChecks = new Map(fleet.map((item, i) => [item.sysId, results[i]]));
     render();
@@ -378,9 +397,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (items.length === 1) {
       // 지도는 선택한 기체의 이륙 지점을 기준으로 경로를 그리므로, 대상 기체를 선택해 둔다
       if (ctx.store.state.selectedSysId !== items[0].sysId) ctx.session.select(items[0].sysId);
-      ctx.session.setDraft(items[0].mission);
-    }
-    else ctx.session.setFleetDraft(items);
+      ctx.session.setDraft(items[0].mission, items[0].sysId);
+    } else ctx.session.setFleetDraft(items);
     // 결과가 바로 보이게 그 자리로 내린다
     window.requestAnimationFrame(() => { el.scrollTop = Math.max(0, report.offsetTop - header.offsetHeight - 4); });
   }
@@ -420,12 +438,14 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     workingSince = Date.now();
     message = list.length > 1 ? `${list.length}대 경로 계산 중` : '경로 계산 중';
     render();
-    const sample = ctx.session.sampleGround;
+    // 지형 자료와 기체의 높이 기준 차이는 기체마다 다르다 → 저마다의 기준으로 읽는다
+    const sampleOf = (v: VehicleEntry): TerrainSampler => ctx.session.samplerFor(v.info.sysId);
     const job = async (): Promise<FleetDraftItem[]> => {
       if (list.length === 1) {
         const entry = list[0];
         const home = entry.info.home!;
         const cruise = profileOf(entry).cruiseMs;
+        const sample = sampleOf(entry);
         const mission = kind === 'grid' ? await buildGridSearch(home, point, { widthM: w, lengthM: l, heightM: hgt }, cruise, sample)
           : kind === 'orbit' ? await buildOrbit(home, point, { radiusM: r, heightM: hgt, laps }, cruise, sample)
             : kind === 'perimeter' ? await buildPerimeter(home, point, { widthM: w, lengthM: l, heightM: hgt, laps }, cruise, sample)
@@ -435,7 +455,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       const members: SwarmMember[] = list.map((v) => ({
         sysId: v.info.sysId,
         // 날고 있으면 지금 위치에서, 땅에 있으면 이륙 지점에서 출발한다
-        position: v.frame && v.frame.armed && v.frame.altRelM > 1 ? { latDeg: v.frame.latDeg, lonDeg: v.frame.lonDeg } : v.info.home!,
+        position: v.frame && isFlying(v.frame) ? { latDeg: v.frame.latDeg, lonDeg: v.frame.lonDeg } : v.info.home!,
         cruiseMs: profileOf(v).cruiseMs,
       }));
       const once = kind === 'grid' ? planSwarmGrid(point, { widthM: w, lengthM: l, heightM: hgt }, members)
@@ -443,7 +463,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
           : kind === 'perimeter' ? planSwarmPerimeter(point, w, l, members)
             : planSwarmSpiral(point, size, hgt, members);
       const shares = isLoopKind(kind) ? once.map((s, i) => withLaps(s, laps, members[i].cruiseMs)) : once;
-      const missions = await Promise.all(shares.map((share, i) => buildSwarmMission(list[i].info.home!, share, { kind, heightM: hgt, laps, cruiseMs: members[i].cruiseMs }, sample)));
+      const missions = await Promise.all(shares.map((share, i) => buildSwarmMission(list[i].info.home!, share, { kind, heightM: hgt, laps, cruiseMs: members[i].cruiseMs }, sampleOf(list[i]))));
       return shares.map((share, i) => ({ sysId: share.sysId, mission: missions[i], label: share.label, lengthM: share.lengthM, timeS: share.timeS }));
     };
     void job().then(place, (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
@@ -473,7 +493,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         if (road.line.length < 4) throw new Error('고른 지점 60 m 안에 도로명 도로가 없습니다. 도로 위를 눌러 주세요');
         const points: GeoPoint[] = [];
         for (let i = 0; i + 1 < road.line.length; i += 2) points.push({ lonDeg: road.line[i], latDeg: road.line[i + 1] });
-        return buildRoadRecon(home, { name: road.name, points }, { heightM: hgt, roundTrip: true }, cruise, ctx.session.sampleGround);
+        return buildRoadRecon(home, { name: road.name, points }, { heightM: hgt, roundTrip: true }, cruise, ctx.session.samplerFor(entry.info.sysId));
       })
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`도로 정찰 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   });
@@ -493,7 +513,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     message = '지면·건물 높이를 읽는 중';
     render();
     // 기체마다 자기 이륙 지점을 중심으로 돌고, 높이를 한 층씩 벌린다
-    void Promise.all(list.map((v) => buildFigureEight(v.info.home!, { radiusM: r, heightM: hgt, loop: loop.checked }, ctx.session.sampleGround)))
+    void Promise.all(list.map((v) => buildFigureEight(v.info.home!, { radiusM: r, heightM: hgt, loop: loop.checked }, ctx.session.samplerFor(v.info.sysId))))
       .then((missions) => place(missions.map((mission, i) => ({
         sysId: list[i].info.sysId, mission: raised(mission, (i % SWARM_LAYERS) * SWARM_ALT_STEP_M), label: `+${(i % SWARM_LAYERS) * SWARM_ALT_STEP_M} m`, lengthM: 0, timeS: 0,
       }))), (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
@@ -524,7 +544,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const saveAs = (ext: 'plan' | 'waypoints'): void => {
     const draft = ctx.store.state.draftMission;
     if (!draft) return fail('저장할 임무가 없습니다. 먼저 경로를 만들거나 파일을 불러오세요 (여러 대 임무는 한 대씩 만들어 저장합니다).');
-    const home = (targets()[0] ?? ctx.store.selected)?.info.home ?? null;
+    const home = draftOwner()?.info.home ?? null;
     const text = ext === 'plan' ? toQgcPlan(draft, home) : toWaypoints(draft, home);
     const a = document.createElement('a');
     a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
@@ -542,6 +562,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   });
 
   upload.addEventListener('click', () => { autoStart = true; uploadJob(); });
+  /** 지금 고른 기체가 작성 중인 임무의 주인인가 */
+  const draftMine = (): boolean => targets().some((v) => v === draftOwner());
   function uploadJob(): void {
     const state = ctx.store.state;
     const draft = state.draftMission;
@@ -551,8 +573,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       if (fleetCheckedFor !== fleetKey(fleet) || !fleet.every((it) => fleetChecks.get(it.sysId)?.ok)) return;
       jobs = fleet.map((it) => ({ sysId: it.sysId, mission: it.mission }));
     } else if (draft) {
-      const entry = targets()[0];
-      if (!entry || !check?.ok) return;
+      const entry = draftOwner();
+      if (!entry || !check?.ok || checkedFor !== draftKey() || !draftMine()) return;
       jobs = [{ sysId: entry.info.sysId, mission: draft }];
     }
     if (!jobs.length) return;
@@ -575,7 +597,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         message = `${done.length}대 올림 ✓`;
         clearDraftsKeepMessage();
       } else {
-        message = `올리기 실패 — ${failed.join(' / ')}.${done.length ? ` 성공: ${done.map(vehicleName).join(', ')}.` : ''} 실패한 기체의 임무는 바뀌지 않았을 수 있으니 다시 올리세요.`;
+        message = `올리기 실패 — ${failed.join(' / ')}.${done.length ? ` 성공: ${done.map(vehicleName).join(', ')}.` : ''} 다시 올리세요. 기체에 남은 임무는 ⋯ 에서 볼 수 있습니다.`;
       }
       render();
       // 올리고 시작: 기체가 임무를 받은 것이 확인되면 바로 시작한다 (최대 4초 기다린다)
@@ -595,7 +617,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   /** 방금 올린 기체 가운데 지금 시작할 수 있는 것 */
   function startable(): VehicleEntry[] {
     const state = ctx.store.state;
-    return uploaded.map((id) => state.vehicles[id]).filter((v): v is VehicleEntry => !!v?.frame && !!v.mission?.items.length && v.frame.mode !== 'AUTO');
+    const now = new Set(targets()); // 올린 뒤 다른 기체를 골랐으면 그 기체만 본다
+    return uploaded.map((id) => state.vehicles[id]).filter((v): v is VehicleEntry => now.has(v) && !!v?.frame && !!v.mission?.items.length && v.frame.mode !== 'AUTO');
   }
 
   start.addEventListener('click', () => {
@@ -668,14 +691,15 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     }
     setText(pickNote, '');
 
-    if (draft && draft.createdAtMs !== checkedFor) void runCheck();
+    const draftChecked = checkedFor === draftKey();
+    if (draft && !draftChecked) void runCheck();
     if (fleet && fleetKey(fleet) !== fleetCheckedFor) void runFleetCheck();
     let html = '';
     const messageHtml = message ? `<div class="mission-message${working ? ' working' : ''}">${escapeHtml(message)}${working ? ` · ${Math.round((Date.now() - workingSince) / 1000)}초` : ''}</div>` : '';
     // 다시 만드는 동안에는 진행 문구를 맨 위에 두고 이전 결과는 흐리게 한다 (새 결과로 착각하지 않게)
     if (draft) {
       html += `<div class="mission-subtitle"><span class="step-no">3</span>점검 (올리기 전 초안)</div><div>${escapeHtml(draft.name)} · ${draft.items.length}개 항목 <span class="legend draft">지도의 주황 점선</span></div>`;
-      if (!check || draft.createdAtMs !== checkedFor) {
+      if (!check) {
         html += '<div class="muted">올리기 전 점검 중…</div>';
       } else {
         html += `<div>총 거리 ${formatDistance(check.totalDistanceM)}${check.minClearanceM === null ? '' : ` · 가장 낮은 지면 여유 ${Math.round(check.minClearanceM)} m`}</div>`;
@@ -709,7 +733,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     }
     // 한 줄 요약을 맨 위에, 기체별 내역은 접어 둔다
     let line = '';
-    if (draft && check && draft.createdAtMs === checkedFor) {
+    if (draft && check) {
       line = check.ok ? `<div class="msum ok">✓ <b>${formatDistance(check.totalDistanceM)}</b> · 경유점 ${draft.items.filter((it) => it.kind === 'WAYPOINT').length}</div>`
         : `<div class="msum fail">✕ ${escapeHtml(advice(check.problems) || grouped(check.problems)[0] || '올릴 수 없음')}</div>`;
     } else if (fleet && fleetCheckedFor === fleetKey(fleet) && fleet.every((it) => fleetChecks.has(it.sysId))) {
@@ -727,19 +751,21 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     }).join('');
     setHtml(onVehicle, `<div class="mission-subtitle plain">기체에 올라가 있는 임무 <span class="legend live">지도의 실선</span></div>${onboard || '<div class="muted">없음</div>'}`);
 
-    const subjects = fleet ? fleet.map((it) => state.vehicles[it.sysId]).filter((v): v is VehicleEntry => !!v) : list.slice(0, 1);
+    const owner = draftOwner();
+    const subjects = fleet ? fleet.map((it) => state.vehicles[it.sysId]).filter((v): v is VehicleEntry => !!v) : owner ? [owner] : list.slice(0, 1);
     const flying = subjects.some((v) => v.frame?.mode === 'AUTO' && v.frame.armed);
     const ready = fleet
       ? fleetCheckedFor === fleetKey(fleet) && fleet.every((it) => fleetChecks.get(it.sysId)?.ok)
-      : !!draft && !!check?.ok && draft.createdAtMs === checkedFor;
+      : !!draft && !!check?.ok && draftMine();
     upload.disabled = working || !ready || flying;
     upload.title = flying ? '임무 수행 중에는 올릴 수 없습니다. 먼저 일시 정지하세요' : '';
-    setText(upload, fleet ? `▶ ${fleet.length}대 올리고 시작` : '▶ 올리고 시작');
+    setText(upload, fleet ? `▶ ${fleet.length}대 올리고 시작` : Object.keys(state.vehicles).length > 1 && state.draftSysId ? `▶ ${vehicleName(state.draftSysId)} 올리고 시작` : '▶ 올리고 시작');
     uploadOnly.disabled = upload.disabled;
     uploadOnly.style.display = draft || fleet ? '' : 'none';
     upload.style.display = draft || fleet ? '' : 'none';
     discard.style.display = draft || fleet ? '' : 'none';
     setText(why, working || (!draft && !fleet) ? ''
+      : draft && !draftMine() ? `이 경로는 ${owner ? vehicleName(owner.info.sysId) : '연결되지 않은 기체'}의 것입니다. 그 기체를 고르면 올릴 수 있습니다.`
       : flying ? '임무 수행 중인 기체가 있어 올릴 수 없습니다. 먼저 일시 정지하세요.'
         : !ready && fleet && fleetCheckedFor === fleetKey(fleet) ? '점검을 통과하지 못한 기체가 있어 올릴 수 없습니다.'
           : !ready && draft && check && !check.ok ? '점검을 통과하지 못해 올릴 수 없습니다.' : '');

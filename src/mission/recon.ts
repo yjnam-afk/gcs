@@ -122,9 +122,14 @@ const LEG_STEP_M = 10;
  * (장애물을 넘는 높이가 층 높이를 덮어써 여러 대가 같은 고도로 나는 일이 없게)
  * overshootM 은 방향을 바꾸는 지점을 지나쳐 밀려 나가는 거리 (빠른 기체일수록 크다). 그만큼 구간을 곧게 늘인 곳의
  * 지형·건물도 그 지점 앞뒤 구간의 장애물로 친다.
+ * end.returns 는 마지막 지점에서 이륙 지점으로 곧장 복귀하는 임무, end.repeatFrom 은 그 번호(0부터)의 지점에서
+ * 두 번째 지점으로 되돌아가 반복하는 임무. 복귀하는 길과 되돌아가는 길의 장애물도 그 지점의 고도에 넣는다.
  */
-export async function withTerrainAlt(home: HomePosition, points: GeoPoint[], heightM: number, sampleTerrain: TerrainSampler, extraM = 0, overshootM = 0): Promise<MissionItem[]> {
-  const route: GeoPoint[] = [home, ...points];
+export async function withTerrainAlt(
+  home: HomePosition, points: GeoPoint[], heightM: number, sampleTerrain: TerrainSampler,
+  extraM = 0, overshootM = 0, end: { returns?: boolean; repeatFrom?: number } = {},
+): Promise<MissionItem[]> {
+  const route: GeoPoint[] = end.returns ? [home, ...points, home] : [home, ...points];
   const samples: GeoPoint[] = [];
   const legRange: Array<[number, number]> = [];
   /** 지점 i(경로점 번호, 0부터)를 지나쳐 나가는 곳의 표본 범위 */
@@ -182,7 +187,8 @@ export async function withTerrainAlt(home: HomePosition, points: GeoPoint[], hei
   points.forEach((p, i) => {
     const own = ground[legRange[i][1] - 1]; // 이 지점의 지면 (구간의 마지막 표본)
     const follow = own === null ? heightM : Math.round(own + heightM - home.altMslM);
-    items.push({ kind: 'WAYPOINT', ...p, altRelM: Math.max(heightM, follow, over(legMax[i]), over(legMax[i + 1])) + extraM });
+    const again = i === end.repeatFrom ? over(legMax[1]) : 0;
+    items.push({ kind: 'WAYPOINT', ...p, altRelM: Math.max(heightM, follow, over(legMax[i]), over(legMax[i + 1]), again) + extraM });
   });
   return items;
 }
@@ -202,7 +208,7 @@ export async function buildGridSearch(
 ): Promise<Mission> {
   const spacing = options.spacingM ?? swathSpacingM(options.heightM);
   const points = gridSearchPoints(center, { ...options, spacingM: spacing });
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -232,7 +238,10 @@ async function buildLoop(
   cruiseMs: number,
   sampleTerrain: TerrainSampler,
 ): Promise<Mission> {
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), {
+    returns: options.laps !== 0,
+    repeatFrom: options.laps === 1 ? undefined : points.length - 1,
+  });
   const lap = routeLengthM(points[0], points.slice(1));
   if (options.laps === 0) {
     items.push({ kind: 'JUMP', latDeg: 0, lonDeg: 0, altRelM: 0, jumpTo: 2, repeat: -1 });
@@ -273,7 +282,7 @@ export async function buildSpiral(
 ): Promise<Mission> {
   const { rings, stepM } = spiralRings(options.sizeM, options.spacingM ?? swathSpacingM(options.heightM));
   const points = ringsPath(center, stepM, 0, rings);
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -316,7 +325,7 @@ export async function buildWaypointRoute(
 ): Promise<Mission> {
   if (picked.length < 2) throw new Error('점을 두 개 이상 찍으세요');
   const points = resamplePath(picked, 60);
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -340,7 +349,7 @@ export async function buildRoadRecon(
   if (points.length < 2) throw new Error('도로 선형이 너무 짧습니다');
   if (distanceM(home, points[points.length - 1]) < distanceM(home, points[0])) points = points.reverse();
   if (options.roundTrip) points = [...points, ...points.slice(0, -1).reverse()];
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),

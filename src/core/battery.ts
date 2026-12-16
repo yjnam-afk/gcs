@@ -138,9 +138,9 @@ export class DrainEstimator {
 
   update(batteryPct: number, timeMs: number): number | null {
     if (this.lastPct === null || batteryPct > this.lastPct + 0.5) {
+      this.rate = null; // 배터리를 갈았다: 지난 배터리의 소모율은 버린다
       this.lastPct = batteryPct;
       this.lastTimeMs = timeMs;
-      if (this.lastPct !== null && batteryPct > this.lastPct + 0.5) this.rate = null;
       return this.rate;
     }
     const dt = (timeMs - this.lastTimeMs) / 1000;

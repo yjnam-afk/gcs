@@ -67,6 +67,14 @@ export function escapeHtml(text: string): string {
   return text.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c] as string);
 }
 
+/** 글을 쓰는 칸에 초점이 있는가 (단축키를 먹지 않게) */
+export function isTyping(target: EventTarget | null): boolean {
+  const t = target as HTMLElement | null;
+  if (!t?.tagName) return false;
+  if (t.tagName === 'INPUT') return !['checkbox', 'radio', 'button', 'range', 'file', 'color'].includes((t as HTMLInputElement).type);
+  return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
+}
+
 export function emit<T>(bus: EventTarget, type: string, detail?: T): void {
   bus.dispatchEvent(new CustomEvent(type, { detail }));
 }

@@ -57,7 +57,7 @@ const DEFAULT_PARAMS: Record<string, number> = {
   RTL_ALT: 3000, FENCE_ENABLE: 0, FENCE_TYPE: 3, FENCE_RADIUS: 300, FENCE_ALT_MAX: 100, FENCE_ACTION: 1, FENCE_MARGIN: 2,
 };
 
-const MODE = { STABILIZE: 0, AUTO: 3, GUIDED: 4, LOITER: 5, RTL: 6, LAND: 9 } as const;
+const MODE = { STABILIZE: 0, AUTO: 3, GUIDED: 4, LOITER: 5, RTL: 6, LAND: 9, BRAKE: 17 } as const;
 const KNOWN_MODES = new Set<number>(Object.values(MODE));
 /** 수직이착륙 고정익은 ArduPlane 의 모드 번호를 쓴다 (내부 번호 → 전송 번호) */
 const VTOL_WIRE: Record<number, number> = { 0: 17, 3: 10, 4: 15, 5: 19, 6: 21, 9: 20 };
@@ -508,7 +508,8 @@ export class SimVehicle {
   }
 
   private setMode(mode: number): boolean {
-    if (!KNOWN_MODES.has(mode)) {
+    // 수직이착륙 고정익에는 BRAKE 가 없다
+    if (!KNOWN_MODES.has(mode) || (mode === MODE.BRAKE && this.opt.kind === 'vtol')) {
       this.text(4, `Flight mode change failed: ${mode}`);
       return false;
     }
@@ -664,6 +665,7 @@ export class SimVehicle {
           } else want.vz = clamp((this.holdAlt - this.alt) * 0.9, -2.5, 3);
           break;
         case MODE.LOITER:
+        case MODE.BRAKE:
         case MODE.STABILIZE:
           want.vz = this.alt > 0.3 ? clamp((this.holdAlt - this.alt) * 0.9, -2.5, 3) : 0;
           break;
@@ -830,6 +832,7 @@ export class SimVehicle {
       this.acc.slow = now;
       // 조종기: 스틱을 놓아 둔 상태 (스로틀만 맨 아래)
       this.send('RC_CHANNELS', { time_boot_ms: boot, chan_raw: [1500, 1500, 1100, 1500, 1800, 1500, 1500, 1500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chancount: 8, rssi: 200 });
+      this.send('EXTENDED_SYS_STATE', { vtol_state: 0, landed_state: this.alt > 0.3 ? 2 : 1 });
       this.send('SYS_STATUS', {
         voltage_battery: Math.round((14.0 + 2.8 * (this.batteryPct / 100)) * 1000), current_battery: this.armed ? 1800 : 50,
         battery_remaining: Math.round(this.batteryPct),

@@ -15,16 +15,21 @@ export function attachRoofPhoto(viewer: Viewer, shaders: CustomShader[]): void {
   let centre: { x: number; y: number; z: number } | null = null;
   let busy = false;
   let world: { origin: Cartesian3; east: Cartesian3; north: Cartesian3 } | null = null;
+  /** 장면마다 새로 만들지 않고 돌려 쓴다 */
+  const eye = { origin: new Cartesian3(), east: new Cartesian3(), north: new Cartesian3() };
   // 눈 기준 좌표로 넘긴다: 지구 중심 기준 좌표는 셰이더의 32비트 실수로 0.5 m 씩 끊겨 줄무늬가 생긴다
   viewer.scene.preRender.addEventListener(() => {
     if (!world) return;
     const view = viewer.camera.viewMatrix;
+    Matrix4.multiplyByPoint(view, world.origin, eye.origin);
+    Matrix4.multiplyByPointAsVector(view, world.east, eye.east);
+    Matrix4.multiplyByPointAsVector(view, world.north, eye.north);
     for (const shader of shaders) {
       // 나중에 붙은 셰이더(빈 자리 채움 건물)에도 지금 사진을 넘긴다
       if (photo && !fed.has(shader)) { fed.add(shader); shader.setUniform('u_photo', photo.tex()); shader.setUniform('u_photoSize', photo.sizeM); }
-    shader.setUniform('u_photoOrigin', Matrix4.multiplyByPoint(view, world.origin, new Cartesian3()));
-    shader.setUniform('u_photoEast', Matrix4.multiplyByPointAsVector(view, world.east, new Cartesian3()));
-    shader.setUniform('u_photoNorth', Matrix4.multiplyByPointAsVector(view, world.north, new Cartesian3()));
+      shader.setUniform('u_photoOrigin', eye.origin);
+      shader.setUniform('u_photoEast', eye.east);
+      shader.setUniform('u_photoNorth', eye.north);
     }
   });
 

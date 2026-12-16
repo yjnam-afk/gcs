@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { BUILDING_BUFFER_M, ROOF_EXTRA_M, buildingHeightM, obstacleHeightAt, toFootprint, type GeoFeature } from './buildings';
+import { BUILDING_BUFFER_M, ROOF_EXTRA_M, buildingHeightM, obstacleHeightAt, obstacleHeights, toFootprint, type GeoFeature } from './buildings';
 
 // 다산동 근처 20 m × 20 m 건물 (높이 80 m)
 const LON = 127.1527;
@@ -47,5 +47,20 @@ describe('건물 장애물', () => {
   it('너무 작은 조각은 버린다', () => {
     const tiny: GeoFeature = { geometry: { type: 'Polygon', coordinates: [[[LON, LAT], [LON + 1e-6, LAT], [LON + 1e-6, LAT + 1e-6], [LON, LAT]]] }, properties: {} };
     expect(toFootprint(tiny, 0)).toBeNull();
+  });
+});
+
+describe('건물 자료를 받지 못했을 때', () => {
+  it('"건물 없음"(0)이 아니라 "모름"(null)으로 답하고, 다음에 다시 받는다', async () => {
+    const own = globalThis.fetch;
+    const at = [{ latDeg: 35.1234, lonDeg: 128.4321 }];
+    try {
+      globalThis.fetch = (() => Promise.resolve(new Response('', { status: 503 }))) as typeof fetch;
+      expect(await obstacleHeights(at, 'http://x/items')).toEqual([null]);
+      globalThis.fetch = (() => Promise.resolve(Response.json({ features: [] }))) as typeof fetch;
+      expect(await obstacleHeights(at, 'http://x/items')).toEqual([0]);
+    } finally {
+      globalThis.fetch = own;
+    }
   });
 });

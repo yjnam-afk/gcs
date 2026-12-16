@@ -352,7 +352,9 @@ export async function buildSwarmMission(home: HomePosition, share: SwarmShare, o
   // 돌아오는 길도 자기 층을 지킨다: 이륙 지점 위까지 층 높이로 와서 내려온다.
   // (복귀 명령만 두면 기체마다 정해진 복귀 고도로 내려가며 모여, 층이 사라지고 서로 가까워진다)
   const points = forever ? share.points : [...share.points, { latDeg: home.latDeg, lonDeg: home.lonDeg }];
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, share.layer * SWARM_ALT_STEP_M, overshootForM(options.cruiseMs ?? 0));
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, share.layer * SWARM_ALT_STEP_M, overshootForM(options.cruiseMs ?? 0), {
+    repeatFrom: loop && options.laps !== 1 ? share.points.length - 1 : undefined,
+  });
   if (loop && options.laps !== 1) {
     // 2번 항목(닫힌 길의 첫 점)으로 돌아가 반복한다. 돌아오는 지점보다 앞에 둔다
     const jump = { kind: 'JUMP' as const, latDeg: 0, lonDeg: 0, altRelM: 0, jumpTo: 2, repeat: forever ? -1 : options.laps - 1 };

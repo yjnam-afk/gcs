@@ -3,6 +3,7 @@
  * 고도는 기준(이륙 지점 / 지면 / 해발)을 항상 함께 적는다.
  */
 import { voltText } from '../core/battery';
+import { isFlying } from '../core/flight';
 import { THRESHOLDS } from '../core/alerts';
 import { formatDistance, formatDuration, h, setText, type Panel, type PanelContext } from './Panel';
 
@@ -64,7 +65,7 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     setText(altitude.note, `해발 ${f.altMslM.toFixed(0)} m`);
 
     const nearHome = entry.homeDistanceM !== null && entry.homeDistanceM < THRESHOLDS.aglIgnoreHomeRadiusM;
-    const watch = f.armed && f.altRelM > 1 && !nearHome && f.mode !== 'LAND';
+    const watch = isFlying(f) && !nearHome && f.mode !== 'LAND';
     if (f.altAglM === null) {
       setText(agl.value, '—');
       setText(agl.note, '지면 높이 읽는 중');
@@ -110,7 +111,7 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     segRequired.style.width = `${required}%`;
     segMargin.style.width = `${margin}%`;
     segUsable.style.width = `${Math.max(0, pct - required - margin)}%`;
-    const inAir = f.armed && f.altRelM > 1;
+    const inAir = isFlying(f);
     const need = `${voltText(f.batteryV)} · 복귀에 ${formatDuration(r.needS)} 필요`;
     if (!inAir) setText(retText, `지상 · ${need} (착륙 뒤 여유 포함)`);
     else if (r.status === 'insufficient') setText(retText, `복귀 불가 · ${need} → 가까운 곳에 착륙`);

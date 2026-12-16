@@ -7,6 +7,7 @@ import { voltLimits, voltText, type BatteryLevel } from './battery';
 import type { GcsState, VehicleEntry } from './store';
 import { vehicleName } from './store';
 import { distanceM } from './geo';
+import { isFlying } from './flight';
 import { contactName, identify, proximity, TRAFFIC_EXPIRE_MS, type ProximityState } from './traffic';
 import { fenceState, isApproved, nationalBlocking, NATIONAL_LABEL, zoneStates, ZONE_KIND_LABEL, type AirspaceConfig, type NationalZone } from './airspace';
 import { avoidCondition } from './avoid';
@@ -103,7 +104,7 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
   }
 
   const landing = f.mode === 'LAND' || f.mode === 'RTL';
-  const inAir = f.armed && f.altRelM > 1;
+  const inAir = isFlying(f);
 
   // 배터리: "지금 돌아올 수 있는가"가 먼저, 그다음은 전압 (기체에 들어 있는 기준과 견준다)
   {
@@ -212,7 +213,7 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
       });
     }
     // 국가 공역: 법으로 정해진 금지·제한구역, 관제권 안에 떠 있으면 알린다
-    const legal = f.armed && f.altRelM > 1 ? nationalBlocking(f, national).filter((z) => !isApproved(airspace, z.id)) : [];
+    const legal = isFlying(f) ? nationalBlocking(f, national).filter((z) => !isApproved(airspace, z.id)) : [];
     if (legal.length) {
       const z = legal.find((x) => x.kind === 'prohibited') ?? legal[0];
       out.push({
@@ -287,7 +288,7 @@ export function evaluateConditions(state: GcsState, nowMs: number): AlertConditi
   for (const entry of entries) out.push(...vehicleConditions(entry, nowMs, state.airspace, state.national, state.auto.config.kinds.terrain));
 
   // 여러 대일 때: 날고 있는 기체끼리 가까워지면 알린다
-  const flying = entries.filter((e) => e.frame && e.link !== 'lost' && e.frame.armed && e.frame.altRelM > 1);
+  const flying = entries.filter((e) => e.frame && e.link !== 'lost' && isFlying(e.frame));
   for (let i = 0; i < flying.length; i++) {
     for (let k = i + 1; k < flying.length; k++) {
       const a = flying[i].frame!;

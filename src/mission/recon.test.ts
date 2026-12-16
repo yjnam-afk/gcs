@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { distanceM, toLocalM } from '../core/geo';
 import type { HomePosition } from '../core/types';
-import { buildGridSearch, buildOrbit, gridSearchPoints, orbitPoints, RECON_CLEARANCE_M, swathSpacingM } from './recon';
+import { checkMission } from './plan';
+import { buildSwarmMission } from './swarm';
+import { buildGridSearch, buildOrbit, buildPerimeter, buildSpiral, buildWaypointRoute, gridSearchPoints, orbitPoints, RECON_CLEARANCE_M, swathSpacingM } from './recon';
 
 const home: HomePosition = { latDeg: 37.6185, lonDeg: 127.156, altMslM: 40 };
 const center = { latDeg: 37.622, lonDeg: 127.158 };
@@ -62,6 +64,36 @@ describe('정찰 임무 생성', () => {
     expect(forever.items[forever.items.length - 1]).toMatchObject({ kind: 'JUMP', repeat: -1 });
     const once = await buildOrbit(home, center, { radiusM: 120, heightM: 50, laps: 1 }, 10, flat);
     expect(once.items.some((i) => i.kind === 'JUMP')).toBe(false);
+  });
+
+  it('만든 경로는 높은 건물 사이에서도 임무 점검을 통과한다 (복귀하는 길, 되돌아가는 길 포함)', async () => {
+    const box = { widthM: 200, lengthM: 200, heightM: 40 };
+    const all = { radiusM: 100, widthM: 200, lengthM: 200, sizeM: 200, heightM: 40 };
+    // 건물을 한 채씩 옮겨 가며, 어느 구간이 막히든 생성기와 점검이 같은 답을 내는지 본다
+    for (let north = 0; north <= 500; north += 50) {
+      for (let east = -100; east <= 300; east += 50) {
+        if (north === 0 && east === 0) continue; // 이륙 지점 자체
+        const tower = async (points: Array<{ latDeg: number; lonDeg: number }>) => points.map((p) => {
+          const l = toLocalM(home, p);
+          return Math.abs(l.northM - north) < 15 && Math.abs(l.eastM - east) < 15 ? 138 : 40;
+        });
+        const share = { sysId: 1, label: '', points: [...orbitPoints(center, 100), orbitPoints(center, 100)[0]], layer: 1, lengthM: 1, timeS: 1 };
+        const missions = [
+          await buildGridSearch(home, center, box, 10, tower),
+          await buildSpiral(home, center, all, 10, tower),
+          await buildWaypointRoute(home, [center, orbitPoints(center, 150)[2]], all, 10, tower),
+          ...(await Promise.all([0, 1, 3].flatMap((laps) => [
+            buildOrbit(home, center, { ...all, laps }, 10, tower),
+            buildPerimeter(home, center, { ...all, laps }, 10, tower),
+            buildSwarmMission(home, share, { kind: 'orbit', heightM: 40, laps, cruiseMs: 10 }, tower),
+          ]))),
+        ];
+        for (const m of missions) {
+          const r = await checkMission(m, home, tower, true, undefined, undefined, 30);
+          expect(r.problems, `${m.name} 건물 ${north},${east}`).toEqual([]);
+        }
+      }
+    }
   });
 });
 

@@ -5,7 +5,8 @@
  */
 import { profileOf } from '../core/profiles';
 import { vehicleName } from '../core/store';
-import { h, setText, type PanelContext } from './Panel';
+import { isFlying } from '../core/flight';
+import { h, isTyping, setText, type PanelContext } from './Panel';
 
 const SEND_MS = 200;
 const KEYS = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyQ', 'KeyE', 'KeyR', 'KeyF', 'ShiftLeft', 'ShiftRight']);
@@ -25,7 +26,7 @@ export function mountManualControl(ctx: PanelContext, parent: HTMLElement): void
 
   const flying = (): boolean => {
     const e = ctx.store.selected;
-    return !!e?.frame && e.frame.armed && e.frame.altRelM > 1 && e.link === 'ok';
+    return isFlying(e?.frame) && e?.link === 'ok';
   };
 
   function stop(reason = ''): void {
@@ -60,7 +61,7 @@ export function mountManualControl(ctx: PanelContext, parent: HTMLElement): void
     if (!entry || !f || activeId === null) return stop('기체 없음');
     if (entry.link !== 'ok') return stop('링크 끊김');
     if (f.mode !== 'GUIDED') return stop(`모드가 ${f.mode} 로 바뀜`);
-    if (!f.armed || f.altRelM < 0.5) return stop('지상');
+    if (!isFlying(f)) return stop('지상');
 
     const pad = readGamepad();
     const key = (code: string): number => (held.has(code) ? 1 : 0);
@@ -116,12 +117,9 @@ export function mountManualControl(ctx: PanelContext, parent: HTMLElement): void
     button.blur();
   });
 
-  const typing = (e: KeyboardEvent): boolean => {
-    const t = e.target as HTMLElement | null;
-    return !!t && (t.tagName === 'INPUT' || t.tagName === 'SELECT' || t.tagName === 'TEXTAREA');
-  };
+  // 잡는 단계에서 먼저 받는다: 조종 중의 글자 키는 조종에만 쓴다 (F 로 따라가기가 꺼지거나, 트윈 화면이 W 를 가져가지 않게)
   window.addEventListener('keydown', (e) => {
-    if (activeId === null || typing(e)) return;
+    if (activeId === null || isTyping(e.target)) return;
     if (e.code === 'Escape' || e.code === 'Space') {
       e.preventDefault();
       return stop();
@@ -130,8 +128,9 @@ export function mountManualControl(ctx: PanelContext, parent: HTMLElement): void
       e.preventDefault();
       held.add(e.code);
     }
-  });
-  window.addEventListener('keyup', (e) => { held.delete(e.code); });
+    if (/^Key[A-Z]$/.test(e.code) && !e.ctrlKey && !e.metaKey) e.stopImmediatePropagation();
+  }, true);
+  window.addEventListener('keyup', (e) => { held.delete(e.code); }, true);
   // 창이 가려지면 키를 뗀 것을 알 수 없으므로 조종을 놓는다
   window.addEventListener('blur', () => { if (activeId !== null) stop('창이 뒤로 감'); });
   window.addEventListener('pagehide', () => { if (activeId !== null) stop(); });

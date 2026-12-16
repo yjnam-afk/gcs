@@ -101,12 +101,21 @@ const handle = (req: IncomingMessage, res: ServerResponse): void => {
       res.writeHead(r.statusCode ?? 502, r.headers);
       r.pipe(res);
     });
+    // 답이 없는 자료 서버를 끝없이 기다리지 않고, 화면이 그만 받겠다고 하면(지도를 옮김) 뒤쪽 요청도 거둔다
+    up.setTimeout(120_000, () => up.destroy());
+    res.on('close', () => up.destroy());
     up.on('error', () => { if (!res.headersSent) res.writeHead(503, { 'Retry-After': '3' }); res.end(); });
     req.pipe(up);
     return;
   }
   if (linkServer.handle(req, res)) return;
-  const urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+  let urlPath: string;
+  try {
+    urlPath = decodeURIComponent((req.url ?? '/').split('?')[0]);
+  } catch {
+    res.writeHead(400).end();
+    return;
+  }
   let file = normalize(join(root, urlPath));
   if (!file.startsWith(root)) {
     res.writeHead(403).end();
@@ -149,6 +158,12 @@ createServer(handle).listen(port + 21, host).on('error', (err) => console.warn(`
 createServer(handle).listen(port, host, () => {
   console.log(`GCS 화면: http://${host === '0.0.0.0' ? 'localhost' : host}:${port}/`);
   warmPacked();
+}).on('error', (err: NodeJS.ErrnoException) => {
+  // 화면 포트를 못 열면 쓸모가 없는 서버다 → 이유를 적고 끝낸다
+  console.error(err.code === 'EADDRINUSE' ? `${port} 포트를 다른 프로그램이 쓰고 있습니다. GCS 가 이미 켜져 있는지 보거나 PORT 로 다른 포트를 지정하세요.` : `화면 포트를 열지 못했습니다: ${err.message}`);
+  closing = true;
+  for (const t of twins) t?.kill();
+  process.exit(1);
 });
 
 /** 큰 화면 코드는 첫 접속 전에 미리 줄여 둔다 (첫 요청이 줄이느라 2초 넘게 서버를 붙잡지 않게). 서버를 멈추지 않는 방식으로 하나씩 */

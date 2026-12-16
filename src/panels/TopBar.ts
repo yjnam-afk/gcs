@@ -4,6 +4,7 @@
  */
 import { batteryLevel, THRESHOLDS } from '../core/alerts';
 import { voltText } from '../core/battery';
+import { isFlying } from '../core/flight';
 import { vehicleName } from '../core/store';
 import { escapeHtml, formatDuration, h, setHtml, setText, type Panel, type PanelContext } from './Panel';
 
@@ -119,7 +120,7 @@ export function createTopBar(ctx: PanelContext): Panel {
     armed.root.classList.toggle('on', f.armed);
 
     setText(battery.value, voltText(f.batteryV));
-    const inAir = f.armed && f.altRelM > 1;
+    const inAir = isFlying(f);
     const battLevel = batteryLevel(entry);
     level(battery, battLevel === 'critical' || (inAir && entry.ret?.status === 'insufficient') ? 'bad'
       : battLevel === 'low' || (inAir && entry.ret?.status === 'return-now') ? 'warn' : '');

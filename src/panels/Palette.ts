@@ -11,7 +11,8 @@ import { parseCoordinate } from '../core/coords';
 import { vehicleName } from '../core/store';
 import type { GeoPoint } from '../core/types';
 import { distanceM } from '../core/geo';
-import { emit, formatDistance, h, type PanelContext } from './Panel';
+import { commandButton, pressCommand, type CommandKey } from './commandButtons';
+import { emit, formatDistance, h, isTyping, type PanelContext } from './Panel';
 
 interface Found extends GeoPoint { name: string; where: string; kind: string; heightM?: number | null; farM?: number }
 const KIND: Record<string, string> = { place: '지명', road: '도로', parcel: '지번', check: '확인점' };
@@ -39,22 +40,19 @@ export function mountPalette(ctx: PanelContext, root: HTMLElement): { open: () =
   shade.append(box);
   root.append(shade);
 
-  const realByClass = (c: string) => document.querySelector<HTMLButtonElement>(`.command-panel .command.${c}`);
-  const realByText = (t: string) => [...document.querySelectorAll<HTMLButtonElement>('.command-panel .command-row .command')].find((b) => (b.textContent ?? '').includes(t)) ?? null;
-  const proxy = (label: string, keys: string, hint: string, find: () => HTMLButtonElement | null): Item => ({
-    label, keys, hint,
-    enabled: () => { const b = find(); return !!b && !b.disabled; },
-    run: () => find()?.click(),
-  });
+  const usable = (key: CommandKey): boolean => { const b = commandButton(key); return !!b && !b.disabled; };
+  const proxy = (label: string, keys: string, hint: string, key: CommandKey): Item => ({ label, keys, hint, enabled: () => usable(key), run: () => pressCommand(key) });
+  /** 친 말이 이 명령을 부르는가. 명령 낱말로 시작하는 지명(가산동, 정지용문학관)이 명령으로 읽히지 않게 뒤에 붙는 말은 어미만 받는다 */
+  const calls = (it: Item, q: string): boolean => it.label.startsWith(q) || it.keys.split(' ').some((k) => k.startsWith(q) || (q.startsWith(k) && /^(해|하기|해줘|해라|하라|하자|시켜|시켜줘|줘|라)?$/.test(q.slice(k.length))));
   const base: Item[] = [
-    proxy('이륙', '이륙 takeoff 띄워 올라', '시동 걸고 올라감', () => realByClass('c-takeoff')),
-    proxy('일시 정지', '정지 멈춰 hold stop 일시', '지금 자리에서 멈춤', () => realByClass('c-hold')),
-    proxy('복귀', '복귀 돌아와 rtl home 귀환', '이륙 지점으로', () => realByClass('c-rtl')),
-    proxy('착륙', '착륙 land 내려', '지금 위치에', () => realByClass('c-land')),
-    proxy('임무 시작', '임무 시작 start mission 출발', '올린 임무 실행', () => realByText('임무 시작')),
-    proxy('지점 이동', '이동 goto 가 여기', '지도에서 찍기', () => realByText('지점 이동')),
-    proxy('임무 만들기', '임무 계획 만들기 plan 수색 정찰', '경로 만들고 올리기', () => realByText('임무 계획')),
-    proxy('시동 끄기', '시동 끄기 disarm', '지상에서만', () => realByText('시동 끄기')),
+    proxy('이륙', '이륙 takeoff 띄워 올라', '시동 걸고 올라감', 'takeoff'),
+    proxy('일시 정지', '정지 멈춰 hold stop 일시', '지금 자리에서 멈춤', 'hold'),
+    proxy('복귀', '복귀 돌아와 rtl home 귀환', '이륙 지점으로', 'rtl'),
+    proxy('착륙', '착륙 land 내려', '지금 위치에', 'land'),
+    proxy('임무 시작', '임무 시작 재개 start mission 출발', '올린 임무 실행 · 이어서', 'start'),
+    proxy('지점 이동', '이동 goto 가 여기', '지도에서 찍기', 'goto'),
+    proxy('임무 만들기', '임무 계획 만들기 plan 수색 정찰', '경로 만들고 올리기', 'plan'),
+    proxy('시동 끄기', '시동 끄기 disarm', '지상에서만', 'disarm'),
     { label: '자세히', keys: '자세히 계기 기록 detail 패널', hint: '계기 · 기록 열기/닫기', enabled: () => !!document.querySelector('.dock-detail'), run: () => document.querySelector<HTMLButtonElement>('.dock-detail')?.click() },
     { label: '설정', keys: '설정 settings 환경', hint: '', enabled: () => !!document.querySelector('.settings-opener'), run: () => document.querySelector<HTMLButtonElement>('.settings-opener')?.click() },
   ];
@@ -136,20 +134,20 @@ export function mountPalette(ctx: PanelContext, root: HTMLElement): { open: () =
       items.push({ label: coord, keys: '', hint: '지도에서 보기', enabled: () => true, run: () => view(point, coord) });
       items.push({
         label: '기체 보내기', keys: '', hint: coord,
-        enabled: () => { const b = realByText('지점 이동'); return !!b && !b.disabled; },
+        enabled: () => usable('goto'),
         run: () => emit<GeoPoint>(ctx.bus, 'goto-picked', point),
       });
     } else {
       const t = target(text);
       const q = t.rest.trim().toLowerCase();
       const pick = (): void => {
-        if (t.all) ctx.store.update((s) => { s.groupAll = true; });
-        else if (t.sysId !== null) { ctx.store.update((s) => { s.groupAll = false; }); ctx.session.select(t.sysId); }
+        if (t.all) ctx.session.selectGroup(null);
+        else if (t.sysId !== null) ctx.session.select(t.sysId);
       };
       const who = t.all ? '전체 ' : t.sysId !== null ? `${vehicleName(t.sysId)} ` : '';
       if (!q && (t.all || t.sysId !== null)) items.push({ label: `${who}고르기`, keys: '', hint: '', enabled: () => true, run: pick });
       for (const it of base) {
-        if (q && !it.keys.split(' ').some((k) => k.startsWith(q) || q.startsWith(k)) && !it.label.includes(q)) continue;
+        if (q && !calls(it, q)) continue;
         items.push({
           ...it, label: who + it.label,
           // 대상을 바꾸면 켜짐/꺼짐이 달라진다 → 먼저 고르고 다음 박자에 누른다
@@ -223,10 +221,8 @@ export function mountPalette(ctx: PanelContext, root: HTMLElement): { open: () =
   window.addEventListener('gcs-search', open);
   shade.addEventListener('mousedown', (e) => { if (e.target === shade) close(); });
   window.addEventListener('keydown', (e) => {
-    const t = e.target as HTMLElement | null;
-    const typing = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); if (shade.classList.contains('open')) close(); else open(); }
-    else if (e.key === '/' && !typing && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); open(); }
+    else if (e.key === '/' && !isTyping(e.target) && !e.ctrlKey && !e.altKey && !e.metaKey) { e.preventDefault(); open(); }
   }, true);
 
   return { open };

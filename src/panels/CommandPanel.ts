@@ -9,8 +9,11 @@
 import { vehicleName, type VehicleEntry, groupMembers } from '../core/store';
 import type { CommandResult, GeoPoint, VehicleCommand } from '../core/types';
 import { requiredAltForLeg } from '../mission/plan';
-import { checkPath, sampleLeg } from '../core/airspace';
-import { emit, h, on, setText, type Panel, type PanelContext } from './Panel';
+import { checkPath, nationalBlocking, NATIONAL_LABEL, nationalUnknown, sampleLeg } from '../core/airspace';
+import { isFlying } from '../core/flight';
+import { distanceM } from '../core/geo';
+import type { CommandKey } from './commandButtons';
+import { emit, h, isTyping, on, setText, type Panel, type PanelContext } from './Panel';
 import { createMissionPanel } from './MissionPanel';
 
 /** 전체 이륙 때 기체마다 벌리는 높이 (같은 높이로 날면 경로가 겹칠 때 부딪힌다) */
@@ -34,7 +37,7 @@ interface NumberInput {
   max: number;
 }
 
-const inAir = (v: VehicleEntry): boolean => !!v.frame && v.frame.armed && v.frame.altRelM > 1;
+const inAir = (v: VehicleEntry): boolean => isFlying(v.frame);
 
 export function createCommandPanel(ctx: PanelContext): Panel {
   const el = h('div', 'panel card command-panel');
@@ -57,23 +60,27 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   // (명령 창 카드의 배경 흐림 효과가 고정 위치의 기준을 카드로 바꿔, 오른쪽 창 영역 밖으로 나간 임무 창이 잘려 안 보였다)
   document.body.append(missionPanel.el);
 
-  const button = (parent: HTMLElement, label: string, className: string, title: string): HTMLButtonElement => {
+  const button = (key: CommandKey, parent: HTMLElement, label: string, className: string, title: string): HTMLButtonElement => {
     const b = h('button', `command ${className}`, label);
+    b.dataset.cmd = key; // 도크·드론 메뉴·명령 입력창이 이 이름으로 찾는다 (commandButtons.ts)
     b.title = title;
     parent.append(b);
     return b;
   };
-  const takeoff = button(primary, '이륙', 'c-takeoff', '시동을 걸고 지정한 높이까지 올라갑니다 (확인 필요) · 단축키 Shift+T');
-  const hold = button(primary, '일시 정지', 'c-hold', '지금 자리에서 멈춥니다 (바로 전송) · 단축키 Space');
-  const rtl = button(primary, '복귀', 'c-rtl', '이륙 지점으로 돌아옵니다 (바로 전송) · 단축키 Shift+R');
-  const land = button(primary, '착륙', 'c-land', '지금 위치에 착륙합니다 (확인 필요) · 단축키 Shift+L');
-  const start = button(secondary, '임무 시작', '', '기체에 올라간 임무를 시작하거나 이어서 합니다');
-  const goto = button(secondary, '지점 이동', '', '지도에서 고른 지점으로 이동합니다 (한 대씩만)');
-  const mission = button(secondary, '임무 계획', '', '임무 경로를 만들고 기체에 올립니다');
-  const disarm = button(secondary, '시동 끄기', 'danger', '지상에서만 가능합니다');
+  const takeoff = button('takeoff', primary, '이륙', 'c-takeoff', '시동을 걸고 지정한 높이까지 올라갑니다 (확인 필요) · 단축키 Shift+T');
+  const hold = button('hold', primary, '일시 정지', 'c-hold', '지금 자리에서 멈춥니다 (바로 전송) · 단축키 Space');
+  const rtl = button('rtl', primary, '복귀', 'c-rtl', '이륙 지점으로 돌아옵니다 (바로 전송) · 단축키 Shift+R');
+  const land = button('land', primary, '착륙', 'c-land', '지금 위치에 착륙합니다 (확인 필요) · 단축키 Shift+L');
+  const start = button('start', secondary, '임무 시작', '', '기체에 올라간 임무를 시작하거나 이어서 합니다');
+  const goto = button('goto', secondary, '지점 이동', '', '지도에서 고른 지점으로 이동합니다 (한 대씩만)');
+  const mission = button('plan', secondary, '임무 계획', '', '임무 경로를 만들고 기체에 올립니다');
+  const disarm = button('disarm', secondary, '시동 끄기', 'danger', '지상에서만 가능합니다');
 
   let pending: Pending | null = null;
-  let busy = false;
+  /** 응답을 기다리는 명령 수 (기체별). 다른 기체의 명령까지 막지 않는다 */
+  const waiting = new Map<number, number>();
+  /** 마지막으로 보낸 명령: 먼저 보낸 것의 늦은 결과가 새 결과를 덮지 않게 한다 */
+  let lastSend = 0;
   let resultTimer = 0;
 
   /** 지금 명령이 나갈 기체들 */
@@ -85,7 +92,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   }
   const targetKey = (): string => `${ctx.store.state.groupAll ? 'all' : 'one'}:${targets().map((v) => v.info.sysId).join(',')}`;
   const targetLabel = (list: VehicleEntry[]): string =>
-    list.length === 1 ? vehicleName(list[0].info.sysId) : `전체 ${list.length}대`;
+    list.length === 1 ? vehicleName(list[0].info.sysId) : `${ctx.store.state.groupIds?.length ? '묶음' : '전체'} ${list.length}대`;
 
   function showResult(text: string, kind: 'ok' | 'fail' | 'wait'): void {
     setText(result, text);
@@ -94,13 +101,15 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     if (kind !== 'wait') resultTimer = window.setTimeout(() => { result.className = 'command-result'; }, kind === 'ok' ? 6000 : 15000);
   }
 
-  async function send(who: string, title: string, run: () => Promise<CommandResult>): Promise<boolean> {
-    busy = true;
+  async function send(list: VehicleEntry[], title: string, run: () => Promise<CommandResult>): Promise<boolean> {
+    const who = targetLabel(list);
+    const mine = (lastSend += 1);
+    for (const v of list) waiting.set(v.info.sysId, (waiting.get(v.info.sysId) ?? 0) + 1);
     render();
     showResult(`${who} ← ${title} · 기체 응답 대기`, 'wait');
-    const r = await run();
-    busy = false;
-    showResult(r.ok ? `${who} · ${title} 수락됨${r.message ? ` (${r.message})` : ''}` : `${who} · ${title} 거부: ${r.message ?? '사유 없음'}`, r.ok ? 'ok' : 'fail');
+    const r = await run().catch((err: unknown): CommandResult => ({ ok: false, message: err instanceof Error ? err.message : String(err) }));
+    for (const v of list) waiting.set(v.info.sysId, (waiting.get(v.info.sysId) ?? 1) - 1);
+    if (mine === lastSend) showResult(r.ok ? `${who} · ${title} 수락됨${r.message ? ` (${r.message})` : ''}` : `${who} · ${title} 거부: ${r.message ?? '사유 없음'}`, r.ok ? 'ok' : 'fail');
     render();
     return r.ok;
   }
@@ -152,9 +161,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
           return;
         }
       }
+      const list = targets();
+      if (current.targetKey !== targetKey() || !list.length) { cancel(); return; } // 확인하는 사이 대상이 바뀌었으면 보내지 않는다
       cancel();
-      const [who, ...rest] = current.title.split(' · ');
-      void send(who, rest.join(' · '), () => current.run(value)).then((ok) => { if (ok) current.after?.(value); });
+      void send(list, current.title.split(' · ').slice(1).join(' · '), () => current.run(value)).then((ok) => { if (ok) current.after?.(value); });
     });
     yes.focus();
   }
@@ -165,17 +175,17 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     if (ctx.store.state.pickingGoto) ctx.store.update((s) => { s.pickingGoto = false; });
   }
 
-  scopeOne.addEventListener('click', () => { cancel(); ctx.store.update((s) => { s.groupAll = false; }); });
-  scopeAll.addEventListener('click', () => { cancel(); ctx.store.update((s) => { s.groupAll = true; }); });
+  scopeOne.addEventListener('click', () => { cancel(); const id = ctx.store.state.selectedSysId; if (id !== null) ctx.session.select(id); });
+  scopeAll.addEventListener('click', () => { cancel(); ctx.session.selectGroup(null); });
 
   // 안전 쪽 명령: 확인 없이 바로
   hold.addEventListener('click', () => {
     const list = targets().filter(inAir);
-    if (list.length) void send(targetLabel(list), '일시 정지', () => sendEach(list, () => ({ type: 'HOLD' })));
+    if (list.length) void send(list, '일시 정지', () => sendEach(list, () => ({ type: 'HOLD' })));
   });
   rtl.addEventListener('click', () => {
     const list = targets().filter((v) => inAir(v) && v.frame?.mode !== 'RTL');
-    if (list.length) void send(targetLabel(list), '복귀', () => sendEach(list, () => ({ type: 'RTL' })));
+    if (list.length) void send(list, '복귀', () => sendEach(list, () => ({ type: 'RTL' })));
   });
 
   land.addEventListener('click', () => {
@@ -240,10 +250,23 @@ export function createCommandPanel(ctx: PanelContext): Panel {
 
   // ----- 단축키: 숫자 = 기체 선택, 0 = 전체, Space = 일시 정지, Esc = 확인 취소 -----
   // 글자 키는 수동 조종(WASD 등)이 쓰므로 쓰지 않는다. 입력 칸에 글을 쓰는 중에는 동작하지 않는다
+  // Space 는 초점이 어느 단추에 가 있든 「일시 정지」다. 단추에 초점이 남아 있어 그 단추가 눌리면, 멈추려다 다른 명령을 보내게 된다.
+  // (날고 있지 않아 정지할 것이 없을 때만 보통처럼 초점이 있는 단추를 누른다)
+  let spaceTaken = false;
+  window.addEventListener('keydown', (e) => {
+    if (e.code !== 'Space' || e.ctrlKey || e.altKey || e.metaKey || isTyping(e.target)) return;
+    if (e.repeat) { if (spaceTaken) e.preventDefault(); return; }
+    spaceTaken = !hold.disabled;
+    if (!spaceTaken) return;
+    e.preventDefault();
+    hold.click();
+  }, true);
+  window.addEventListener('keyup', (e) => {
+    if (e.code === 'Space' && spaceTaken) { spaceTaken = false; e.preventDefault(); } // 단추는 키를 뗄 때 눌린다
+  }, true);
   window.addEventListener('keydown', (e) => {
     if (e.ctrlKey || e.altKey || e.metaKey || e.repeat) return;
-    const t = e.target as HTMLElement | null;
-    if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return;
+    if (isTyping(e.target)) return;
     if (e.key === 'Escape') {
       if (pending) cancel();
       else if (!ctx.store.state.pickingGoto && !ctx.store.state.pickingPoint && !ctx.store.state.pickingRecon && !manualActive()) closeTopWindow();
@@ -259,12 +282,6 @@ export function createCommandPanel(ctx: PanelContext): Panel {
         return;
       }
     }
-    if (e.code === 'Space') {
-      if (t && t.tagName === 'BUTTON') return; // 버튼에 초점이 있으면 그 버튼을 누르는 키다
-      e.preventDefault();
-      if (!hold.disabled) hold.click();
-      return;
-    }
     if (/^[0-9]$/.test(e.key)) {
       const ids = Object.keys(ctx.store.state.vehicles).map(Number).sort((a, b) => a - b);
       if (e.key === '0') {
@@ -273,7 +290,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
       }
       const id = ids[Number(e.key) - 1];
       if (id === undefined) return;
-      if (ctx.store.state.groupAll) scopeOne.click();
+      cancel();
       ctx.session.select(id);
     }
   });
@@ -288,15 +305,14 @@ export function createCommandPanel(ctx: PanelContext): Panel {
       showResult('이륙 지점을 몰라 가는 길의 지형·건물을 점검할 수 없음. 이동 명령을 보내지 않음', 'fail');
       return;
     }
-    // 공역: 가는 길이 지오펜스 밖이거나 금지 구역을 지나면 보내지 않는다
-    const cruise = Math.max(5, f.altRelM);
-    const air = checkPath(sampleLeg(f, cruise, point, cruise, '가는 길'), home, ctx.store.state.airspace);
-    if (air.problems.length) {
-      showResult(`${air.problems[0]}. 이동 명령을 보내지 않음`, 'fail');
-      return;
-    }
+    const sysId = entry.info.sysId;
+    const sample = ctx.session.samplerFor(sysId);
+    /** 공역: 가는 길이 그 높이에서 지오펜스 밖이거나 금지 구역을 지나면 그 사유 */
+    const airProblem = (altRelM: number): string | null =>
+      checkPath(sampleLeg(entry.frame ?? f, altRelM, point, altRelM, '가는 길'), home, ctx.store.state.airspace).problems[0] ?? null;
+    const readFrom: GeoPoint = { latDeg: f.latDeg, lonDeg: f.lonDeg };
     showResult('가는 길의 지형·건물 높이를 읽는 중…', 'wait');
-    void requiredAltForLeg(f, point, home, ctx.session.sampleGround).then((required) => {
+    void requiredAltForLeg(readFrom, point, home, sample).then((required) => {
       if (ctx.store.selected !== entry) return;
       if (required === null) {
         showResult('가는 길의 지형·건물 높이를 읽지 못함. 이동 명령을 보내지 않음', 'fail');
@@ -309,17 +325,34 @@ export function createCommandPanel(ctx: PanelContext): Panel {
         showResult(`가는 길을 넘으려면 ${min} m 가 필요한데 지오펜스 높이 상한은 ${fence.maxAltM} m. 이동 명령을 보내지 않음`, 'fail');
         return;
       }
-      const current = Math.round(f.altRelM);
+      const current = Math.round((entry.frame ?? f).altRelM);
       const raise = min > current;
+      const first = airProblem(Math.max(min, current));
+      if (first) {
+        showResult(`${first}. 이동 명령을 보내지 않음`, 'fail');
+        return;
+      }
+      const zones = new Map(sampleLeg(readFrom, min, point, min, '').flatMap((s) => nationalBlocking(s.point, ctx.store.state.national ?? [])).map((z) => [z.id, z]));
+      const legal = [...zones.values()].map((z) => ` · ${NATIONAL_LABEL[z.kind]} ${z.name} 안을 지남, 비행 승인 필요`).join('') + (nationalUnknown([readFrom, point], ctx.store.state.nationalCells) ? ' · 국가 공역은 확인하지 못함' : '');
       ask({
         targetKey: targetKey(),
         title: `${vehicleName(entry.info.sysId)} · 고른 지점으로 이동`,
         note: raise
-          ? `가는 길에 높은 지형·건물이 있음. 여유 15 m 를 지키려면 ${min} m 이상 필요 (지금 ${current} m). 먼저 올라간 뒤 이동합니다.`
-          : `가는 길의 지형·건물 점검 통과 (최소 ${min} m 필요).`,
-        run: (v) => ctx.session.goto(entry.info.sysId, point, v),
+          ? `가는 길에 높은 지형·건물이 있음. 여유 15 m 를 지키려면 ${min} m 이상 필요 (지금 ${current} m). 먼저 올라간 뒤 이동합니다.${legal}`
+          : `가는 길의 지형·건물 점검 통과 (최소 ${min} m 필요).${legal}`,
+        run: async (v) => {
+          // 넣은 높이에서 공역을 다시 보고, 확인하는 사이 기체가 움직였으면 지금 자리에서 가는 길도 다시 잰다
+          const bad = airProblem(v);
+          if (bad) return { ok: false, message: bad };
+          const at = entry.frame;
+          if (at && distanceM(at, readFrom) > 10) {
+            const again = await requiredAltForLeg(at, point, home, sample);
+            if (again === null || again > v) return { ok: false, message: again === null ? '가는 길의 높이를 다시 읽지 못함' : `기체가 움직여 가는 길이 바뀜. 지금은 ${again} m 이상 필요` };
+          }
+          return ctx.session.goto(sysId, point, v);
+        },
         after: (v) => emit(ctx.bus, 'goto-target', { ...point, altMslM: home.altMslM + entry.datumOffsetM + v }),
-      }, { label: '높이 (m, 이륙 지점 기준)', value: Math.max(min, current), min, max: Math.max(120, min + 30) });
+      }, { label: '높이 (m, 이륙 지점 기준)', value: Math.min(Math.max(min, current), fence.enabled ? fence.maxAltM : Infinity), min, max: fence.enabled ? fence.maxAltM : Math.max(120, min + 30, current) });
     });
   });
 
@@ -327,7 +360,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     const state = ctx.store.state;
     const count = Object.keys(state.vehicles).length;
     const all = state.groupAll && count > 1;
-    if (state.groupAll && count <= 1) state.groupAll = false;
+    if (state.groupAll && count <= 1) { state.groupAll = false; state.groupIds = null; }
     scope.style.display = count > 1 ? '' : 'none';
     scopeOne.classList.toggle('active', !all);
     scopeAll.classList.toggle('active', all);
@@ -347,17 +380,19 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     const lost = list.filter((v) => v.link === 'lost').length;
     setText(target, `대상 ${targetLabel(list)}${lost ? ` · ${all ? `${lost}대 ` : ''}연결 끊김` : ''}`);
     target.classList.toggle('warn', lost > 0);
-    const off = busy || serverDown;
+    // 멈춤·복귀·착륙과 새 이동은 앞선 명령의 응답을 기다리는 중에도 낼 수 있어야 한다 (올라간 뒤 이동하는 동안이 수십 초다)
+    const off = serverDown;
+    const busy = off || list.some((v) => (waiting.get(v.info.sysId) ?? 0) > 0);
     const flying = list.filter(inAir);
     hold.disabled = off || !flying.length;
     rtl.disabled = off || !flying.some((v) => v.frame?.mode !== 'RTL');
     land.disabled = off || !flying.some((v) => v.frame?.mode !== 'LAND');
-    takeoff.disabled = off || flying.length === list.length;
-    start.disabled = off || !list.some((v) => v.mission?.items.length && v.frame?.mode !== 'AUTO');
+    takeoff.disabled = busy || flying.length === list.length;
+    start.disabled = busy || !list.some((v) => v.mission?.items.length && v.frame?.mode !== 'AUTO');
     setText(start, flying.length ? '임무 재개' : '임무 시작');
     goto.disabled = off || all || !flying.length;
     goto.classList.toggle('active', state.pickingGoto);
-    disarm.disabled = off || !list.some((v) => v.frame?.armed && !inAir(v));
+    disarm.disabled = busy || !list.some((v) => v.frame?.armed && !inAir(v));
     mission.disabled = serverDown;
     if (pending && pending.targetKey !== targetKey()) cancel(); // 대상이 바뀌면 확인을 닫는다
   }

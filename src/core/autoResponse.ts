@@ -31,7 +31,6 @@ export interface AutoConfig {
 export const DEFAULT_AUTO_CONFIG: AutoConfig = {
   enabled: false,
   delayS: 10,
-  // 배터리는 기체의 페일세이프가 맡는 것이 기본이라 꺼 둔다 (착륙 지점을 GCS 가 고를 수 없다)
   // 배터리는 기본으로 켠다: 낮으면 자동 복귀, 위험하면 자동 착륙. 다른 자동 대응을 꺼 두어도 배터리만은 따로 동작한다
   kinds: { fence: true, zone: true, terrain: true, separation: true, battery: true },
 };
@@ -54,11 +53,13 @@ export interface AutoPending {
 
 export interface AutoState {
   pending: Record<string, AutoPending>;
-  /** 이미 실행했거나 운용자가 취소한 경고 (경고가 풀릴 때까지 다시 세지 않는다) */
+  /** 이미 실행했거나 운용자가 취소한 「경고 + 할 일」 (경고가 풀릴 때까지 다시 세지 않는다). 배터리가 낮음 → 위험으로 커지면 할 일이 복귀 → 착륙으로 바뀌므로 따로 센다 */
   handled: string[];
 }
 
 export const EMPTY_AUTO_STATE: AutoState = { pending: {}, handled: [] };
+
+const handledKey = (alertId: string, command: VehicleCommand): string => `${alertId}|${command.type}`;
 
 export function autoKindOf(alertId: string): AutoKind | null {
   if (alertId.startsWith('sep:') || alertId.startsWith('traffic:')) return 'separation';
@@ -98,7 +99,7 @@ export function stepAuto(
   returning: ReadonlySet<number> = new Set(),
 ): { state: AutoState; fire: AutoPending[]; armed: AutoPending[] } {
   const live = new Map(alerts.filter((a) => a.active).map((a) => [a.id, a]));
-  const handled = state.handled.filter((id) => live.has(id));
+  const handled = state.handled.filter((key) => live.has(key.slice(0, key.lastIndexOf('|'))));
   const pending: Record<string, AutoPending> = {};
   const fire: AutoPending[] = [];
   const armed: AutoPending[] = [];
@@ -106,7 +107,7 @@ export function stepAuto(
   for (const alert of live.values()) {
     if (!alert.command || alert.sysId === null) continue;
     const kind = autoKindOf(alert.id);
-    if (!kind || !config.kinds[kind] || handled.includes(alert.id) || blocked.has(alert.sysId)) continue;
+    if (!kind || !config.kinds[kind] || handled.includes(handledKey(alert.id, alert.command.command)) || blocked.has(alert.sysId)) continue;
     // 배터리: 경고 단계(지금 복귀 권장)부터, 전체 자동 대응이 꺼져 있어도 동작한다. 나머지는 비상 단계이고 자동 대응이 켜져 있을 때만
     // 충돌(지면 근접 · 기체 간 근접)도 비상 단계면 전체 자동 대응이 꺼져 있어도 동작한다: 사람이 볼 때까지 기다릴 수 없다
     const always = kind === 'battery' || ((kind === 'terrain' || kind === 'separation') && alert.level === 'emergency');
@@ -115,7 +116,8 @@ export function stepAuto(
     // 복귀 중이라도 앞에 장애물이 있거나 다른 기체와 부딪힐 것 같으면 피한다 (피한 뒤 복귀를 이어서 한다)
     const keepsReturn = alert.id.endsWith(':terrain-ahead') || alert.id.startsWith('sep:');
     if (alert.command.command.type === 'HOLD' && returning.has(alert.sysId) && !keepsReturn) continue;
-    const before = state.pending[alert.id];
+    const same = state.pending[alert.id];
+    const before = same?.command.type === alert.command.command.type ? same : undefined;
     const item: AutoPending = {
       alertId: alert.id,
       sysId: alert.sysId,
@@ -128,7 +130,7 @@ export function stepAuto(
     if (!before) armed.push(item);
     if (nowMs >= item.dueMs) {
       fire.push(item);
-      handled.push(alert.id);
+      handled.push(handledKey(alert.id, item.command));
     } else {
       pending[alert.id] = item;
     }
@@ -138,7 +140,9 @@ export function stepAuto(
 
 /** 운용자가 취소했거나 직접 조치했다: 이 경고에는 더 자동으로 보내지 않는다 */
 export function cancelAuto(state: AutoState, alertId: string): AutoState {
+  const item = state.pending[alertId];
+  if (!item) return state;
   const pending = { ...state.pending };
   delete pending[alertId];
-  return { pending, handled: state.handled.includes(alertId) ? state.handled : [...state.handled, alertId] };
+  return { pending, handled: [...state.handled, handledKey(alertId, item.command)] };
 }

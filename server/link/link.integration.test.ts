@@ -46,7 +46,7 @@ describe('링크 ↔ 시뮬레이션 기체 (실제 UDP·MAVLink)', () => {
   });
 
   it('시동 안 건 채 임무 시작은 못 하고, 지원하지 않는 모드는 사유와 함께 거부된다', async () => {
-    const r = await link.command(1, { type: 'SET_MODE', mode: 'BRAKE' });
+    const r = await link.command(1, { type: 'SET_MODE', mode: 'SPORT' });
     expect(r.ok).toBe(false);
     expect(r.message).toContain('모드 변경');
   });
@@ -95,7 +95,7 @@ describe('링크 ↔ 시뮬레이션 기체 (실제 UDP·MAVLink)', () => {
     expect(await link.command(1, { type: 'GOTO', ...target, altRelM: 15 })).toEqual({ ok: true });
     expect(await until(() => last!.mode === 'GUIDED', 3000)).toBe(true);
     expect(await link.command(1, { type: 'HOLD' })).toEqual({ ok: true });
-    expect(await until(() => last!.mode === 'LOITER' && last!.groundSpeedMs < 0.5, 8000)).toBe(true);
+    expect(await until(() => last!.mode === 'BRAKE' && last!.groundSpeedMs < 0.5, 8000)).toBe(true);
   }, 15000);
 
   it('무선 두절: 프레임이 멈추고, 기체는 GCS 페일세이프로 스스로 RTL 한다', async () => {

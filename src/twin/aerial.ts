@@ -5,21 +5,12 @@
  * 한 번 실패했다고 다른 회사 영상을 끼우면 색이 다른 조각이 지도에 불쑥불쑥 튀어나온다. 못 받으면 없다고 답해 윗단계 사진이 그대로 보이게 한다.
  * 키가 아예 없을 때만 Esri World Imagery.
  */
-import { readFileSync } from 'node:fs';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { saveLater } from './cacheFile';
+import { vworldKey } from './vworldKey';
 
 export const AERIAL_MAX_ZOOM = 19;
-
-function vworldKey(): string {
-  if (process.env.VWORLD_KEY) return process.env.VWORLD_KEY.trim();
-  try {
-    const m = /^VWORLD_KEY=(.+)$/m.exec(readFileSync(join(process.cwd(), '.env'), 'utf8'));
-    return m ? m[1].trim() : '';
-  } catch {
-    return '';
-  }
-}
 
 export interface AerialImage {
   type: string;
@@ -38,7 +29,7 @@ async function slot<T>(job: () => Promise<T>): Promise<T> {
 }
 
 async function fetchImage(url: string): Promise<AerialImage | null> {
-  const r = await fetch(url, { headers: { Referer: 'http://localhost/' } });
+  const r = await fetch(url, { headers: { Referer: 'http://localhost/' }, signal: AbortSignal.timeout(20_000) }); // 답이 없는 요청이 자리 8개를 차지한 채 남지 않게
   const type = (r.headers.get('content-type') ?? '').split(';')[0];
   if (!r.ok || !type.startsWith('image/')) return null; // 키 오류는 XML 로 온다
   return { type, body: new Uint8Array(await r.arrayBuffer()) };
@@ -59,7 +50,7 @@ export function aerialTile(z: number, x: number, y: number): Promise<AerialImage
         for (let attempt = 0; attempt < 3; attempt += 1) {
           const v = await slot(() => fetchImage(`https://api.vworld.kr/req/wmts/1.0.0/${k}/Satellite/${z}/${y}/${x}.jpeg`).catch(() => null));
           if (v) {
-            void mkdir(join(DISK, String(z), String(x)), { recursive: true }).then(() => writeFile(file, v.body)).catch(() => undefined);
+            saveLater(file, v.body);
             return v;
           }
           await new Promise((r) => setTimeout(r, 400 * (attempt + 1)));

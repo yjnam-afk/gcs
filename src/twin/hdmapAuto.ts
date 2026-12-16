@@ -6,7 +6,7 @@
  * 원본 ZIP(수백 MB~수 GB)을 통째로 받지 않는다. 요청은 한 번에 하나씩, 사이를 띄워 보낸다 (지형 서버에 부담을 주지 않게).
  * 한 번 확인한 영역·목차·받은 구간은 TWIN_DATA_DIR/hdmap_auto.json 에 남겨 다시 묻지 않는다.
  */
-import { existsSync, mkdirSync, readdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { inflateRawSync } from 'node:zlib';
 import { tileBounds } from './geo';
@@ -16,6 +16,9 @@ const DATA_DIR = process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data';
 const GATEWAY = (process.env.TWIN_GATEWAY_URL ?? 'http://10.0.120.204').replace(/\/$/, '');
 const OFF = process.env.TWIN_HDMAP_AUTO === '0';
 const STATE_FILE = join(DATA_DIR, 'hdmap_auto.json');
+/** 바닥 그림과 지형·건물 조각의 저장 자리. 그리는 규칙이 바뀌면 번호를 올린다 */
+export const PAINT_DIR = join(DATA_DIR, 'cache', 'paint13');
+export const GLB_DIR = join(DATA_DIR, 'cache', 'v5');
 const CELL = 0.04; // 한 번에 묻는 영역 (약 3.5 × 4.4 km)
 const GAP_MS = 150;
 const LAYERS = /\/(A1_NODE|A2_LINK|A3_DRIVEWAYSECTION|A4_SUBSIDIARYSECTION|B2_SURFACELINEMARK|B3_SURFACEMARK|C3_VEHICLEPROTECTIONSAFETY|C4_SPEEDBUMP)\.(shp|dbf)$/;
@@ -135,9 +138,26 @@ let lastError = '';
 let fetchedSections = 0;
 const pending: Box[] = [];
 
+/** 자동 받기를 맡지 않은 프로세스: 맡은 프로세스가 적어 둔 기록을 따라 읽는다 (새 구간이 들어오면 목록도 다시 훑는다) */
+let seenMtime = 0;
+let seenAt = 0;
+function follow(): void {
+  if (Date.now() - seenAt < 5000) return;
+  seenAt = Date.now();
+  const m = statSync(STATE_FILE, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+  if (m === seenMtime) return;
+  if (seenMtime) reloadHdmap();
+  seenMtime = m;
+  state = null;
+}
+
+/** 새 자료가 들어와 바닥 그림을 지운 횟수. 그리는 사이에 늘었으면 그 그림에는 새 차선이 빠져 있다 */
+let dropped = 0;
+export const paintEpoch = (): number => dropped;
+
 /** 그 영역의 실측 자료 확인이 끝났는가 (끝나기 전에 만든 바닥 그림은 오래 두지 않는다) */
 export function hdmapSettled(west: number, south: number, east: number, north: number): boolean {
-  if (OFF) return true;
+  if (OFF) follow();
   const s = load();
   for (let i = Math.floor(west / CELL); i <= Math.floor(east / CELL); i += 1) for (let j = Math.floor(south / CELL); j <= Math.floor(north / CELL); j += 1) if (!s.cells[cellKey(i, j)]) return false;
   return true;
@@ -192,6 +212,17 @@ async function work(): Promise<void> {
   running = false;
 }
 
+/** 구간의 범위 (노드 파일 머리말). 파일에 범위가 없으면 null, 통신 실패는 던진다 */
+async function measure(url: string, en: Entry): Promise<Box | null> {
+  const shp = await extract(url, en);
+  if (shp.length < 100) return null;
+  const [w, so] = utm52ToLonLat(shp.readDoubleLE(36), shp.readDoubleLE(44));
+  const [e, n] = utm52ToLonLat(shp.readDoubleLE(52), shp.readDoubleLE(60));
+  return Number.isFinite(w) && Number.isFinite(n) && e >= w ? [w, so, e, n] : null;
+}
+/** 받아 보았지만 범위가 없는 구간 (이번 실행 동안 다시 받지 않는다) */
+const unmeasurable = new Set<string>();
+
 /** 한 칸: 겹치는 원본을 묻고, 겹치는 구간 가운데 없는 것을 받는다. 새로 받은 구간 수 */
 async function cell(box: Box): Promise<number> {
   await sleep(GAP_MS);
@@ -212,23 +243,22 @@ async function cell(box: Box): Promise<number> {
       known = { name: src.name, sections: {} };
       for (const en of entries) {
         if (!en.name.endsWith('/A1_NODE.shp')) continue;
-        let bb: Box | null = null;
-        try {
-          const shp = await extract(url, en);
-          if (shp.length >= 100) {
-            const [w, so] = utm52ToLonLat(shp.readDoubleLE(36), shp.readDoubleLE(44));
-            const [e, n] = utm52ToLonLat(shp.readDoubleLE(52), shp.readDoubleLE(60));
-            if (Number.isFinite(w) && Number.isFinite(n) && e >= w) bb = [w, so, e, n];
-          }
-        } catch { /* 범위를 모르는 구간으로 둔다 */ }
-        known.sections[sectionOf(en.name)] = bb;
+        // 통신이 끊겨 못 잰 구간은 범위를 모르는 채(null)로 두고, 아래에서 다시 잰다
+        known.sections[sectionOf(en.name)] = await measure(url, en).catch(() => null);
       }
       s.archives[src.id] = known;
       save();
       console.log(`[twin] 정밀도로지도 원본 목차 읽음: ${src.name} (${Object.keys(known.sections).length}개 구간)`);
     }
     const have = localFiles();
-    for (const [section, bb] of Object.entries(known.sections)) {
+    for (const [section, saved] of Object.entries(known.sections)) {
+      let bb = saved;
+      if (!bb && !unmeasurable.has(`${src.id}/${section}`)) {
+        entries ??= await directory(url);
+        const en = entries.find((x) => x.name.endsWith('/A1_NODE.shp') && sectionOf(x.name) === section);
+        bb = en ? await measure(url, en) : null; // 통신 실패는 던진다: 이 칸을 '확인 끝'으로 적지 않고 다음에 다시 본다
+        if (bb) { known.sections[section] = bb; save(); } else unmeasurable.add(`${src.id}/${section}`);
+      }
       if (!bb || bb[2] < box[0] - M || bb[0] > box[2] + M || bb[3] < box[1] - M || bb[1] > box[3] + M) continue;
       if ([...have].some((f) => f.endsWith(`${lastPart(section)}__${CRS_DIR}__A2_LINK.shp`))) continue;
       entries ??= await directory(url);
@@ -245,14 +275,17 @@ async function cell(box: Box): Promise<number> {
 
 /** 새 자료가 들어온 칸의 웹 바닥 그림을 지운다 (다음 요청 때 차선이 들어간 그림으로 다시 만든다) */
 function dropPaint(box: Box): void {
-  const dir = join(DATA_DIR, 'cache', 'paint12');
-  let files: string[] = [];
-  try { files = readdirSync(dir); } catch { return; }
-  for (const f of files) {
-    const m = /^(\d+)_(\d+)_(\d+)\.png$/.exec(f);
-    if (!m) continue;
-    const b = tileBounds(Number(m[1]), Number(m[2]), Number(m[3]));
-    if (b.east < box[0] - 0.01 || b.west > box[2] + 0.01 || b.north < box[1] - 0.01 || b.south > box[3] + 0.01) continue;
-    try { unlinkSync(join(dir, f)); } catch { /* 이미 없음 */ }
+  dropped += 1;
+  // 웹 지도 바닥 그림과, 같은 그림을 입힌 지형 조각 (Unity)
+  for (const [dir, name] of [[PAINT_DIR, /^(\d+)_(\d+)_(\d+)\.png$/], [GLB_DIR, /^t_(\d+)_(\d+)_(\d+)\.glb$/]] as const) {
+    let files: string[] = [];
+    try { files = readdirSync(dir); } catch { continue; }
+    for (const f of files) {
+      const m = name.exec(f);
+      if (!m) continue;
+      const b = tileBounds(Number(m[1]), Number(m[2]), Number(m[3]));
+      if (b.east < box[0] - 0.01 || b.west > box[2] + 0.01 || b.north < box[1] - 0.01 || b.south > box[3] + 0.01) continue;
+      try { unlinkSync(join(dir, f)); } catch { /* 이미 없음 */ }
+    }
   }
 }

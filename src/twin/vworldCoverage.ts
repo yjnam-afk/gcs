@@ -26,13 +26,10 @@ async function getJson(url: string): Promise<{ root: Tile } | null> {
   if (saved) {
     try { return JSON.parse(saved.replace(/^\uFEFF/, '')) as { root: Tile }; } catch { /* 깨진 파일: 아래에서 새로 받는다 */ }
   }
-  try {
-    const r = await fetch(url.replace(/\$/g, '%24'), { signal: AbortSignal.timeout(30_000) });
-    if (!r.ok) return null;
-    return JSON.parse((await r.text()).replace(/^﻿/, '')) as { root: Tile };
-  } catch {
-    return null;
-  }
+  const r = await fetch(url.replace(/\$/g, '%24'), { signal: AbortSignal.timeout(30_000) });
+  if (r.status === 404) return null; // 원본에 없는 목록
+  if (!r.ok) throw new Error(`건물 목록 응답 ${r.status}`);
+  return JSON.parse((await r.text()).replace(/^\uFEFF/, '')) as { root: Tile };
 }
 
 const hits = (region: number[] | undefined, q: Box): boolean =>
@@ -79,7 +76,7 @@ export function covered(c: Coverage, lon: number, lat: number, bounds: Box): boo
 
 const cache = new Map<string, Promise<Coverage>>();
 
-/** 이 범위(도) 안의 브이월드 건물 상자들 */
+/** 이 범위(도) 안의 브이월드 건물 상자들. 목록을 다 받지 못하면 던진다 (같은 건물이 두 겹으로 서지 않게) */
 export function vworldBoxes(q: Box): Promise<Coverage> {
   const key = q.map((v) => v.toFixed(4)).join(',');
   let hit = cache.get(key);
@@ -91,7 +88,9 @@ export function vworldBoxes(q: Box): Promise<Coverage> {
       const isSmall = (b: Box): boolean => (b[2] - b[0]) * 88_000 < 200 && (b[3] - b[1]) * 111_000 < 200;
       return { small: out.filter((f) => isSmall(f.box)).map((f) => f.box), large: out.filter((f) => f.whole && !isSmall(f.box)).map((f) => f.box) };
     })();
+    hit.catch(() => cache.delete(key));
     cache.set(key, hit);
+    if (cache.size > 400) cache.delete(cache.keys().next().value as string);
   }
   return hit;
 }

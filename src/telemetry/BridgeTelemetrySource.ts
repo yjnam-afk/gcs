@@ -1,6 +1,9 @@
 import type { CommandResult, LinkEvent, Mission, SimInjection, VehicleCommand, ParamResult } from '../core/types';
 import type { SpatialStatus, ViewshedRequest, TelemetrySource, Unsubscribe } from './TelemetrySource';
 
+/** 느린 무선에서 오래 걸리는 일: 설정값 전체(천 개쯤)와 긴 임무 */
+const SLOW_MS = 180_000;
+
 /** 링크 서버(/link/*)에 붙는 구현체. 수신은 SSE, 송신은 POST */
 export class BridgeTelemetrySource implements TelemetrySource {
   private readonly baseUrl: string;
@@ -17,6 +20,18 @@ export class BridgeTelemetrySource implements TelemetrySource {
 
   connect(): void {
     if (this.stream) return;
+    this.open();
+    // 서버는 1초마다 ping 을 보낸다. 3초 넘게 조용하면 끊긴 것으로 보고, 5초가 넘으면 새로 붙는다
+    // (컴퓨터가 잠들었다 깨거나 망이 바뀌면 죽은 연결이 그대로 남아 EventSource 가 스스로 알아채지 못한다)
+    this.watchdog = window.setInterval(() => {
+      const silentMs = performance.now() - this.lastMessageAt;
+      if (this.state === 'ok' && silentMs > 3000) this.setState('lost');
+      if (silentMs > 5000) { this.stream?.close(); this.open(); }
+    }, 500);
+  }
+
+  private open(): void {
+    this.lastMessageAt = performance.now();
     const stream = new EventSource(`${this.baseUrl}/link/events`);
     this.stream = stream;
     stream.onmessage = (message) => {
@@ -26,10 +41,6 @@ export class BridgeTelemetrySource implements TelemetrySource {
       for (const listener of this.eventListeners) listener(event);
     };
     stream.onerror = () => this.setState('lost'); // EventSource 가 알아서 다시 붙는다
-    // 서버는 1초마다 ping 을 보낸다. 3초 넘게 조용하면 끊긴 것으로 본다
-    this.watchdog = window.setInterval(() => {
-      if (this.state === 'ok' && performance.now() - this.lastMessageAt > 3000) this.setState('lost');
-    }, 500);
   }
 
   disconnect(): void {
@@ -53,7 +64,7 @@ export class BridgeTelemetrySource implements TelemetrySource {
   }
 
   uploadMission(sysId: number, mission: Mission): Promise<CommandResult> {
-    return this.post('/link/mission', { sysId, mission });
+    return this.post('/link/mission', { sysId, mission }, SLOW_MS);
   }
 
   injectSim(sysId: number, injection: SimInjection): Promise<CommandResult> {
@@ -65,11 +76,11 @@ export class BridgeTelemetrySource implements TelemetrySource {
   }
 
   getParamsMany(sysIds: number[], names: string[]): Promise<CommandResult & { vehicles?: Record<number, ParamResult> }> {
-    return this.post('/link/params/many', { sysIds, names });
+    return this.post('/link/params/many', { sysIds, names }, SLOW_MS);
   }
 
   listParams(sysId: number): Promise<ParamResult & { count?: number; missing?: number }> {
-    return this.post('/link/params/all', { sysId });
+    return this.post('/link/params/all', { sysId }, SLOW_MS);
   }
 
   setParam(sysId: number, name: string, value: number): Promise<ParamResult> {
@@ -95,13 +106,13 @@ export class BridgeTelemetrySource implements TelemetrySource {
     for (const listener of this.connectionListeners) listener(state);
   }
 
-  private async post(path: string, body: unknown): Promise<ParamResult> {
+  private async post(path: string, body: unknown, timeoutMs = 30_000): Promise<ParamResult> {
     try {
       const response = await fetch(`${this.baseUrl}${path}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
-        signal: AbortSignal.timeout(30_000),
+        signal: AbortSignal.timeout(timeoutMs),
       });
       return (await response.json()) as ParamResult;
     } catch {

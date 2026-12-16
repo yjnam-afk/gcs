@@ -356,14 +356,6 @@ details.mission-kind[open] > summary { margin-bottom: 4px; color: #dfe8f5; }
 .safety-profile-name span { font-weight: 500; color: var(--muted); margin-left: 6px; font-size: 11.5px; }
 .safety-profile-grid { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 12px; color: var(--muted); }
 .safety-checks { display: flex; flex-direction: column; gap: 3px; }
-.safety-check { display: grid; grid-template-columns: 18px 96px 1fr; gap: 6px; font-size: 12px; align-items: baseline; }
-.safety-mark { font-weight: 800; text-align: center; }
-.safety-check.ok .safety-mark { color: #5ee08a; }
-.safety-check.warn .safety-mark { color: #ffb020; }
-.safety-check.fail .safety-mark { color: #ff4d5e; }
-.safety-check-label { color: var(--text); font-weight: 600; }
-.safety-check-detail { color: var(--muted); }
-.safety-check.fail .safety-check-detail { color: #ff8a94; }
 .safety-status { font-size: 12px; color: var(--muted); }
 .safety-status.ok { color: #5ee08a; }
 .safety-status.fail { color: #ff8a94; }
@@ -524,6 +516,9 @@ details.mission-kind[open] > summary { margin-bottom: 4px; color: #dfe8f5; }
   background: rgba(16, 21, 30, 0.9); border: 1px solid rgba(255, 255, 255, 0.16); color: #c9d4e2; font-size: 12.5px; font-weight: 600; pointer-events: none; white-space: nowrap; }
 .map-loading.visible { display: block; }
 .slot-pip .map-loading, .compact .map-loading { display: none; }
+/* 건물을 다 받지 못했다는 알림 (빈 땅인지 못 받은 것인지 가려 준다) */
+.map-missing { position: fixed; left: 50%; top: 58px; transform: translateX(-50%); z-index: 6; padding: 5px 12px; border-radius: 999px;
+  background: rgba(60, 40, 8, 0.92); border: 1px solid rgba(255, 190, 80, 0.45); color: #ffd79a; font-size: 12px; font-weight: 600; pointer-events: none; white-space: nowrap; }
 
 /* ============ 화면 효과 창 ============ */
 .render-panel { position: fixed; left: 14px; top: 264px; z-index: 42; }
@@ -706,12 +701,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 /* ============ 화면 정리: 자주 쓰는 것만 지도 위에, 한 번 하는 설정은 「설정」 뒤로 ============ */
 .tucked { display: none !important; }
 .settings-opener.active { background: var(--accent); color: #04151c; border-color: var(--accent); }
-.settings-menu { display: none; position: fixed; z-index: 60; width: 264px; padding: 8px; flex-direction: column; gap: 2px; background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 14px;
-  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); }
-.settings-menu.open { display: flex; }
-.settings-group { padding: 8px 10px 3px; color: #8fa0b6; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; }
-.settings-item { display: flex; flex-direction: column; gap: 2px; align-items: flex-start; padding: 8px 10px; border: 0; border-radius: 9px; background: transparent; color: var(--text); text-align: left; cursor: pointer; }
-.settings-item:hover { background: rgba(255, 255, 255, 0.08); }
 .settings-label { font-size: 13px; font-weight: 700; }
 .settings-note { font-size: 11.5px; color: #8fa0b6; }
 /* 지도 왼쪽에는 자주 쓰는 것만 위에서부터 차례로 */
@@ -722,8 +711,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 
 /* ============ 태블릿 · 휴대전화 ============ */
 /* 손가락으로 누르기 좋은 크기 (마우스 없는 기기) */
-@media (pointer: coarse) {
-  .tool-button, .bar-button, .chip, .command, .settings-item, .sim-toggle { min-height: 40px; }
+@media (pointer: coarse) {.tool-button, .bar-button, .chip, .command, .sim-toggle { min-height: 40px; }
 }
 /* 태블릿 세로 · 작은 태블릿: 오른쪽 계기 줄을 좁히고 윗줄에서 덜 급한 칸을 뺀다 */
 @media (max-width: 1100px) {
@@ -762,7 +750,6 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
   .render-body, .setup-body { top: 62px; }
   .setup-body { height: calc(100vh - 74px); }
   .mission-panel { bottom: 8px; }
-  .settings-menu { width: min(264px, calc(100vw - 16px)); }
   .manual-bar { max-width: calc(100vw - 16px); bottom: 62px; }
   .map-readout { display: none; }
 }
@@ -850,7 +837,7 @@ body.emergency-open::after { box-shadow: inset 0 0 0 3px var(--bad); }
 .command.confirm-yes, .command.confirm-yes:hover:not(:disabled) { background: var(--accent); }
 .confirm-note { color: #c9ccd2; background: #1a1c20; border-color: var(--stroke); border-radius: 7px; }
 .command-result { border-radius: 7px; background: #1a1c20; }
-.settings-menu, .map-menu { border-radius: 9px; }
+.map-menu { border-radius: 9px; }
 .map-curtain-title { letter-spacing: 0; }
 input { border-radius: 6px; }
 @media (max-width: 1100px) { .layout.has-right { grid-template-columns: 1fr 288px; } }
@@ -1002,7 +989,6 @@ details.mission-more .mission-grid2 { display: flex; flex-wrap: wrap; gap: 6px; 
   .dock-modebtn.armed { color: var(--ok); }
   .dock-modebtn:hover, .dock-stat.tap:hover { background: #2a2d33; }
   .dock-stat.tap { cursor: pointer; }
-  .dock.lost .dock-stats { opacity: 0.35; }
   .dock-pop { display: none; position: absolute; bottom: 62px; transform: translateX(-50%); background: var(--glass-strong); border: 1px solid var(--stroke-strong); border-radius: 12px; padding: 6px; gap: 4px; }
   .dock-pop.open { display: flex; }
   .dock-pop.modes { display: none; grid-template-columns: repeat(2, 1fr); width: 210px; }
@@ -1038,8 +1024,7 @@ details.mission-more .mission-grid2 { display: flex; flex-wrap: wrap; gap: 6px; 
   --lg-shadow: 0 10px 36px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.18);
   --lg-ease: cubic-bezier(0.2, 0.9, 0.25, 1.05);
 }
-.dock, .mission-panel, .palette, .dock-pop, .dock-note, .card, .top-bar, .sim-body, .tool-button, .chip, .bar-button, .fleet-grid,
-.settings-menu, .map-menu, .pick-hint, .view-badge, .map-loading, .command-result, .airspace-body, .safety-body, .render-body, .setup-body, .twin-bar,
+.dock, .mission-panel, .palette, .dock-pop, .dock-note, .card, .top-bar, .sim-body, .tool-button, .chip, .bar-button, .fleet-grid, .map-menu, .pick-hint, .view-badge, .map-loading, .command-result, .airspace-body, .safety-body, .render-body, .setup-body, .twin-bar,
 body.lean:not(.detail-open) .message-panel .alert-card, .alert-layer .alert-card {
   background: var(--glass);
   -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur);
@@ -1066,7 +1051,7 @@ body.lean:not(.detail-open) .message-panel .alert-card, .alert-layer .alert-card
 .alert-card { border-radius: 22px; padding: 12px 14px; }
 .alert-command, .alert-ack, .command, .scope { border-radius: 999px; }
 .command-scope { border-radius: 999px; }
-.settings-menu, .map-menu { border-radius: 22px; }
+.map-menu { border-radius: 22px; }
 .palette-row { border-radius: 16px; }
 .slot-pip { border-radius: 26px; box-shadow: var(--lg-shadow), 0 0 0 1px var(--stroke-strong); }
 .pip-swap { border-radius: 999px; }
@@ -1151,7 +1136,6 @@ body.lean:not(.detail-open) .message-panel .alert-card.warning, body.lean:not(.d
   body.lean .docked { display: none !important; }
   body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; }
   body.lean .safety-panel { top: 12px; left: 12px; }
-  .dock-tools { margin-left: 4px; }
   .dock-act { position: relative; }
   .dock-badge { position: absolute; top: 2px; right: 4px; min-width: 16px; height: 16px; padding: 0 4px; border-radius: 8px; font-size: 10.5px; font-weight: 700; line-height: 16px; text-align: center; color: #0b0c0e; }
   .dock-badge:empty { display: none; }
@@ -1206,7 +1190,6 @@ body.outdoor .dock { height: 60px; }
 .safety-param { display: grid; grid-template-columns: minmax(0, 1fr) 150px; }
 .safety-param select, .safety-param input { width: 100%; box-sizing: border-box; height: 30px; }
 /* 설정 메뉴: 이름 | 설명 두 줄 고정 높이 */
-.settings-item { min-height: 48px; justify-content: center; width: 100%; text-align: left; }
 @media (min-width: 761px) { body.lean .airspace-body, body.lean .safety-body { position: fixed; left: 12px; top: 12px; } }
 .airspace-field { grid-template-columns: 54px minmax(0, 1fr) 14px; }
 
@@ -1294,10 +1277,6 @@ body.outdoor .dock { height: 60px; }
 .safety-head.warn { color: #ffb020; }
 .safety-head.fail { color: #ff453a; }
 .safety-checks { gap: 0; }
-.safety-check { grid-template-columns: 22px 118px minmax(0, 1fr); gap: 8px; font-size: 13px; align-items: center; min-height: 32px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
-.safety-check:first-child { border-top: 0; }
-.safety-check-detail { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: rgba(255, 255, 255, 0.6); }
-.safety-check.warn .safety-check-detail, .safety-check.fail .safety-check-detail { white-space: normal; color: #fff; }
 .safety-more > summary { cursor: pointer; font-size: 12.5px; color: rgba(255, 255, 255, 0.6); list-style: none; padding: 4px 0; }
 .safety-more > summary::after { content: ' ›'; }
 .safety-more[open] > summary::after { content: ' ⌄'; }
@@ -1412,3 +1391,93 @@ body.outdoor .dock { height: 60px; }
 .safety-tile span { font-size: 11.5px; color: rgba(255, 255, 255, 0.65); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .palette-label small { margin-left: 8px; font-size: 12px; font-weight: 400; color: rgba(255, 255, 255, 0.6); }
 .palette-note { padding: 10px 14px; font-size: 13px; color: rgba(255, 255, 255, 0.65); }
+
+/* 지도 확대·축소 단추: 오른쪽 아래 둥근 단추 줄 바로 위 */
+.map-zoom { position: absolute; right: 12px; bottom: 64px; z-index: 11; display: flex; flex-direction: column; border-radius: 22px; overflow: hidden; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); }
+.map-zoom-button { width: 44px; height: 42px; border: 0; background: transparent; color: #fff; font-size: 22px; font-weight: 500; line-height: 1; touch-action: none; user-select: none; cursor: pointer; }
+.map-zoom-button + .map-zoom-button { border-top: 1px solid rgba(255, 255, 255, 0.14); }
+.map-zoom-button:hover { background: rgba(255, 255, 255, 0.16); }
+.map-zoom-button:active { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+.compact .map-zoom { display: none; }
+
+/* 고른 기체의 현재 위치: 상태 줄 끝. 위는 동 이름, 아래는 좌표 */
+.dock-where { display: flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px 0 12px; margin-left: 2px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.08); color: #fff; cursor: pointer; white-space: nowrap; text-align: left; }
+.dock-where[hidden] { display: none; }
+.dock-where:hover { background: rgba(255, 255, 255, 0.18); }
+.dock-where svg { width: 16px; height: 16px; opacity: 0.6; flex: none; }
+.dock-where-text { display: flex; flex-direction: column; gap: 2px; line-height: 1.15; }
+.dock-where-name { font-size: 13px; font-weight: 700; }
+.dock-where-name:empty { display: none; }
+.dock-where-at { font-size: 12px; font-variant-numeric: tabular-nums; opacity: 0.85; }
+.dock-status.lost .dock-where { opacity: 0.45; }
+.dock-pop.where.open { display: flex; flex-direction: column; background: rgba(16, 18, 22, 0.9); }
+.dock-where-row { display: flex; align-items: baseline; justify-content: space-between; gap: 22px; padding: 9px 14px; border: 0; border-radius: 14px; background: transparent; color: #fff; cursor: pointer; white-space: nowrap; }
+.dock-where-row span { font-size: 12px; opacity: 0.7; }
+.dock-where-row b { font-size: 14px; font-variant-numeric: tabular-nums; }
+.dock-where-row:hover { background: rgba(255, 255, 255, 0.14); }
+.dock-where-row.on { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+@media (max-width: 1150px) { .dock-where-at { display: none; } .dock-where-name:empty + .dock-where-at { display: inline; } }
+
+/* 드론을 누르면 그 옆에 뜨는 「시킬 일」 */
+.cesium-host.on-drone canvas { cursor: pointer; }
+.drone-menu { position: absolute; left: 0; top: 0; z-index: 29; display: none; padding: 10px; border-radius: 24px; background: rgba(16, 18, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); color: #fff; }
+.drone-menu.open { display: block; }
+.drone-menu.away { visibility: hidden; }
+.drone-menu-title { padding: 2px 8px 8px; font-size: 14px; font-weight: 700; }
+.drone-menu-row { display: flex; gap: 4px; }
+.drone-menu-row[hidden], .drone-act[hidden] { display: none; }
+.drone-menu-row + .drone-menu-row { margin-top: 6px; padding-top: 6px; border-top: 1px solid rgba(255, 255, 255, 0.12); }
+.drone-act { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 5px; min-width: 66px; height: 60px; padding: 0 6px; border: 0; border-radius: 16px; background: transparent; color: #fff; font-size: 12px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.drone-act:hover { background: rgba(255, 255, 255, 0.16); }
+.drone-act:active { transform: scale(0.95); }
+.drone-act.go { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+.drone-act.warn { color: #ffb84d; }
+.drone-act.ok { color: #5ee08a; }
+.drone-act.danger { color: #ff7a86; }
+.send-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 28; pointer-events: none; display: none; }
+.send-line.on { display: block; }
+.send-line line { stroke: #ff6ad5; stroke-width: 3; stroke-dasharray: 9 7; stroke-linecap: round; }
+.send-line circle { fill: rgba(255, 106, 213, 0.35); stroke: #fff; stroke-width: 2; }
+.send-tip { position: absolute; left: 0; top: 0; z-index: 28; display: none; pointer-events: none; padding: 6px 12px; border-radius: 999px; background: rgba(16, 18, 22, 0.9); color: #fff; font-size: 13px; font-weight: 700; white-space: nowrap; }
+.send-tip.on { display: block; }
+/* 확대 단추와 겹치지 않게 왼쪽으로 비켜 선다 */
+.map-readout { right: 68px; }
+
+/* ===== 크기별 점검에서 나온 겹침 ===== */
+/* 막힌 단추는 눌리는 것처럼 보이지 않게 */
+.mission-footer .command:disabled, .mission-footer .command.mission-upload-only:disabled { background: rgba(255, 255, 255, 0.06) !important; color: rgba(255, 255, 255, 0.35) !important; box-shadow: none !important; }
+@media (min-width: 761px) {
+  /* 「자세히」: 위 띠의 내용은 왼쪽 위 상태 줄에 이미 있다. 오른쪽 아래 단추 자리는 비워 둔다 */
+  body.lean.detail-open .top-bar { display: none; }
+  body.lean.detail-open .slot-right { grid-row: 1 / 3; padding-bottom: 66px; }
+  body.lean.detail-open .map-zoom { right: 380px; }
+  /* 기체 화면을 크게 볼 때 각도 단추: 위쪽은 상태 줄과 알림이 쓴다 → 확대 단추 자리로 */
+  .slot-main > .panel .gimbal-bar { top: auto; bottom: 66px; right: 12px; flex-direction: column; }
+  .slot-main > .panel .gimbal-btn { padding: 9px 12px; font-size: 12.5px; border-radius: 14px; }
+}
+@media (max-width: 760px) {
+  .slot-main > .panel .gimbal-bar { top: 64px; }
+  .map-zoom { bottom: 120px; }
+  /* 좁은 화면의 설정: 위에 갈래 한 줄, 그 아래 내용 */
+  .settings-sheet { top: 8px; left: 8px; right: 8px; width: auto; border-radius: 20px; background: rgba(16, 20, 28, 0.96); }
+  .settings-rail { flex-direction: row; flex-wrap: wrap; align-items: center; padding: 8px; gap: 4px; }
+  .settings-title { order: -1; flex: 1 0 100%; height: 32px; margin: 0; }
+  .settings-gap { display: none; }
+  .settings-tab { flex: 1; width: auto; height: 38px; text-align: center; }
+  .settings-tab .settings-note { display: none; }
+  .settings-switch { flex: 1 0 45%; width: auto; }
+  .settings-label { white-space: nowrap; }
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body {
+    position: fixed; z-index: 57; left: 8px; right: 8px; top: 152px; bottom: 8px; width: auto; max-width: none; height: auto; max-height: none; box-sizing: border-box; overflow-y: auto; }
+  body:has(.settings-sheet.open) .map-zoom, body:has(.settings-sheet.open) .map-tools, body:has(.settings-sheet.open) .safety-panel, body:has(.mission-panel.open) .map-zoom { visibility: hidden; }
+}
+
+/* 임무 창이 열려 있을 때: 확인 창은 그 위에 뜨고(가려지면 「실행」을 누를 수 없다), 명령 결과는 위쪽에 따로 뜬다 */
+body:has(.mission-panel.open) .slot-right:has(> .command-panel.confirming), body:has(.mission-panel.open) .slot-right:has(> .command-panel .command-result.visible) { z-index: 52; }
+body.lean:has(.mission-panel.open) .slot-right > .command-panel.confirming { background: rgba(16, 18, 22, 0.94); }
+body.lean:has(.mission-panel.open) .slot-right > .command-panel:not(.confirming):has(.command-result.visible) { top: 84px; bottom: auto; }
+/* 휴대폰: 서랍이 닫혀 있어도 확인할 것이 있거나 명령이 거부되면 서랍이 올라온다 (드론 메뉴에서 눌러도 확인 창이 보이게) */
+@media (max-width: 760px) {
+  body.drawer-closed .slot-right:has(> .command-panel.confirming), body.drawer-closed .slot-right:has(> .command-panel .command-result.visible.fail) { transform: none; }
+  body.drawer-closed:has(.command-panel.confirming) .drawer-toggle, body.drawer-closed:has(.command-panel .command-result.visible.fail) .drawer-toggle { visibility: hidden; }
+}

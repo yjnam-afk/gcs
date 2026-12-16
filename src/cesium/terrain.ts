@@ -54,7 +54,7 @@ export class TerrainService {
         entry.pending = false;
         if (part.ground !== null) {
           entry.heightM = part.ground;
-          entry.topM = part.ground + obstacle;
+          entry.topM = part.ground + (obstacle ?? 0);
           entry.point = point;
         }
       });

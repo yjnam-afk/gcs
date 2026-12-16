@@ -3,8 +3,9 @@
  * 운용자가 그린 구역과 달리 법으로 정해진 구역이다. 0.5° 칸 단위로 받아 디스크에 일주일 둔다.
  * 키는 .env 의 VWORLD_KEY (서버에서만 쓴다).
  */
-import { readFileSync } from 'node:fs';
-import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { vworldKey } from './vworldKey';
+import { readFile, stat } from 'node:fs/promises';
+import { saveLater } from './cacheFile';
 import { join } from 'node:path';
 
 const DATA_DIR = process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data';
@@ -35,14 +36,6 @@ const LAYERS: Array<{ data: string; kind: NationalKind; prefix: string }> = [
   { data: 'LT_C_AISALTC', kind: 'alert', prefix: 'alt' },
 ];
 
-function vworldKey(): string {
-  if (process.env.VWORLD_KEY) return process.env.VWORLD_KEY.trim();
-  try {
-    return /^VWORLD_KEY=(.+)$/m.exec(readFileSync(join(process.cwd(), '.env'), 'utf8'))?.[1].trim() ?? '';
-  } catch {
-    return '';
-  }
-}
 
 interface Feature { properties?: Record<string, unknown>; geometry?: { type: string; coordinates: unknown } }
 
@@ -82,17 +75,26 @@ export function nationalAirspace(lonDeg: number, latDeg: number): Promise<{ sour
     hit = (async () => {
       const file = join(DIR, `${key}.json`);
       const age = await stat(file).then((s) => Date.now() - s.mtimeMs, () => Infinity);
-      if (age < KEEP_MS) return JSON.parse(await readFile(file, 'utf8')) as { source: string; zones: NationalZone[] };
+      const saved = async (): Promise<{ source: string; zones: NationalZone[] }> => JSON.parse(await readFile(file, 'utf8')) as { source: string; zones: NationalZone[] };
+      if (age < KEEP_MS) { try { return await saved(); } catch { /* 깨진 파일은 다시 받는다 */ } }
       const k = vworldKey();
       if (!k) throw new Error('VWORLD_KEY 가 없어 국가 공역을 받을 수 없음');
       const box = [cx * CELL, cy * CELL, (cx + 1) * CELL, (cy + 1) * CELL].map((v) => v.toFixed(4)).join(',');
       const zones: NationalZone[] = [];
-      for (const layer of LAYERS) {
-        zones.push(...await fetchLayer(layer, box, k));
-        await new Promise((r) => setTimeout(r, 150));
+      try {
+        for (const layer of LAYERS) {
+          zones.push(...await fetchLayer(layer, box, k));
+          await new Promise((r) => setTimeout(r, 150));
+        }
+      } catch (err) {
+        if (age === Infinity) throw err;
+        // 오래된 공역이라도 없는 것보다 낫다. 받은 날을 함께 알리고, 한 시간 뒤에 다시 받아 본다
+        const old = await saved();
+        setTimeout(() => memory.delete(key), 3600_000).unref();
+        return { ...old, source: `${old.source} · ${Math.round(age / 86_400_000)}일 전 자료` };
       }
       const body = { source: '국토교통부 항공정보 (브이월드 데이터 API)', zones };
-      void mkdir(DIR, { recursive: true }).then(() => writeFile(file, JSON.stringify(body))).catch(() => undefined);
+      saveLater(file, JSON.stringify(body));
       return body;
     })();
     hit.catch(() => memory.delete(key));

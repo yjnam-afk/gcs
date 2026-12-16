@@ -5,6 +5,7 @@
 import {
   nearestRally, ZONE_KIND_LABEL, type AirspaceConfig, type RallyPoint, type Zone, type ZoneKind,
 } from '../core/airspace';
+import { isFlying } from '../core/flight';
 import { distanceM } from '../core/geo';
 import { contactName, identify, IDENTITY_LABEL } from '../core/traffic';
 import { vehicleName } from '../core/store';
@@ -232,6 +233,8 @@ export function mountAirspacePanel(ctx: PanelContext, parent: HTMLElement): void
     if (ctx.store.state.pickingPoint) ctx.store.update((s) => { s.pickingPoint = null; });
   });
 
+  let listZones: unknown = null;
+  let listRally: unknown = null;
   let listKey = '';
   let lastTrafficKey = '';
   const render = (): void => {
@@ -266,7 +269,7 @@ export function mountAirspacePanel(ctx: PanelContext, parent: HTMLElement): void
     zoneAdd.classList.toggle('active', state.pickingPoint === 'zone');
     rallyAdd.classList.toggle('active', state.pickingPoint === 'rally');
 
-    const flying = !!f && f.armed && f.altRelM > 1 && entry?.link !== 'lost';
+    const flying = isFlying(f) && entry?.link !== 'lost';
     rallyGo.disabled = !flying || !c.rally.length;
     viewRun.disabled = !spatialOk || spatialBusy || !f;
     const nearest = f && c.rally.length ? nearestRally(f, null, c.rally) : null;
@@ -274,9 +277,10 @@ export function mountAirspacePanel(ctx: PanelContext, parent: HTMLElement): void
 
     // 목록은 내용이 바뀔 때만 다시 그린다 (거리 표시는 10 m 단위)
     const distances = f ? c.rally.map((r) => Math.round(distanceM(f, r) / 10)).join(',') : '';
-    const key = JSON.stringify([c.zones, c.rally, distances]);
-    if (key === listKey) return;
-    listKey = key;
+    if (listZones === c.zones && listRally === c.rally && distances === listKey) return;
+    listZones = c.zones;
+    listRally = c.rally;
+    listKey = distances;
     zoneList.innerHTML = c.zones.length
       ? c.zones.map((z) => `<div class="airspace-item ${z.kind}"><span class="airspace-dot"></span>
           <span class="airspace-item-name">${escapeHtml(z.name)}</span>

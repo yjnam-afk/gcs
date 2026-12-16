@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { LinkEvent, TelemetryFrame } from '../../src/core/types.ts';
-import { decodeAll, splitFrames } from '../mavlink/codec.ts';
+import { decodeAll, readFrames } from '../mavlink/codec.ts';
 import { SimVehicle } from '../sim/SimVehicle.ts';
 import { VehicleLink } from './VehicleLink.ts';
 
@@ -77,11 +77,11 @@ describe('TCP 링크와 비행 기록 (실제 소켓)', () => {
       const us = Number(bytes.readBigUInt64BE(i));
       expect(Math.abs(us / 1000 - Date.now())).toBeLessThan(60_000);
       i += 8;
-      const cut = splitFrames(bytes.subarray(i, i + 300));
+      const cut = readFrames(bytes.subarray(i, i + 300));
       if (!cut.frames.length) break; // 마지막 프레임이 아직 다 쓰이지 않았다
-      expect(cut.frames[0].byteOffset).toBe(bytes.byteOffset + i);
-      for (const p of decodeAll(cut.frames[0])) { if (p.sysId === 7) sawVehicle = true; if (p.sysId === 255) sawGcs = true; }
-      i += cut.frames[0].length;
+      expect(cut.frames[0].bytes.byteOffset).toBe(bytes.byteOffset + i);
+      for (const p of decodeAll(cut.frames[0].bytes)) { if (p.sysId === 7) sawVehicle = true; if (p.sysId === 255) sawGcs = true; }
+      i += cut.frames[0].bytes.length;
       frames += 1;
     }
     expect(frames).toBeGreaterThan(20);

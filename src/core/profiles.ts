@@ -61,8 +61,8 @@ export function profileFor(vehicleType: string): VehicleProfile {
 
 /** 기체에서 읽어 오는 속도 설정 (멀티콥터 cm/s, 고정익 m/s) */
 export const SPEED_PARAMS = ['WPNAV_SPEED', 'RTL_SPEED', 'AIRSPEED_CRUISE'];
-/** 접속하면 읽어 두는 값: 속도 + 배터리 기준 전압 */
-export const TUNED_PARAMS = [...SPEED_PARAMS, ...BATTERY_PARAMS];
+/** 접속하면 읽어 두는 값: 속도 + 배터리 기준 전압 + 복귀 높이(cm) */
+export const TUNED_PARAMS = [...SPEED_PARAMS, ...BATTERY_PARAMS, 'RTL_ALT'];
 
 /** 이 기체의 운용 값: 기종 대푯값에, 기체에 실제로 들어 있는 속도를 덮어쓴다 */
 export function profileOf(entry: { info: { vehicleType: string }; tuned?: Record<string, number | null> | null }): VehicleProfile {

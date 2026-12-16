@@ -9,6 +9,7 @@
  */
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { join } from 'node:path';
 import type { CommandResult, LinkEvent } from '../src/core/types.ts';
 import type { ServerConfig } from './config.ts';
@@ -24,14 +25,20 @@ export interface LinkServer {
 
 function readJson(req: IncomingMessage): Promise<unknown> {
   return new Promise((resolve, reject) => {
-    let body = '';
+    const chunks: Buffer[] = [];
+    let size = 0;
     req.on('data', (chunk: Buffer) => {
-      body += chunk.toString('utf8');
-      if (body.length > 1_000_000) reject(new Error('요청이 너무 큼'));
+      size += chunk.length;
+      if (size > 1_000_000) {
+        reject(new Error('요청이 너무 큼'));
+        req.removeAllListeners('data').resume(); // 남은 것은 읽어 버린다 (답은 보낼 수 있게 연결은 둔다)
+        return;
+      }
+      chunks.push(chunk);
     });
     req.on('end', () => {
       try {
-        resolve(JSON.parse(body));
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
       } catch {
         reject(new Error('JSON 형식이 아님'));
       }
@@ -43,6 +50,17 @@ function readJson(req: IncomingMessage): Promise<unknown> {
 function sendJson(res: ServerResponse, status: number, body: unknown): void {
   res.writeHead(status, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' });
   res.end(JSON.stringify(body));
+}
+
+/**
+ * 부른 이름이 이 서버의 것인가. 남의 도메인이 이 컴퓨터의 주소를 가리키게 바꿔치기하면(DNS rebinding)
+ * 브라우저는 같은 사이트로 여기므로, 이름까지 확인해야 다른 사이트의 명령을 막을 수 있다.
+ */
+function hostAllowed(req: IncomingMessage, hosts: string[]): boolean {
+  const host = req.headers.host;
+  if (!host) return true;
+  const name = host.replace(/:\d+$/, '').replace(/^\[|\]$/g, '').toLowerCase();
+  return isIP(name) !== 0 || hosts.includes(name);
 }
 
 /** 다른 사이트의 페이지가 이 서버로 명령을 보내는 것을 막는다 */
@@ -92,16 +110,21 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
   const write = (res: ServerResponse, event: LinkEvent): void => {
     res.write(`data: ${JSON.stringify(event)}\n\n`);
   };
-  link.on('event', (event: LinkEvent) => {
-    for (const res of clients) write(res, event);
-  });
+  /** 모든 화면에 보낸다. 글로 바꾸는 일은 한 번만 한다 (30대 × 20 Hz × 화면 수) */
+  const broadcast = (event: LinkEvent): void => {
+    const text = `data: ${JSON.stringify(event)}\n\n`;
+    for (const res of clients) {
+      // 받지 못하고 밀린 화면은 끊는다: 쌓아 두면 메모리가 차고, 그 화면은 어차피 한참 지난 값을 본다. 화면이 스스로 다시 붙는다
+      if (res.writableLength > 1_000_000) { clients.delete(res); res.destroy(); continue; }
+      res.write(text);
+    }
+  };
+  link.on('event', broadcast);
   const stopDetector = followDetector(config.video, (result) => {
-    const event: LinkEvent = { type: 'detections', result };
-    for (const res of clients) write(res, event);
+    broadcast({ type: 'detections', result });
   });
   const ping = setInterval(() => {
-    const event: LinkEvent = { type: 'ping', timeMs: Date.now() };
-    for (const res of clients) write(res, event);
+    broadcast({ type: 'ping', timeMs: Date.now() });
   }, 1000);
 
   const post = async (req: IncomingMessage, res: ServerResponse, run: (body: Record<string, unknown>) => Promise<CommandResult>): Promise<void> => {
@@ -169,6 +192,10 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
     handle(req, res) {
       const path = (req.url ?? '').split('?')[0];
       if (!path.startsWith('/link/')) return false;
+      if (!hostAllowed(req, config.hosts)) {
+        sendJson(res, 403, { ok: false, message: '등록되지 않은 주소 이름으로 접속함. 서버의 GCS_HOSTS 에 이 이름을 적으세요' });
+        return true;
+      }
 
       if (req.method === 'GET' && path === '/link/events') {
         res.writeHead(200, {
@@ -186,12 +213,15 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
         return true;
       }
       if (req.method === 'GET' && path.startsWith('/link/logs/')) {
-        const name = decodeURIComponent(path.slice('/link/logs/'.length));
+        const name = path.slice('/link/logs/'.length); // 기록 파일 이름에는 바꿔 적을 글자가 없다
         const dir = link.logs().dir;
         const file = dir && /^[\w.-]+\.tlog$/.test(name) ? join(dir, name) : '';
         if (!file || !existsSync(file)) { sendJson(res, 404, { ok: false, message: '그런 기록이 없음' }); return true; }
-        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"`, 'Content-Length': statSync(file).size, 'Cache-Control': 'no-store' });
-        createReadStream(file).pipe(res);
+        const size = statSync(file).size;
+        res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"`, 'Content-Length': size, 'Cache-Control': 'no-store' });
+        // 기록 중인 파일은 받는 동안에도 늘어난다 → 처음 잰 크기까지만 보낸다
+        if (size) createReadStream(file, { end: size - 1 }).pipe(res);
+        else res.end();
         return true;
       }
       if (req.method === 'POST' && path === '/link/command') {

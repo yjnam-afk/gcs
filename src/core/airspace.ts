@@ -80,6 +80,12 @@ function inRing(point: GeoPoint, ring: number[][]): boolean {
   return inside;
 }
 /** 이 지점을 덮는 국가 공역 */
+/** 국가 공역은 이 크기(도)의 칸마다 받는다 */
+export const NATIONAL_CELL = 0.5;
+export const nationalCellOf = (p: GeoPoint): string => `${Math.floor(p.lonDeg / NATIONAL_CELL)}_${Math.floor(p.latDeg / NATIONAL_CELL)}`;
+/** 이 점들 가운데 국가 공역을 아직 받지 못한 곳이 있는가 ("구역 없음"과 "모름"은 다르다) */
+export const nationalUnknown = (points: readonly GeoPoint[], loaded: readonly string[] | undefined): boolean => points.some((p) => !loaded?.includes(nationalCellOf(p)));
+
 export function nationalAt(point: GeoPoint, zones: NationalZone[]): NationalZone[] {
   return zones.filter((z) => z.rings.some((ring) => inRing(point, ring)));
 }

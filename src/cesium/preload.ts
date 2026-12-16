@@ -45,7 +45,7 @@ const NEAREST = 2;
  * 엔진은 장면마다 펼치는 중인 조각을 모두 훑는다: 둘레 200여 개를 한꺼번에 받으면 지도가 열린 직후 몇 초 동안 초당 5장면으로 떨어졌다.
  * 기체가 날고 있으면 앞길이 먼저이므로 더 받는다
  */
-const OPENING_MAX = Number(new URLSearchParams(typeof window === 'undefined' ? '' : window.location.search).get('opening') ?? 16);
+const OPENING_MAX = 16;
 const OPENING_MAX_FLYING = 48;
 /** 지도가 막 열렸을 때는 조작이 먼저다: 나는 기체가 없으면 이만큼 있다가 둘레를 받기 시작한다 */
 const SETTLE_MS = 4000;
@@ -67,13 +67,14 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
   let missed = false;
   camera.canPreloadFlight = () => active || engineOwn();
 
-  const cities = (): Cesium3DTileset[] => {
-    const out: Cesium3DTileset[] = [];
+  /** 이 장면의 건물 묶음들 (장면마다 한 번만 훑는다) */
+  const city: Cesium3DTileset[] = [];
+  const findCities = (): void => {
+    city.length = 0;
     for (let i = 0; i < scene.primitives.length; i += 1) {
       const p = scene.primitives.get(i) as unknown;
-      if (p instanceof Cesium3DTileset && p.show) out.push(p);
+      if (p instanceof Cesium3DTileset && p.show) city.push(p);
     }
-    return out;
   };
   const aim = (v: View): void => {
     const c = inner.preloadFlightCamera;
@@ -83,7 +84,7 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     Cartesian3.clone(v.up, c.up);
     Cartesian3.cross(v.direction, v.up, c.right);
     // 메모리가 작은 장비는 둘레를 좁힌다 (넓게 받으면 버리고 다시 받기가 되살아난다)
-    const roomy = cities().every((t) => t.cacheBytes >= ROOMY_BYTES || t.totalMemoryUsageInBytes < t.cacheBytes * 0.1);
+    const roomy = city.every((t) => t.cacheBytes >= ROOMY_BYTES || t.totalMemoryUsageInBytes < t.cacheBytes * 0.1);
     inner.preloadFlightCullingVolume = around(v.center, v.radiusM * (roomy ? 1 : 0.6));
   };
 
@@ -93,13 +94,14 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
   else window.addEventListener('gcs-map-ready', () => { openedAt = performance.now(); }, { once: true });
   scene.preUpdate.addEventListener(() => {
     const now = performance.now();
+    findCities();
     if (now - lastAsk > 700) {
       lastAsk = now;
       views = engineOwn() ? [] : nextViews();
-      if (cities().some((t) => t.totalMemoryUsageInBytes > t.cacheBytes * FULL_RATIO)) views = views.slice(0, NEAREST);
+      if (city.some((t) => t.totalMemoryUsageInBytes > t.cacheBytes * FULL_RATIO)) views = views.slice(0, NEAREST);
       if (index >= views.length) { index = 0; since = now; frames = 0; }
     }
-    const opening = cities().reduce((n, t) => {
+    const opening = city.reduce((n, t) => {
       const st = (t as unknown as { _statistics?: PassStats })._statistics;
       return n + (st ? st.numberOfPendingRequests + st.numberOfTilesProcessing : 0);
     }, 0);
@@ -116,7 +118,7 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     }
     frames += 1;
     let waiting = 0;
-    for (const t of cities()) {
+    for (const t of city) {
       const st = (t as unknown as { _statisticsPerPass?: PassStats[] })._statisticsPerPass?.[PRELOAD_FLIGHT];
       if (st) waiting += st.numberOfPendingRequests + st.numberOfTilesProcessing;
     }

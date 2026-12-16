@@ -103,7 +103,7 @@ export function mountTwinPanel(ctx: PanelContext, parent: HTMLElement): void {
     view.releasePointerCapture(e.pointerId);
     if (moved > 5) return; // 끈 것이지 누른 것이 아니다
     const right = e.button === 2;
-    if (!right && !ctx.store.state.pickingGoto && !ctx.store.state.pickingPoint && !ctx.store.state.pickingRecon) return;
+    if (!right && !ctx.store.state.pickingGoto && !ctx.store.state.pickingPoint && !ctx.store.state.pickingRecon && !ctx.store.state.pickingPath) return;
     const box = view.getBoundingClientRect();
     const x = e.clientX - box.left;
     const y = e.clientY - box.top;
@@ -117,32 +117,27 @@ export function mountTwinPanel(ctx: PanelContext, parent: HTMLElement): void {
   on<(GeoPoint & { altMslM: number }) | null>(ctx.bus, 'goto-target', (t) => {
     send(t ? { t: 'mark', lon: t.lonDeg, lat: t.latDeg, h: t.altMslM } : { t: 'mark', h: -9999 });
   });
-  ctx.store.subscribe((state) => view.classList.toggle('picking', state.pickingGoto || state.pickingPoint !== null || state.pickingRecon !== null));
+  ctx.store.subscribe((state) => view.classList.toggle('picking', state.pickingGoto || state.pickingPoint !== null || state.pickingRecon !== null || !!state.pickingPath));
   // 임무 경로(올린 것·만드는 중)를 트윈 화면에도 그린다. Unity 를 다시 켜도 나오게 몇 초마다 다시 보낸다
   const sendPaths = (): void => {
     if (!el.classList.contains('open')) return;
     const entry = ctx.store.selected;
-    const home = entry?.info.home ?? null;
-    const base = home ? home.altMslM + (entry?.datumOffsetM ?? 0) : 0;
-    const pts = (mission: Mission | null | undefined): number[] =>
-      home && mission ? missionPath(mission).flatMap((it) => [it.lonDeg, it.latDeg, base + it.altRelM]) : [];
+    const pts = (mission: Mission | null | undefined, owner = entry): number[] => {
+      const at = owner?.info.home;
+      return at && mission ? missionPath(mission).flatMap((it) => [it.lonDeg, it.latDeg, at.altMslM + owner.datumOffsetM + it.altRelM]) : [];
+    };
     // 올라가 있는 임무는 지도처럼 모든 기체 것을 기체 색으로 보인다 (한 대뿐이면 기본색)
     const all = Object.values(ctx.store.state.vehicles);
     send({ t: 'path', id: 'mission', pts: all.length > 1 ? [] : pts(entry?.mission) });
     for (const v of all) {
-      const vHome = v.info.home;
-      const vBase = vHome ? vHome.altMslM + v.datumOffsetM : 0;
-      const line = all.length > 1 && vHome && v.mission ? missionPath(v.mission).flatMap((it) => [it.lonDeg, it.latDeg, vBase + it.altRelM]) : [];
-      send({ t: 'path', id: `m${v.info.sysId}`, color: fleetColor(ctx.store.state.vehicles, v.info.sysId), pts: line });
+      send({ t: 'path', id: `m${v.info.sysId}`, color: fleetColor(ctx.store.state.vehicles, v.info.sysId), pts: all.length > 1 ? pts(v.mission, v) : [] });
     }
-    send({ t: 'path', id: 'draft', pts: pts(ctx.store.state.draftMission) });
+    send({ t: 'path', id: 'draft', pts: pts(ctx.store.state.draftMission, ctx.store.state.vehicles[ctx.store.state.draftSysId ?? -1] ?? entry) });
     // 군집 임무: 기체마다 맡은 몫을 지도와 같은 색으로. 지난번보다 줄었으면 남은 선을 지운다
     const fleet = ctx.store.state.fleetDraft ?? [];
     fleet.forEach((item, i) => {
       const v = ctx.store.state.vehicles[item.sysId];
-      const vHome = v?.info.home;
-      const vBase = vHome ? vHome.altMslM + v.datumOffsetM : 0;
-      send({ t: 'path', id: `fleet${i}`, color: fleetColor(ctx.store.state.vehicles, item.sysId), pts: vHome ? missionPath(item.mission).flatMap((it) => [it.lonDeg, it.latDeg, vBase + it.altRelM]) : [] });
+      send({ t: 'path', id: `fleet${i}`, color: fleetColor(ctx.store.state.vehicles, item.sysId), pts: v ? pts(item.mission, v) : [] });
     });
     for (let i = fleet.length; i < fleetShown; i += 1) send({ t: 'path', id: `fleet${i}`, pts: [] });
     fleetShown = fleet.length;

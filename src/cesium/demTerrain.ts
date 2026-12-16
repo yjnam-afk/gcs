@@ -16,10 +16,6 @@ const CACHE_LIMIT = 320;
  */
 export class DemSource {
   private cache = new Map<string, Promise<DemTile | null>>();
-  /** 마지막으로 타일을 받지 못한 이유 (화면 표기·진단용) */
-  lastError: string | null = null;
-  loaded = 0;
-
   readonly template: string;
   readonly minZoom: number;
   readonly maxZoom: number;
@@ -30,7 +26,7 @@ export class DemSource {
     this.maxZoom = maxZoom;
   }
 
-  /** 타일 한 장. 서버에 없으면 null */
+  /** 타일 한 장. 서버에 없으면 null, 받지 못했으면 던진다 */
   private tile(z: number, x: number, y: number): Promise<DemTile | null> {
     const key = `${z}/${x}/${y}`;
     const hit = this.cache.get(key);
@@ -40,12 +36,8 @@ export class DemSource {
       this.cache.set(key, hit);
       return hit;
     }
-    const loading = this.load(z, x, y).catch((err: unknown) => {
-      // 통신 실패는 기억하지 않는다 (다음에 다시 받는다)
-      this.cache.delete(key);
-      this.lastError = err instanceof Error ? err.message : String(err);
-      return null;
-    });
+    const loading = this.load(z, x, y);
+    loading.catch(() => this.cache.delete(key)); // 통신 실패는 기억하지 않는다 (다음에 다시 받는다)
     this.cache.set(key, loading);
     if (this.cache.size > CACHE_LIMIT) {
       const oldest = this.cache.keys().next().value;
@@ -55,7 +47,13 @@ export class DemSource {
   }
 
   private async load(z: number, x: number, y: number): Promise<DemTile | null> {
-    const res = await fetch(tileUrl(this.template, z, x, y));
+    let res: Response;
+    for (let attempt = 0; ; attempt += 1) {
+      const got = await fetch(tileUrl(this.template, z, x, y)).catch(() => null);
+      if (got && (got.ok || got.status < 500)) { res = got; break; }
+      if (attempt >= 2) throw new Error(`DEM 타일을 받지 못함 (${got?.status ?? '연결 안 됨'})`);
+      await new Promise((r) => setTimeout(r, 500 * 3 ** attempt));
+    }
     if (res.status === 404 || res.status === 204) return null;
     if (!res.ok) throw new Error(`DEM 타일 응답 ${res.status}`);
     // 색 보정·알파 곱이 들어가면 높이 값이 틀어진다
@@ -69,12 +67,10 @@ export class DemSource {
     const rgba = g.getImageData(0, 0, size, size).data;
     const heights = new Float32Array(size * size);
     for (let i = 0; i < heights.length; i += 1) heights[i] = terrariumHeightM(rgba[i * 4], rgba[i * 4 + 1], rgba[i * 4 + 2]);
-    this.loaded += 1;
-    this.lastError = null;
     return { size, heights };
   }
 
-  /** 지형 타일(x, y, level)의 높이 격자. 자료가 없는 곳은 0 */
+  /** 지형 타일(x, y, level)의 높이 격자. 자료가 없는 곳(바다)은 0. 받지 못했으면 던진다 → 엔진이 윗단계 땅을 늘려 쓴다 (평평한 땅을 그리지 않는다) */
   async grid(x: number, y: number, level: number): Promise<Float32Array> {
     const out = new Float32Array(GRID * GRID);
     if (level < this.minZoom) return out;
@@ -94,13 +90,14 @@ export class DemSource {
     return out;
   }
 
-  /** 한 지점의 지면 높이 (m). 자료가 없으면 null */
+  /** 한 지점의 지면 높이 (m). 자료가 없거나 받지 못했으면 null (모름). 거친 단계의 높이로 얼버무리지 않는다 */
   async heightAt(lonDeg: number, latDeg: number): Promise<number | null> {
     for (let z = this.maxZoom; z >= this.minZoom; z -= 1) {
       const p = tilePosition(lonDeg, latDeg, z);
       const tx = Math.floor(p.x);
       const ty = Math.floor(p.y);
-      const tile = await this.tile(z, tx, ty);
+      let tile: DemTile | null;
+      try { tile = await this.tile(z, tx, ty); } catch { return null; }
       if (tile) return sampleTile(tile.heights, tile.size, p.x - tx, p.y - ty);
     }
     return null;
@@ -120,7 +117,7 @@ function buildAllAtOnce(): void {
 
 /** DEM 타일을 3D 지형으로 보여주는 공급자 */
 export function createDemTerrainProvider(source: DemSource): TerrainProvider {
-  if (new URLSearchParams(window.location.search).get('mesh5') !== '1') buildAllAtOnce();
+  buildAllAtOnce();
   const provider = new CustomHeightmapTerrainProvider({
     width: GRID,
     height: GRID,

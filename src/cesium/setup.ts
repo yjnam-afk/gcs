@@ -8,19 +8,17 @@ import {
   Math as CesiumMath,
   sampleTerrainMostDetailed,
   Cesium3DTileset,
+  Cartesian2,
   Cartesian3,
   TextureUniform,
   UniformType,
   CesiumTerrainProvider,
   UrlTemplateImageryProvider,
   Color,
-  createGooglePhotorealistic3DTileset,
-  createOsmBuildingsAsync,
   CustomShader,
   CustomShaderTranslucencyMode,
   LightingModel,
   createWorldTerrainAsync,
-  JulianDate,
   ShadowMap,
   ShadowMode,
   GridImageryProvider,
@@ -41,6 +39,8 @@ import { attachRoofPhoto } from './roofPhoto';
 import { attachAirspace } from './airspaceLayer';
 import { attachForest } from './forestLayer';
 import { channel } from './channel';
+import { distanceM } from '../core/geo';
+import type { GeoPoint } from '../core/types';
 
 declare global {
   interface Window {
@@ -156,24 +156,10 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   // 지형 음영: 사내 DEM 으로 계산한 그늘·볕 그림을 사진 위에 덧씌운다 (이 지형에는 법선이 없어 햇빛 명암만으로는 산이 밋밋하다)
   // 바닥을 항공사진 대신 재질 + 실측 도로로 (사진 속 건물·차가 땅에 눌려 붙어 보이지 않게). 화면 효과에서 끈다
   const paint = options.interactive
-    ? ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/paint/{z}/{x}/{y}.png?v=12`, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {})
+    ? ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/paint/{z}/{x}/{y}.png?v=13`, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {})
     : null;
   if (paint) viewer.imageryLayers.add(paint);
-  // 가까이 볼 때는 항공사진을 아예 깔지 않는다: 바닥 그림이 오기 전에 사진(땅에 눌려 붙은 건물·차)이 먼저 보이는 일이 없게.
-  // 그림이 아직 안 온 곳은 빈 땅 색으로 보인다. 멀리서(5 km 위) 볼 때만 사진을 쓴다
-  let paintOn = false;
-  const photo = viewer.imageryLayers.length ? viewer.imageryLayers.get(0) : null;
-  const syncBase = (): void => {
-    if (!photo || !options.interactive) return;
-    // 바닥 그림은 도로·포장된 곳만 덮고 숲·밭·물은 비워 둔다 → 그 자리는 실제 항공사진이 보인다. 그래서 사진은 늘 깐다
-    const near = false && paintOn;
-    if (photo.show === near) {
-      photo.show = !near;
-      scene.globe.baseColor = Color.fromCssColorString(near ? '#5d665f' : '#2b3a34');
-    }
-  };
   viewer.camera.percentageChanged = Math.min(viewer.camera.percentageChanged, 0.2);
-  viewer.camera.changed.addEventListener(syncBase);
   const hillshade = demSource
     ? viewer.imageryLayers.addImageryProvider(
         new UrlTemplateImageryProvider({ url: '/twin/hillshade/{z}/{x}/{y}.png?v=2', minimumLevel: 8, maximumLevel: 15, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) }),
@@ -259,13 +245,14 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
               p.loadProgress.addEventListener(() => { lastProgress = performance.now(); });
               lastProgress = now;
             }
-            if (p.show && !p.tilesLoaded) loading = true;
+            if ((p.show || p.preloadWhenHidden) && !p.tilesLoaded) loading = true;
           }
           if (now - lastProgress > 15_000 && now - lastInput > 15_000) loading = false;
         }
         const rate = loading ? 240 : calmRate;
         if (options.interactive && viewer.targetFrameRate !== rate) viewer.targetFrameRate = rate;
         const every = loading ? 0 : busy ? (options.interactive ? 33 : 120) : 500;
+        if (every === 500) restedAt.set(viewer, now); // 일부러 쉬는 중: 느린 장비로 잘못 알고 화질을 낮추지 않게
         if (now - last >= every) { last = now; scene.requestRender(); }
         window.requestAnimationFrame(tick);
       };
@@ -277,19 +264,17 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   viewer.useBrowserRecommendedResolution = false;
   viewer.resolutionScale = Math.min(1, 2 / (window.devicePixelRatio || 1));
   // 처음부터 선명한 단계로 받는다. 거칠게 띄운 뒤 선명하게 올리면 0.8초 먼저 열리지만, 그 뒤 5~6초 동안 바닥이 조각조각 바뀐다 (실측)
-  const fineSse = Number(new URLSearchParams(window.location.search).get('sse') ?? 1.5);
-  scene.globe.maximumScreenSpaceError = options.interactive ? Math.max(fineSse, Number(new URLSearchParams(window.location.search).get('gsse') ?? fineSse)) : fineSse;
+  scene.globe.maximumScreenSpaceError = 1.5;
   // 바닥 조각은 한 장면에 5 ms 어치만 처리된다 (엔진 기본값). 서버는 조각을 5~10 ms 에 주는데, 그것을 펼치는 일이 밀려
   // 지도를 옮길 때마다 5~10초, 처음 열고 선명해지기까지 15초가 걸렸다 → 많이 밀렸을 때는 몰아서, 조금일 때는 아껴서 처리한다
   if (options.interactive) {
     type Surface = { _loadQueueTimeSlice?: number; _tileLoadQueueHigh: unknown[]; _tileLoadQueueMedium: unknown[] };
-    const asked = new URLSearchParams(window.location.search);
-    const burstMs = Number(asked.get('burst') ?? 24);
+    const burstMs = 24;
     scene.preUpdate.addEventListener(() => {
       const surface = (scene.globe as unknown as { _surface?: Surface })._surface;
       if (!surface || typeof surface._loadQueueTimeSlice !== 'number') return;
       const behind = surface._tileLoadQueueHigh.length + surface._tileLoadQueueMedium.length;
-      surface._loadQueueTimeSlice = document.body.dataset.mapReady !== '1' ? Math.max(16, burstMs) : behind > 8 ? burstMs : 5;
+      surface._loadQueueTimeSlice = document.body.dataset.mapReady !== '1' ? burstMs : behind > 8 ? burstMs : 5;
     });
   }
   // 가림막 뒤에서는 화면에 쓸 조각만 바로 받는다: 거친 단계를 먼저 그려 보이는 것은 가려져 있어 헛일이다
@@ -303,20 +288,16 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     scene.globe.loadingDescendantLimit = usualLimit;
     // 넓게 볼 때 쓸 거친 단계는 조금 있다가 채운다 (열리자마자 채우면 그동안 조작이 끊긴다)
     window.setTimeout(() => { if (!viewer.isDestroyed()) { scene.globe.preloadAncestors = true; scene.requestRender(); } }, 4000);
-    scene.globe.maximumScreenSpaceError = fineSse;
     // 한 번 받은 바닥을 오래 쥐고 있는다 (기본 100조각이면 조금만 움직여도 버리고 다시 받는다)
     scene.globe.tileCacheSize = 600;
   }, { once: true });
-  { const q = new URLSearchParams(window.location.search); if (q.get('fogf')) scene.fog.screenSpaceErrorFactor = Number(q.get('fogf')); }
   scene.globe.depthTestAgainstTerrain = true;
   scene.screenSpaceCameraController.enableInputs = options.interactive;
   // 더블클릭으로 개체를 추적하는 기본 동작은 끈다 (추적은 화면의 버튼으로만)
   viewer.cesiumWidget.screenSpaceEventHandler.removeInputAction(3 /* LEFT_DOUBLE_CLICK */);
   // ----- 디지털 트윈답게: 3D 건물, 햇빛, 그림자, 대기 -----
-  // ?tiles=twin : 트윈 자료 서버의 3D Tiles(Unreal 이 읽는 것과 같은 자료)로 그려 본다
-  if (options.city !== false && new URLSearchParams(window.location.search).get('tiles') === 'twin') void addTwinTiles(viewer);
   // 지도는 원래 모습(위성 사진 + 3D Tiles 건물)이 기본. 실사 트윈은 「디지털 트윈」 창의 Unity 화면
-  else if (options.city !== false) {
+  if (options.city !== false) {
     // 큰 지도는 바닥과 건물이 다 올 때까지 가려 두었다가 한 번에 보여 준다 (조각이 하나씩 차오르는 모습을 보이지 않는다)
     const reveal = options.interactive ? curtain(viewer, container) : null;
     // 작은 기체 시점 창은 큰 지도가 다 뜬 뒤에 건물을 받는다: 같이 받으면 같은 건물을 두 벌 훑느라 큰 지도가 그만큼 늦게 뜬다
@@ -329,11 +310,9 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     if (viewer.isDestroyed()) return;
     const s = loadRenderSettings();
     // 기체 시점 창은 HDR 을 쓰지 않는다 (작은 창이라 차이가 거의 없고 가볍다)
-    applyRenderSettings(viewer, options.interactive ? s : { ...s, ssao: false, hdr: false, shadows: false, showFps: false });
+    applyRenderSettings(viewer, options.interactive ? { ...s, shadows: s.shadows && !noShadows.has(viewer) } : { ...s, ssao: false, hdr: false, shadows: false, showFps: false });
     if (hillshade) hillshade.show = s.hillshade;
     if (paint) paint.show = s.paintGround;
-    paintOn = !!paint && s.paintGround;
-    syncBase();
     names?.setVisible(s.mapNames);
     roadUse?.setVisible(s.roadUse);
   };
@@ -353,6 +332,10 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
  *  1단계: 그리는 해상도를 화면 배율 1배로  2단계: 해상도 75%·계단 현상 보정 끔  3단계: 그림자 끔
  */
 const LOW_FPS = 18;
+/** 화면이 일부러 쉰(초당 2회) 마지막 시각 */
+const restedAt = new WeakMap<Viewer, number>();
+/** 느려서 그림자를 끈 화면: 화면 효과 설정이 다시 적용돼도 켜지 않는다 */
+const noShadows = new WeakSet<Viewer>();
 function watchFrameRate(viewer: Viewer): void {
   let frames = 0;
   let windowStart = performance.now();
@@ -368,10 +351,11 @@ function watchFrameRate(viewer: Viewer): void {
     const elapsed = now - windowStart;
     if (elapsed < 3000) return;
     const fps = (frames * 1000) / elapsed;
+    const rested = (restedAt.get(viewer) ?? -1) >= windowStart;
     frames = 0;
     windowStart = now;
     // 가려진 창은 브라우저가 일부러 느리게 그리므로 세지 않는다. 처음 몇 초(자료를 받는 중)도 느리다
-    if (document.hidden || elapsed > 6000 || now < readyAt + 12000 || !viewer.scene.globe.tilesLoaded) {
+    if (rested || document.hidden || elapsed > 6000 || now < readyAt + 12000 || !viewer.scene.globe.tilesLoaded) {
       lowWindows = 0;
       return;
     }
@@ -387,100 +371,14 @@ function watchFrameRate(viewer: Viewer): void {
       viewer.scene.msaaSamples = 1;
     } else {
       // 마지막 수단: 그림자 끔. 셰이더를 한 번 다시 만든다
+      noShadows.add(viewer);
       viewer.shadows = false;
     }
     console.info(`화면이 느려 화질을 ${level}단계 낮췄습니다 (초당 ${fps.toFixed(0)}장)`);
   });
 }
 
-/**
- * 도시 3D 자료를 올린다.
- *  - 기본(`real`): 지형 + 위성 사진 위에 실사 건물 (브이월드 3차원 입체모형, 트윈 자료 서버가 중계).
- *  - `?tiles=osm`: 건물 상자(OpenStreetMap)에 계산한 외벽 무늬.
- *    지면이 매끈하고, 카메라가 땅 밑으로 들어가지 않는다.
- *  - `?tiles=photo`: 실사 3D 타일만 (건물까지 입체로 제공되는 해외 지역용).
- *    국내는 실사 타일이 거친 메시에 사진만 입힌 것이라 도로·교량이 울퉁불퉁하게 보인다.
- *  - `?tiles=city`: 실사 3D 타일 지면 + 건물 입체
- * 한 화면에 뷰어가 둘(지도, 기체 시점)이라 요청이 겹치면 실패하므로 차례로 만든다.
- */
 let tileQueue: Promise<unknown> = Promise.resolve();
-
-/**
- * 건물 상자(외곽선을 높이만큼 세운 것)에 입히는 겉면.
- * 자료에 겉면 사진이 없으므로 층·창을 계산해 그린다. 건물 번호로 외벽 색·층고·창 간격을 달리하고,
- * 창마다 밝기를 달리하며(커튼·불 꺼진 방), 비스듬히 볼수록 유리에 하늘이 비친다.
- * 빛은 하늘빛(푸른 기) + 햇빛(따뜻한 기)으로 나눠 해를 등진 벽도 어둡게 죽지 않는다.
- * 조각 셰이더에서는 눈 좌표 값만 쓸 수 있다 (normalMC 를 쓰면 타일 전체가 뜨지 않는다).
- */
-const OSM_FACADE_SHADER = `
-  void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-    vec3 nEC = normalize(fsInput.attributes.normalEC);
-    vec3 originEC = (czm_modelView * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-    vec3 earthEC = (czm_view * vec4(0.0, 0.0, 0.0, 1.0)).xyz;
-    vec3 upEC = normalize(originEC - earthEC);
-    vec3 rel = fsInput.attributes.positionEC - originEC;
-    vec3 viewDir = normalize(-fsInput.attributes.positionEC);
-    float facing = dot(nEC, upEC);
-    float sun = max(dot(nEC, czm_sunDirectionEC), 0.0);
-    float id = float(fsInput.featureIds.featureId_0);
-    float tone = fract(sin(id * 12.9898) * 43758.5453);
-    float tone2 = fract(sin(id * 78.233) * 12543.123);
-    float far = clamp(length(fsInput.attributes.positionEC) / 1600.0, 0.0, 1.0);
-    vec3 color;
-    if (facing > 0.6) {
-      // 옥상: 녹색 방수 도장, 회색 콘크리트, 갈색 지붕
-      color = tone2 < 0.42 ? vec3(0.34, 0.50, 0.40) : tone2 < 0.82 ? vec3(0.58, 0.58, 0.56) : vec3(0.50, 0.42, 0.37);
-      color *= 0.94 + 0.10 * tone;
-    } else if (facing < -0.6) {
-      color = vec3(0.30);
-    } else {
-      float h = dot(rel, upEC);
-      float along = dot(rel, normalize(cross(upEC, nEC)));
-      float floorH = 2.9 + 0.5 * tone2;
-      float bayW = 3.1 + 1.3 * fract(tone * 5.7);
-      float fy = fract(h / floorH);
-      float fx = fract(along / bayW);
-      vec2 cell = vec2(floor(along / bayW), floor(h / floorH));
-      float cellRand = fract(sin(dot(cell, vec2(127.1, 311.7)) + id) * 43758.5453);
-      float win = smoothstep(0.20, 0.25, fy) * (1.0 - smoothstep(0.78, 0.83, fy))
-                * smoothstep(0.11, 0.15, fx) * (1.0 - smoothstep(0.85, 0.89, fx));
-      float slabLine = 1.0 - smoothstep(0.0, 0.045, fy);
-      // 외벽: 밝은 회백색, 베이지, 연회색, 벽돌색, 어두운 유리 건물
-      vec3 wall = tone < 0.34 ? vec3(0.84, 0.83, 0.80)
-        : tone < 0.62 ? vec3(0.82, 0.76, 0.66)
-          : tone < 0.80 ? vec3(0.72, 0.73, 0.74)
-            : tone < 0.92 ? vec3(0.62, 0.46, 0.38) : vec3(0.34, 0.40, 0.47);
-      wall *= 0.94 + 0.12 * fract(tone * 7.31);
-      wall *= 1.0 - 0.12 * slabLine;
-      // 유리: 창마다 밝기가 다르고, 일부는 커튼이 쳐져 밝다. 비스듬히 볼수록 하늘이 비친다
-      vec3 glassCol = mix(vec3(0.09, 0.13, 0.19), vec3(0.26, 0.35, 0.45), cellRand * 0.7);
-      if (cellRand > 0.80) glassCol = mix(glassCol, vec3(0.74, 0.71, 0.64), 0.65);
-      float fresnel = pow(1.0 - max(dot(nEC, viewDir), 0.0), 3.0);
-      glassCol = mix(glassCol, vec3(0.60, 0.72, 0.86), 0.18 + 0.55 * fresnel);
-      // 멀리서는 무늬가 자글거리므로 평균색으로 섞는다
-      float g = mix(win, 0.36, far);
-      color = mix(wall, mix(glassCol, vec3(0.30, 0.38, 0.47), far), g);
-    }
-    vec3 ambient = mix(vec3(0.66, 0.69, 0.75), vec3(0.78, 0.81, 0.86), max(facing, 0.0));
-    material.diffuse = color * (ambient + vec3(1.0, 0.95, 0.86) * sun * 0.48);
-    material.alpha = 1.0;
-  }`;
-
-/** 트윈 자료 서버(/twin/)의 지형·건물 3D Tiles. 지구 표면 대신 이 지형을 쓴다 */
-async function addTwinTiles(viewer: Viewer): Promise<void> {
-  try {
-    const terrain = await Cesium3DTileset.fromUrl('/twin/terrain/tileset.json');
-    const buildings = await Cesium3DTileset.fromUrl('/twin/buildings/tileset.json');
-    if (viewer.isDestroyed()) return;
-    buildings.shadows = ShadowMode.CAST_ONLY;
-    viewer.scene.primitives.add(terrain);
-    viewer.scene.primitives.add(buildings);
-    // 같은 DEM 으로 만든 지구 표면과 겹쳐 깜빡이므로 지구 표면은 숨긴다 (미리 보기 전용: 지도 클릭 위치 고르기는 안 된다)
-    viewer.scene.globe.show = false;
-  } catch (err) {
-    console.warn('트윈 자료 서버의 3D Tiles 를 불러오지 못했습니다:', err);
-  }
-}
 
 /**
  * 지도 위 가림막. 바닥 조각이 다 오고 건물의 첫 화면 분량이 다 오면 한 번에 걷는다 (길어도 25초).
@@ -490,8 +388,6 @@ async function addTwinTiles(viewer: Viewer): Promise<void> {
 const CITY_SSE = 24;
 /** 건물에 쓸 메모리 (MB). 외장 그래픽이면 넉넉히, 노트북 내장 그래픽이면 작게 */
 function cityCacheMb(viewer: Viewer): number {
-  const asked = Number(new URLSearchParams(window.location.search).get('cache'));
-  if (asked > 0) return asked;
   const gl = viewer.canvas.getContext('webgl2');
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   const name = gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
@@ -505,8 +401,7 @@ function cityCacheMb(viewer: Viewer): number {
  */
 const GROUND_REQUESTS = 120;
 function tuneGroundRequests(): void {
-  const asked = Number(new URLSearchParams(window.location.search).get('req'));
-  const most = asked > 0 ? asked : GROUND_REQUESTS;
+  const most = GROUND_REQUESTS;
   const apply = (n: number): void => {
     RequestScheduler.requestsByServer[window.location.host] = n;
     RequestScheduler.maximumRequests = n + 120;
@@ -527,8 +422,8 @@ function tuneGroundRequests(): void {
   }).observe({ type: 'resource' });
 }
 
-/** 큰 지도에 함께 올라가는 다른 건물 자료 */
-const extra: Cesium3DTileset[] = [];
+/** 큰 지도의 빈자리를 채우는 사내 건물 (가림막은 이것까지 다 와야 걷는다) */
+let extra: Cesium3DTileset | null = null;
 
 function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesium3DTileset | null) => void } {
   const el = document.createElement('div');
@@ -555,7 +450,18 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
     });
     viewer.scene.requestRender();
   };
-  window.setInterval(capture, 4000);
+  // 화면을 그림으로 옮겨 담는 일은 한 번에 수십 ms 가 든다: 움직임이 멎고 3초 뒤에 한 번만 (따라가는 중에는 1분에 한 번)
+  let captureTimer = 0;
+  let capturedAt = 0;
+  viewer.camera.moveEnd.addEventListener(() => {
+    window.clearTimeout(captureTimer);
+    captureTimer = window.setTimeout(() => {
+      if (document.body.dataset.flying === '1' && performance.now() - capturedAt < 60_000) return;
+      capturedAt = performance.now();
+      capture();
+    }, 3000);
+  });
+  window.addEventListener('gcs-map-ready', () => { window.setTimeout(capture, 3000); }, { once: true });
   container.append(el);
   const note = el.querySelector('.map-curtain-note') as HTMLElement;
   const bar = el.querySelector('.map-curtain-bar i') as HTMLElement;
@@ -629,7 +535,7 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
     if (calm >= 5 && !groundAt) groundAt = t;
     // 건물: 시점이 현장에 닿기 전에는 받을 것이 없어 '다 받음'으로 보인다 → 바닥이 다 온 뒤의 상태만 믿는다
     // 빈자리를 채우는 사내 건물까지 다 와야 연다 (연 뒤에 건물이 솟아나지 않게)
-    if (city && !city.isDestroyed()) buildingsDone = calm >= 1 && city.tilesLoaded && extra.every((x) => x.isDestroyed() || x.tilesLoaded);
+    if (city && !city.isDestroyed()) buildingsDone = calm >= 1 && city.tilesLoaded && (!extra || extra.isDestroyed() || extra.tilesLoaded);
     if (buildingsDone && !buildingsAt) buildingsAt = t;
     if (!warmed && city && !city.isDestroyed() && calm >= 1 && !el.classList.contains('done')
       && ((city as unknown as { _selectedTiles?: unknown[] })._selectedTiles?.length ?? 0) > 10) warm();
@@ -658,206 +564,293 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
   };
 }
 
+/**
+ * 건물 겉면. 외벽 사진은 조명 없이 그대로 보여 준다 (기본 조명으로는 해를 등진 벽이 새까맣다. 사진에 이미 명암이 들어 있다).
+ * 외벽 사진이 없는 건물(국토부 자료에 덩어리 모형만 있는 곳. 다산신도시 등)은 반투명한 흰 덩어리(241,241,241 · 불투명도 0.70)로 온다.
+ * 그대로 두면 면이 구분되지 않는 유령 같은 흰 상자가 된다 → 불투명하게 하고 해 방향 명암만 넣어 덩어리의 모양(면·모서리)이 읽히게 한다.
+ * 외벽 무늬·창은 지어내지 않는다: 사진이 없다는 사실은 민무늬 그대로 드러난다.
+ * cond: 어떤 조각에 입힐지 (브이월드: 외벽 사진이 없는 흰 덩어리만 · 사내 자료로 채운 건물: 전부)
+ */
+const makeShader = (cond: string): CustomShader => new CustomShader({
+  uniforms: {
+    u_photo: { type: UniformType.SAMPLER_2D, value: new TextureUniform({ typedArray: new Uint8Array([0, 0, 0, 0]), width: 1, height: 1 }) },
+    u_photoOrigin: { type: UniformType.VEC3, value: new Cartesian3(0, 0, 0) },
+    u_photoEast: { type: UniformType.VEC3, value: new Cartesian3(1, 0, 0) },
+    u_photoNorth: { type: UniformType.VEC3, value: new Cartesian3(0, 1, 0) },
+    u_photoSize: { type: UniformType.FLOAT, value: 0 },
+  },
+  lightingModel: LightingModel.UNLIT,
+  // 불투명 단계에서 그린다: 반투명 단계에서는 깊이를 쓰지 않아 건물 뒤쪽 면이 비쳐 보인다
+  translucencyMode: CustomShaderTranslucencyMode.OPAQUE,
+  fragmentShaderText: `
+    void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
+      if (${cond}) {
+        vec3 p = fsInput.attributes.positionEC;
+        vec3 n = normalize(cross(dFdx(p), dFdy(p)));
+        float sun = max(dot(n, czm_lightDirectionEC), 0.0);
+        float sky = 0.5 + 0.5 * dot(n, normalize(czm_normal3D * vec3(0.0, 0.0, 1.0)));
+        vec3 base = vec3(0.86, 0.85, 0.82) * (0.40 + 0.48 * sun + 0.12 * sky);
+        // 그 자리의 항공사진 화소 (지붕은 사진 그대로, 벽은 살짝 어둡게)
+        vec3 d = p - u_photoOrigin;
+        vec2 uv = vec2(dot(d, u_photoEast), -dot(d, u_photoNorth)) / max(u_photoSize, 1.0) + 0.5;
+        if (u_photoSize > 0.0 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
+          vec4 photo = texture(u_photo, uv);
+          float up = abs(dot(n, normalize(cross(u_photoEast, u_photoNorth))));
+          if (photo.a > 0.5) {
+            // 벽: 사진 한 줄이 세로로 늘어지지 않게 둘레 12 m 를 고르게 섞고 채도를 낮춘다 (벽 사진 자료는 없다)
+            float o = 14.0 / u_photoSize;
+            vec3 around = (photo.rgb + texture(u_photo, uv + vec2(o, o)).rgb + texture(u_photo, uv + vec2(-o, o)).rgb + texture(u_photo, uv + vec2(o, -o)).rgb + texture(u_photo, uv + vec2(-o, -o)).rgb) / 5.0;
+            around = (around * 5.0 + texture(u_photo, uv + vec2(o, 0.0)).rgb + texture(u_photo, uv + vec2(-o, 0.0)).rgb + texture(u_photo, uv + vec2(0.0, o)).rgb + texture(u_photo, uv + vec2(0.0, -o)).rgb) / 9.0;
+            vec3 wall = mix(around, vec3(dot(around, vec3(0.299, 0.587, 0.114))), 0.8) * (0.55 + 0.4 * sun);
+            // 층 선: 벽에 2.9 m 마다 가는 선 (우리나라 공동주택의 흔한 층고. 건물마다 잰 값은 아니다). 멀리서는 자글거려 뺀다
+            float alt = dot(d, normalize(cross(u_photoEast, u_photoNorth)));
+            float slab = 1.0 - smoothstep(0.0, 0.07, fract(alt / 2.9));
+            wall *= 1.0 - 0.26 * slab * (1.0 - smoothstep(250.0, 700.0, length(p)));
+            base = mix(wall, photo.rgb, smoothstep(0.5, 0.9, up));
+          }
+        }
+        material.diffuse = base;
+        material.alpha = 1.0;
+      }
+    }`,
+});
+const WHITE_BLOCK = 'material.alpha > 0.62 && material.alpha < 0.78';
+
+/**
+ * 건물 한 벌을 관리한다: 자리를 옮기거나 원본이 바뀌거나 못 받은 조각이 있으면, 새 벌을 뒤에서 다 받은 뒤에 바꿔 끼운다.
+ * (옛 건물을 먼저 치우면 도시가 통째로 사라졌다가 다시 차오른다)
+ */
+class CityLayer {
+  current: Cesium3DTileset | null = null;
+  private url = '';
+  private swapping = false;
+  /** 지금 벌에서 받지 못한 조각 수와 마지막으로 실패한 시각 */
+  failed = 0;
+  private failedAt = 0;
+  private retries = 0;
+  private readonly viewer: Viewer;
+  private readonly cond: string;
+  private readonly shaders: CustomShader[];
+  private readonly options: Cesium3DTileset.ConstructorOptions;
+
+  constructor(viewer: Viewer, cond: string, shaders: CustomShader[], options: Cesium3DTileset.ConstructorOptions) {
+    this.viewer = viewer;
+    this.cond = cond;
+    this.shaders = shaders;
+    this.options = options;
+  }
+
+  private async open(url: string): Promise<Cesium3DTileset> {
+    const t = await Cesium3DTileset.fromUrl(url, this.options);
+    const shader = makeShader(this.cond);
+    t.customShader = shader;
+    this.shaders.push(shader);
+    // 그림자는 드리우기만 한다. 받게 하면 해를 등진 벽 전체가 그늘로 처리돼 건물이 시커멓게 나온다
+    t.shadows = ShadowMode.CAST_ONLY;
+    t.tileFailed.addEventListener(() => {
+      if (t !== this.current) return;
+      this.failed += 1;
+      this.failedAt = performance.now();
+      showMissing();
+    });
+    return t;
+  }
+
+  private close(t: Cesium3DTileset): void {
+    const i = this.shaders.indexOf(t.customShader as CustomShader);
+    if (i >= 0) this.shaders.splice(i, 1);
+    this.viewer.scene.primitives.remove(t);
+  }
+
+  /** 처음 올린다. hidden 이면 받아서 펼치기만 한다 (가림막 뒤에서 건물을 장면마다 그리면 받는 일까지 늦어진다) */
+  async start(url: string, hidden: boolean): Promise<Cesium3DTileset | null> {
+    const t = await this.open(url);
+    if (this.viewer.isDestroyed()) return null;
+    if (hidden) { t.preloadWhenHidden = true; t.show = false; }
+    this.viewer.scene.primitives.add(t);
+    this.current = t;
+    this.url = url;
+    return t;
+  }
+
+  /** 새 벌을 뒤에서 받아 바꿔 끼운다. 1분 안에 다 오지 않으면 그만두고 지금 것을 그대로 둔다 */
+  async swap(url: string): Promise<boolean> {
+    if (this.swapping || this.viewer.isDestroyed()) return false;
+    this.swapping = true;
+    let next: Cesium3DTileset | null = null;
+    try {
+      next = await this.open(url);
+      if (this.viewer.isDestroyed()) return false;
+      next.preloadWhenHidden = true;
+      next.show = false;
+      this.viewer.scene.primitives.add(next);
+      const until = performance.now() + 60_000;
+      let calm = 0;
+      while (calm < 3) {
+        await new Promise((r) => window.setTimeout(r, 400));
+        if (this.viewer.isDestroyed()) return false;
+        if (performance.now() > until) { this.close(next); return false; }
+        calm = next.tilesLoaded ? calm + 1 : 0;
+      }
+      next.show = true;
+      if (this.current) this.close(this.current);
+      this.current = next;
+      this.url = url;
+      this.failed = 0;
+      showMissing();
+      this.viewer.scene.requestRender();
+      return true;
+    } catch (err) {
+      console.warn('건물을 새로 받지 못했습니다 (지금 것을 그대로 둡니다):', err);
+      if (next && !this.viewer.isDestroyed()) this.close(next);
+      return false;
+    } finally {
+      this.swapping = false;
+    }
+  }
+
+  /** 못 받은 조각이 있으면 실패가 멎고 20초 뒤 다시 받는다 (엔진은 한 번 실패한 조각을 다시 묻지 않는다). 거듭 실패하면 간격을 늘린다 */
+  async heal(): Promise<void> {
+    if (!this.failed || performance.now() - this.failedAt < 20_000 * 2 ** Math.min(this.retries, 4)) return;
+    this.retries += 1;
+    if (await this.swap(this.url) && !this.failed) this.retries = 0;
+    else this.failedAt = performance.now();
+  }
+}
+
+const layers: CityLayer[] = [];
+let cityDown = false;
+/** 건물이 덜 온 것을 화면에 알린다: 빈 땅으로 보이는 것이 정말 빈 땅인지 자료를 못 받은 것인지 알 수 있어야 한다 */
+function showMissing(): void {
+  const n = layers.reduce((sum, l) => sum + l.failed, 0);
+  let el = document.querySelector<HTMLElement>('.map-missing');
+  if (!n && !cityDown) { el?.remove(); return; }
+  if (!el) {
+    el = document.createElement('div');
+    el.className = 'map-missing';
+    document.body.append(el);
+  }
+  el.textContent = cityDown ? '건물을 받지 못함 · 다시 받는 중' : '건물 일부를 받지 못함 · 다시 받는 중';
+}
+
+/**
+ * 건물을 올린다: 브이월드 3차원 입체모형(국토부, 실사 외벽) + 거기 없는 건물은 사내 건물 자료(실제 바닥 모양·높이).
+ * 받지 못하면 다른 자료의 상자나 지어낸 무늬로 대신하지 않고, 못 받았다고 알린 뒤 다시 받는다.
+ */
 function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) => void): Promise<void> {
-  const mode = new URLSearchParams(window.location.search).get('tiles') ?? 'real';
   const run = async (): Promise<void> => {
-    if (viewer.isDestroyed() || mode === 'none') return;
+    if (viewer.isDestroyed()) return;
     if (LOCAL_DATA.buildingsUrl) {
       // 사내 건물 3D Tiles 가 있으면 그것만 쓴다
-      try {
-        const tileset = await Cesium3DTileset.fromUrl(LOCAL_DATA.buildingsUrl);
-        if (viewer.isDestroyed()) return;
-        // 그림자는 드리우기만 한다. 받게 하면 해를 등진 벽 전체가 그늘로 처리돼 건물이 시커멓게 나온다 (벽의 명암은 겉면 계산이 맡는다)
-      tileset.shadows = ShadowMode.CAST_ONLY;
-        viewer.scene.primitives.add(tileset);
-      } catch (err) {
-        console.warn('사내 건물 3D Tiles 를 불러오지 못했습니다:', err);
-      }
-      return;
-    }
-    if (mode === 'real') {
-      // 기본: 브이월드 3차원 입체모형 (국토부, 실사 외벽). 트윈 화면과 같은 건물이다. 못 받으면 아래의 건물 상자로
-      try {
-        // 바닥과 건물을 같이 받는다 (가림막 뒤에서 둘 다 끝나야 보여 주므로 순서를 둘 까닭이 없다)
-        // 이 서버로 한 번에 12개까지 요청한다. 3개로 묶었을 때는 바닥이 끝날 때까지 건물이 기다려 다 뜨는 데 25초 걸렸고, 12개면 17초다 (다산동, 실측)
-        tuneGroundRequests();
-        if (new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsRequests?: unknown }).__gcsRequests = RequestScheduler;
-        // 건물은 전용 통로(포트 +20)로 받는다: 바닥 타일과 요청 자리를 다투지 않는다. 통로가 없으면(개발 서버 등) 같은 주소로 받는다
-        let cityUrl = `${await channel(20)}/twin/vworld3d/LoDALL.json`;
-        // 미리 합쳐 둔 구역 목록이 있으면 그것으로 연다 (원본은 목록 수백 개·조각 10만 개를 매번 다시 읽어야 한다)
-        const here = ((): { lon: number; lat: number } | null => {
-          try {
-            const c = JSON.parse(window.localStorage.getItem('gcs-last-cam') ?? 'null') as { lon: number; lat: number } | null;
-            return c && Number.isFinite(c.lon) && Number.isFinite(c.lat) ? c : null;
-          } catch { return null; }
-        })();
-        const areaQuery = here ? `?lon=${here.lon.toFixed(2)}&lat=${here.lat.toFixed(2)}` : '';
-        const cityBase = cityUrl.slice(0, cityUrl.lastIndexOf('/') + 1);
-        const firstRev = new URLSearchParams(window.location.search).get('area') === '0' ? null
-          : await fetch(`${cityBase}area-rev${areaQuery}`, { signal: AbortSignal.timeout(3000) }).then((r) => r.json() as Promise<{ rev: string | null }>).then((r) => r.rev, () => null);
-        if (firstRev) cityUrl = `${cityBase}area.json${areaQuery}`;
-        const tilesetOptions = {
-          // 건물 품질은 처음부터 끝까지 하나로 고정한다. 처음에 거칠게 받거나 움직일 때 낮추면 건물 모양이 바뀌며 튀어나온다
-          maximumScreenSpaceError: Number(new URLSearchParams(window.location.search).get('bsse') ?? CITY_SSE),
-          cacheBytes: cityCacheMb(viewer) * 1024 * 1024,
-          // 엔진 기본값은 시점이 움직이는 동안 가장자리·작은 조각의 요청을 미룬다. 드론을 따라가면 시점이 늘 움직여 건물이 끝내 안 왔다
-          cullRequestsWhileMoving: false,
-          // 거친 단계를 차례로 다 받지 않고 필요한 단계로 건너뛴다 (받는 양이 약 30 % 준다)
-          skipLevelOfDetail: new URLSearchParams(window.location.search).get('nskip') !== '1',
-          foveatedScreenSpaceError: false,
-          // 기본값(켜짐)이면 낮게 기울여 볼 때 먼 쪽 건물을 일부러 덜 받는다 → 화면에 보이는데도 건물이 비어 보인다. 끈다
-          dynamicScreenSpaceError: false,
-          ...(new URLSearchParams(window.location.search).get('dsse') ? { dynamicScreenSpaceError: true, dynamicScreenSpaceErrorDensity: 6e-4, dynamicScreenSpaceErrorFactor: Number(new URLSearchParams(window.location.search).get('dsse')) } : {}),
-          // 외벽 사진을 조명 없이 그대로 보여 주므로 하늘빛 반사 계산은 쓰이지 않는다. 켜 두면 그 계산용 프로그램을 만드느라 첫 화면이 3초쯤 멈춘다
-          environmentMapOptions: { enabled: false },
-        };
-        let tileset = await Cesium3DTileset.fromUrl(cityUrl, tilesetOptions);
-        if (viewer.isDestroyed()) return;
-        // 외벽 사진을 그대로 보여 준다. 기본 조명으로는 해를 등진 벽이 새까맣게 나온다 (사진에 이미 명암이 들어 있다)
-        // 외벽 사진이 없는 건물(국토부 자료에 덩어리 모형만 있는 곳. 다산신도시 등)은 반투명한 흰 덩어리(241,241,241 · 불투명도 0.70)로 온다.
-        // 그대로 두면 면이 구분되지 않는 유령 같은 흰 상자가 된다 → 불투명하게 하고 해 방향 명암만 넣어 덩어리의 모양(면·모서리)이 읽히게 한다.
-        // 외벽 무늬·창은 지어내지 않는다: 사진이 없다는 사실은 민무늬 그대로 드러난다.
-        // cond: 어떤 조각에 입힐지 (브이월드: 외벽 사진이 없는 흰 덩어리만 · 사내 자료로 채운 건물: 전부)
-        const makeShader = (cond: string): CustomShader => new CustomShader({
-          uniforms: {
-            u_photo: { type: UniformType.SAMPLER_2D, value: new TextureUniform({ typedArray: new Uint8Array([0, 0, 0, 0]), width: 1, height: 1 }) },
-            u_photoOrigin: { type: UniformType.VEC3, value: new Cartesian3(0, 0, 0) },
-            u_photoEast: { type: UniformType.VEC3, value: new Cartesian3(1, 0, 0) },
-            u_photoNorth: { type: UniformType.VEC3, value: new Cartesian3(0, 1, 0) },
-            u_photoSize: { type: UniformType.FLOAT, value: 0 },
-          },
-          lightingModel: LightingModel.UNLIT,
-          // 불투명 단계에서 그린다: 반투명 단계에서는 깊이를 쓰지 않아 건물 뒤쪽 면이 비쳐 보인다
-          translucencyMode: CustomShaderTranslucencyMode.OPAQUE,
-          fragmentShaderText: `
-            void fragmentMain(FragmentInput fsInput, inout czm_modelMaterial material) {
-              if (${cond}) {
-                vec3 p = fsInput.attributes.positionEC;
-                vec3 n = normalize(cross(dFdx(p), dFdy(p)));
-                float sun = max(dot(n, czm_lightDirectionEC), 0.0);
-                float sky = 0.5 + 0.5 * dot(n, normalize(czm_normal3D * vec3(0.0, 0.0, 1.0)));
-                vec3 base = vec3(0.86, 0.85, 0.82) * (0.40 + 0.48 * sun + 0.12 * sky);
-                // 그 자리의 항공사진 화소 (지붕은 사진 그대로, 벽은 살짝 어둡게)
-                vec3 d = p - u_photoOrigin;
-                vec2 uv = vec2(dot(d, u_photoEast), -dot(d, u_photoNorth)) / max(u_photoSize, 1.0) + 0.5;
-                if (u_photoSize > 0.0 && uv.x > 0.0 && uv.x < 1.0 && uv.y > 0.0 && uv.y < 1.0) {
-                  vec4 photo = texture(u_photo, uv);
-                  float up = abs(dot(n, normalize(cross(u_photoEast, u_photoNorth))));
-                  if (photo.a > 0.5) {
-                    // 벽: 사진 한 줄이 세로로 늘어지지 않게 둘레 12 m 를 고르게 섞고 채도를 낮춘다 (벽 사진 자료는 없다)
-                    float o = 14.0 / u_photoSize;
-                    vec3 around = (photo.rgb + texture(u_photo, uv + vec2(o, o)).rgb + texture(u_photo, uv + vec2(-o, o)).rgb + texture(u_photo, uv + vec2(o, -o)).rgb + texture(u_photo, uv + vec2(-o, -o)).rgb) / 5.0;
-                    around = (around * 5.0 + texture(u_photo, uv + vec2(o, 0.0)).rgb + texture(u_photo, uv + vec2(-o, 0.0)).rgb + texture(u_photo, uv + vec2(0.0, o)).rgb + texture(u_photo, uv + vec2(0.0, -o)).rgb) / 9.0;
-                    vec3 wall = mix(around, vec3(dot(around, vec3(0.299, 0.587, 0.114))), 0.8) * (0.55 + 0.4 * sun);
-                    // 층 선: 벽에 2.9 m 마다 가는 선 (우리나라 공동주택의 흔한 층고. 건물마다 잰 값은 아니다). 멀리서는 자글거려 뺀다
-                    float alt = dot(d, normalize(cross(u_photoEast, u_photoNorth)));
-                    float slab = 1.0 - smoothstep(0.0, 0.07, fract(alt / 2.9));
-                    wall *= 1.0 - 0.26 * slab * (1.0 - smoothstep(250.0, 700.0, length(p)));
-                    base = mix(wall, photo.rgb, smoothstep(0.5, 0.9, up));
-                  }
-                }
-                material.diffuse = base;
-                material.alpha = 1.0;
-              }
-            }`,
-        });
-        const cityShader = makeShader('material.alpha > 0.62 && material.alpha < 0.78');
-        const photoShaders = [cityShader];
-        tileset.customShader = cityShader;
-        attachRoofPhoto(viewer, photoShaders);
-        // 브이월드에 없는 건물(새로 지은 아파트 등)은 사내 건물 자료(building_3d: 실제 바닥 모양과 높이)로 빈 자리만 채운다
-        void Cesium3DTileset.fromUrl('/twin/buildings/tileset.json').then((fill) => {
-          if (viewer.isDestroyed()) return;
-          const fillShader = makeShader('true');
-          fill.customShader = fillShader;
-          photoShaders.push(fillShader);
-          fill.shadows = ShadowMode.CAST_ONLY;
-          fill.cullRequestsWhileMoving = false;
-          fill.foveatedScreenSpaceError = false;
-          viewer.scene.primitives.add(fill);
-          extra.push(fill);
-        }).catch((err: unknown) => console.warn('사내 건물 자료로 빈 자리를 채우지 못했습니다:', err));
-        tileset.shadows = ShadowMode.CAST_ONLY;
-        // 가림막 뒤에서는 받아서 펼치기만 한다. 보이지 않는 건물을 장면마다 그리면 장면이 0.1~0.4초씩 걸려 받는 일까지 늦어졌다
-        if (onBuildings && document.body.dataset.mapReady !== '1' && new URLSearchParams(window.location.search).get('hide') !== '0') {
-          tileset.preloadWhenHidden = true;
-          tileset.show = false;
-        }
-        viewer.scene.primitives.add(tileset);
-        onBuildings?.(tileset);
-        // 원본 건물이 바뀌면 열려 있는 화면에도 반영한다: 새 목록을 뒤에서 다 받은 뒤에 바꿔 끼운다 (바뀌지 않은 조각은 저장된 것을 쓴다)
-        if (firstRev && onBuildings) {
-          let rev = firstRev;
-          let swapping = false;
-          window.setInterval(() => {
-            if (swapping || viewer.isDestroyed() || document.hidden) return;
-            void fetch(`${cityBase}area-rev${areaQuery}`).then((r) => r.json() as Promise<{ rev: string | null }>).then(async (r) => {
-              if (!r.rev || r.rev === rev) return;
-              swapping = true;
-              const next = await Cesium3DTileset.fromUrl(`${cityUrl}${areaQuery ? '&' : '?'}r=${r.rev}`, tilesetOptions);
-              const shader = makeShader('material.alpha > 0.62 && material.alpha < 0.78');
-              photoShaders.push(shader);
-              next.customShader = shader;
-              next.shadows = ShadowMode.CAST_ONLY;
-              next.maximumScreenSpaceError = tileset.maximumScreenSpaceError;
-              const old = tileset;
-              let swapped = false;
-              const finish = (): void => {
-                if (swapped || viewer.isDestroyed()) return;
-                swapped = true;
-                viewer.scene.primitives.remove(old);
-                tileset = next;
-                rev = r.rev as string;
-                swapping = false;
-                console.info('[화면] 바뀐 건물을 반영했습니다');
-              };
-              next.initialTilesLoaded.addEventListener(finish);
-              window.setTimeout(finish, 30_000);
-              viewer.scene.primitives.add(next);
-            }).catch(() => { swapping = false; });
-          }, 120_000);
-        }
-        return;
-      } catch (err) {
-        console.warn('실사 건물(브이월드)을 불러오지 못해 건물 상자로 대신합니다:', err);
-      }
-      if (!hasIonToken) return;
-    } else if (mode !== 'osm') {
-      try {
-        const tileset = await createGooglePhotorealistic3DTileset({ onlyUsingWithGoogleGeocoder: true });
-        if (viewer.isDestroyed()) return;
-        viewer.scene.primitives.add(tileset);
-        viewer.scene.globe.show = false; // 실사 3D 타일은 지형까지 포함한다
-        if (mode === 'photo') return;
-      } catch (err) {
-        console.warn('실사 3D 타일을 불러오지 못해 건물 상자로 대신합니다:', err);
-      }
-    }
-    try {
-      const tileset = await createOsmBuildingsAsync({ defaultColor: Color.fromCssColorString('#e6e9ee') });
+      const tileset = await Cesium3DTileset.fromUrl(LOCAL_DATA.buildingsUrl);
       if (viewer.isDestroyed()) return;
-      // 건물 자료에는 겉면 사진이 없어 그대로 두면 흰 상자로 보인다.
-      // 층·창 무늬를 계산해 입히고, 해 방향 음영만 얹는다 (기본 조명은 해를 등진 벽이 새까맣게 나온다).
-      tileset.customShader = new CustomShader({
-        lightingModel: LightingModel.UNLIT,
-        fragmentShaderText: OSM_FACADE_SHADER,
-      });
-      // 그림자는 드리우기만 한다. 받게 하면 해를 등진 벽 전체가 그늘로 처리돼 건물이 시커멓게 나온다 (벽의 명암은 겉면 계산이 맡는다)
       tileset.shadows = ShadowMode.CAST_ONLY;
       viewer.scene.primitives.add(tileset);
-    } catch (err) {
-      console.warn('3D 건물 자료를 불러오지 못했습니다:', err);
+      return;
     }
+    tuneGroundRequests();
+    if (new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsRequests?: unknown }).__gcsRequests = RequestScheduler;
+    const options: Cesium3DTileset.ConstructorOptions = {
+      // 건물 품질은 처음부터 끝까지 하나로 고정한다. 처음에 거칠게 받거나 움직일 때 낮추면 건물 모양이 바뀌며 튀어나온다
+      maximumScreenSpaceError: CITY_SSE,
+      cacheBytes: cityCacheMb(viewer) * 1024 * 1024,
+      // 엔진 기본값은 시점이 움직이는 동안 가장자리·작은 조각의 요청을 미룬다. 드론을 따라가면 시점이 늘 움직여 건물이 끝내 안 왔다
+      cullRequestsWhileMoving: false,
+      // 거친 단계를 차례로 다 받지 않고 필요한 단계로 건너뛴다 (받는 양이 약 30 % 준다)
+      skipLevelOfDetail: true,
+      foveatedScreenSpaceError: false,
+      // 기본값(켜짐)이면 낮게 기울여 볼 때 먼 쪽 건물을 일부러 덜 받는다 → 화면에 보이는데도 건물이 비어 보인다. 끈다
+      dynamicScreenSpaceError: false,
+      // 외벽 사진을 조명 없이 그대로 보여 주므로 하늘빛 반사 계산은 쓰이지 않는다. 켜 두면 그 계산용 프로그램을 만드느라 첫 화면이 3초쯤 멈춘다
+      environmentMapOptions: { enabled: false },
+    };
+    const shaders: CustomShader[] = [];
+    attachRoofPhoto(viewer, shaders);
+    // 건물은 전용 통로(포트 +20)로 받는다: 바닥 타일과 요청 자리를 다투지 않는다. 통로가 없으면(개발 서버 등) 같은 주소로 받는다
+    const base = `${await channel(20)}/twin/vworld3d/`;
+    // 자리는 주소의 길에 적는다. ?lon= 으로 적으면 엔진이 그 꼬리를 건물 조각 주소마다 붙여, 자리를 옮길 때마다 저장해 둔 조각을 두고 새로 받는다
+    const at = lastPlace();
+    const areaBase = at ? `${base}area/${at.lonDeg.toFixed(2)}_${at.latDeg.toFixed(2)}/` : null;
+    const askRev = (ms: number): Promise<string | null> => areaBase
+      ? fetch(`${areaBase}area-rev`, { signal: AbortSignal.timeout(ms) }).then((r) => r.json() as Promise<{ rev: string | null }>).then((r) => r.rev, () => null)
+      : Promise.resolve(null);
+    // 미리 합쳐 둔 구역 목록이 있으면 그것으로 연다 (원본은 목록 수백 개·조각 10만 개를 매번 다시 읽어야 한다)
+    let rev = await askRev(3000);
+    let hidden = !!onBuildings;
+    const city = new CityLayer(viewer, WHITE_BLOCK, shaders, options);
+    for (let wait = 5000; ; wait = Math.min(60_000, wait * 2)) {
+      try {
+        const t = await city.start(rev && areaBase ? `${areaBase}area-${rev}.json` : `${base}LoDALL.json`, hidden && document.body.dataset.mapReady !== '1');
+        if (!t) return;
+        cityDown = false;
+        showMissing();
+        onBuildings?.(t);
+        break;
+      } catch (err) {
+        console.warn('실사 건물(브이월드)을 받지 못했습니다:', err);
+        if (viewer.isDestroyed()) return;
+        cityDown = true;
+        showMissing();
+        hidden = false;
+        onBuildings?.(null); // 가림막이 건물을 기다리지 않게 한다 (지도부터 쓸 수 있게)
+        await new Promise((r) => window.setTimeout(r, wait));
+      }
+    }
+    layers.push(city);
+
+    // 브이월드에 없는 건물(새로 지은 아파트 등)은 사내 건물 자료로 빈 자리만 채운다. 둘레 3 km 씩이라, 보는 곳이 옮겨 가면 따라 옮긴다
+    const fill = new CityLayer(viewer, 'true', shaders, { cullRequestsWhileMoving: false, foveatedScreenSpaceError: false });
+    layers.push(fill);
+    let centre: GeoPoint | null = null;
+    const fillUrl = (p: GeoPoint): string => `/twin/buildings/at/${p.lonDeg.toFixed(2)}_${p.latDeg.toFixed(2)}/tileset.json`;
+    const follow = async (p: GeoPoint | null): Promise<void> => {
+      if (!p || !inKorea(p) || (centre && distanceM(centre, p) < 1500)) return;
+      const before = centre;
+      centre = p;
+      const ok = fill.current ? await fill.swap(fillUrl(p)) : await fill.start(fillUrl(p), false).then((t) => { if (t) extra = t; return !!t; }, () => false);
+      if (fill.current) extra = fill.current;
+      if (!ok) centre = before; // 다음에 다시
+    };
+    void follow(at ?? lookingAt(viewer));
+    const timer = window.setInterval(() => {
+      if (viewer.isDestroyed()) { window.clearInterval(timer); return; }
+      if (document.hidden) return;
+      void follow(lookingAt(viewer));
+      for (const l of layers) void l.heal();
+    }, 4000);
+
+    // 원본 건물이 바뀌면 열려 있는 화면에도 반영한다 (바뀌지 않은 조각은 저장된 것을 쓴다)
+    if (rev && onBuildings) window.setInterval(() => {
+      if (viewer.isDestroyed() || document.hidden) return;
+      void askRev(10_000).then(async (now) => {
+        if (!now || now === rev || !(await city.swap(`${areaBase}area-${now}.json`))) return;
+        rev = now;
+        console.info('[화면] 바뀐 건물을 반영했습니다');
+      });
+    }, 120_000);
   };
   const next = tileQueue.then(run);
-  tileQueue = next.catch(() => undefined);
+  tileQueue = next.catch((err: unknown) => console.warn('건물을 올리지 못했습니다:', err));
   return next;
 }
 
-/** 그 지역의 오전 10시 반쯤 햇빛으로 맞춘다 (지형의 굴곡과 그림자가 잘 보이는 시간) */
-export function setSunForLongitude(viewer: Viewer, lonDeg: number): void {
-  const now = new Date();
-  const utcHour = (((10.5 - lonDeg / 15) % 24) + 24) % 24;
-  const date = new Date(Date.UTC(now.getUTCFullYear(), 4, 20, Math.floor(utcHour), Math.round((utcHour % 1) * 60)));
-  viewer.clock.currentTime = JulianDate.fromDate(date);
+const inKorea = (p: GeoPoint): boolean => p.lonDeg > 123 && p.lonDeg < 133 && p.latDeg > 32 && p.latDeg < 40;
+/** 지난번에 보던 자리 */
+function lastPlace(): GeoPoint | null {
+  try {
+    const c = JSON.parse(window.localStorage.getItem('gcs-last-cam') ?? 'null') as { lon: number; lat: number } | null;
+    const p = c ? { lonDeg: c.lon, latDeg: c.lat } : null;
+    return p && inKorea(p) ? p : null;
+  } catch { return null; }
+}
+/** 지금 보는 자리 (화면 가운데가 땅에 닿는 점). 너무 높아 건물이 보이지 않으면 null */
+function lookingAt(viewer: Viewer): GeoPoint | null {
+  const c = viewer.camera.positionCartographic;
+  if (c.height > 8000) return null;
+  const hit = viewer.camera.pickEllipsoid(new Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2));
+  const at = hit ? Cartographic.fromCartesian(hit) : c;
+  const p = { lonDeg: CesiumMath.toDegrees(at.longitude), latDeg: CesiumMath.toDegrees(at.latitude) };
+  const under = { lonDeg: CesiumMath.toDegrees(c.longitude), latDeg: CesiumMath.toDegrees(c.latitude) };
+  // 낮게 기울여 보면 화면 가운데가 수십 km 밖이다: 그때는 카메라 둘레
+  return distanceM(p, under) > 3000 ? under : p;
 }

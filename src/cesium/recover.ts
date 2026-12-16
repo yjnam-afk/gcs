@@ -17,10 +17,10 @@ export function watchMap(viewer: Viewer, host: HTMLElement, store: Store, sessio
     const kept = window.sessionStorage.getItem(KEEP_KEY);
     if (kept) {
       window.sessionStorage.removeItem(KEEP_KEY);
-      const v = JSON.parse(kept) as { draft: Parameters<Session['setDraft']>[0]; fleet: Parameters<Session['setFleetDraft']>[0]; sysId: number | null };
+      const v = JSON.parse(kept) as { draft: Parameters<Session['setDraft']>[0]; fleet: Parameters<Session['setFleetDraft']>[0]; draftSysId?: number | null; sysId: number | null };
       if (v.sysId !== null) store.state.selectedSysId = v.sysId;
       if (v.fleet) session.setFleetDraft(v.fleet);
-      else if (v.draft) session.setDraft(v.draft);
+      else if (v.draft) session.setDraft(v.draft, v.draftSysId ?? v.sysId);
     }
   } catch { /* 되살릴 것이 없다 */ }
 
@@ -43,7 +43,7 @@ export function watchMap(viewer: Viewer, host: HTMLElement, store: Store, sessio
       const s = store.state;
       try {
         window.sessionStorage.setItem(WHEN_KEY, JSON.stringify([...recent, Date.now()]));
-        window.sessionStorage.setItem(KEEP_KEY, JSON.stringify({ draft: s.draftMission, fleet: s.fleetDraft, sysId: s.selectedSysId }));
+        window.sessionStorage.setItem(KEEP_KEY, JSON.stringify({ draft: s.draftMission, draftSysId: s.draftSysId, fleet: s.fleetDraft, sysId: s.selectedSysId }));
       } catch { /* 저장이 막힌 환경 */ }
       window.location.reload();
     };

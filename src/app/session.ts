@@ -6,10 +6,11 @@
 import { groundObstacles } from '../core/forest';
 import { cancelAuto, parseAutoConfig, stepAuto, type AutoConfig, type AutoPending } from '../core/autoResponse';
 import { newSightings } from '../core/detectionClasses';
+import { isFlying } from '../core/flight';
 import { evaluateConditions, reconcileAlerts, THRESHOLDS, type AlertCondition } from '../core/alerts';
 import { DrainEstimator, estimateReturn, stepBattery, voltLevel } from '../core/battery';
 import { bearingDeg, distanceM, offsetM } from '../core/geo';
-import { Store, vehicleName, type FleetDraftItem, type VehicleEntry } from '../core/store';
+import { groupMembers, Store, vehicleName, type FleetDraftItem, type VehicleEntry } from '../core/store';
 import type {
   CommandResult, GeoPoint, LinkEvent, Mission, SimInjection, StatusSeverity, TelemetryFrame, VehicleCommand,
   VehicleFrame, VehicleInfo, ParamResult, SetupLive } from '../core/types';
@@ -20,7 +21,7 @@ import { speak } from './sound';
 import { routeAhead, type RoutePoint } from '../core/route';
 import { AVOID_MARGIN_M, planClimb, type AvoidCause, type AvoidReport } from '../core/avoid';
 import { approveZone, nearestRally, parseAirspace, type AirspaceConfig } from '../core/airspace';
-import { requiredAltForLeg } from '../mission/plan';
+import { requiredAltForLeg, type TerrainSampler } from '../mission/plan';
 
 const AIRSPACE_KEY = 'gcs-twin-airspace';
 import type { TelemetrySource } from '../telemetry/TelemetrySource';
@@ -32,16 +33,20 @@ type SyncMessage =
   | { type: 'select'; sysId: number }
   | { type: 'ack'; id: string }
   | { type: 'mute'; muted: boolean }
-  | { type: 'draft'; mission: Mission | null }
+  | { type: 'draft'; mission: Mission | null; sysId?: number | null }
   | { type: 'fleet-draft'; items: FleetDraftItem[] | null }
   | { type: 'avoid'; sysId: number; report: AvoidReport | null }
   | { type: 'airspace'; config: AirspaceConfig }
   | { type: 'manual'; sysId: number | null; input: string }
   | { type: 'auto'; config: AutoConfig }
   | { type: 'auto-handled'; id: string }
+  /** 다른 창이 움직임 명령을 내렸다: 이 창의 자동 회피·두 단계 이동이 손을 뗀다 */
+  | { type: 'order'; sysId: number; to: GeoPoint | null }
   | { type: 'hello' }
-  | { type: 'state'; selectedSysId: number | null; muted: boolean; draft: Mission | null; fleet?: FleetDraftItem[] | null; airspace: AirspaceConfig; auto?: AutoConfig };
+  | { type: 'state'; selectedSysId: number | null; muted: boolean; draft: Mission | null; draftSysId?: number | null; fleet?: FleetDraftItem[] | null; airspace: AirspaceConfig; auto?: AutoConfig };
 
+/** 기체를 움직이거나 멈추는 명령. 카메라·속도·서보처럼 가던 길을 바꾸지 않는 것은 뺀다 */
+const MOVES = new Set<VehicleCommand['type']>(['ARM', 'DISARM', 'SET_MODE', 'HOLD', 'TAKEOFF', 'START_MISSION', 'RTL', 'LAND', 'GOTO', 'VELOCITY', 'CHANGE_ALT', 'EMERGENCY_STOP', 'GO_AROUND', 'VTOL_TRANSITION', 'SET_CURRENT', 'REBOOT']);
 const COMMAND_LABEL: Record<VehicleCommand['type'], string> = {
   VELOCITY: '수동 조종', ARM: '시동', DISARM: '시동 끄기', TAKEOFF: '이륙', SET_MODE: '모드 변경', HOLD: '일시 정지',
   START_MISSION: '임무 시작', RTL: '복귀', LAND: '착륙', GOTO: '지점 이동',
@@ -73,6 +78,7 @@ export class Session {
   private datumReady = new Set<number>();
   private tickCount = 0;
   private lastTickMs = performance.now();
+  private wasStalled = false;
   private linkGraceUntilMs = 0;
   private serverLostTimer: number | undefined;
   /** 1초 전 위치 (진행 방향 계산용) */
@@ -144,9 +150,35 @@ export class Session {
 
   // ---------- 화면에서 부르는 동작 ----------
 
+  /** 한 대만 고른다. 묶음이 잡혀 있었으면 푼다 (안 그러면 한 대를 누르고 내린 명령이 묶음 전체로 나간다) */
   select(sysId: number): void {
-    this.store.update((s) => { s.selectedSysId = sysId; s.pickingGoto = false; });
+    this.store.update((s) => { s.selectedSysId = sysId; s.groupAll = false; s.groupIds = null; s.pickingGoto = false; });
     this.channel.postMessage({ type: 'select', sysId } satisfies SyncMessage);
+  }
+
+  /** 여러 대를 묶는다 (null = 전체). 계기에 보이는 기체도 묶음 안의 것으로 맞춘다 */
+  selectGroup(ids: number[] | null): void {
+    if (ids && ids.length === 1) return this.select(ids[0]);
+    if (ids && !ids.length) return;
+    const sorted = ids ? [...ids].sort((a, b) => a - b) : null;
+    const before = this.store.state.selectedSysId;
+    this.store.update((s) => {
+      s.groupAll = true;
+      s.groupIds = sorted;
+      s.pickingGoto = false;
+      if (sorted && (s.selectedSysId === null || !sorted.includes(s.selectedSysId))) s.selectedSysId = sorted[0];
+    });
+    const now = this.store.state.selectedSysId;
+    if (now !== null && now !== before) this.channel.postMessage({ type: 'select', sysId: now } satisfies SyncMessage);
+  }
+
+  /** 묶음에 한 대를 넣거나 뺀다. 마지막 한 대는 빼지 않는다 */
+  toggleInGroup(sysId: number): void {
+    const s = this.store.state;
+    const cur = new Set(s.groupAll ? groupMembers(s).map((v) => v.info.sysId) : s.selectedSysId !== null ? [s.selectedSysId] : []);
+    if (!cur.has(sysId)) cur.add(sysId);
+    else if (cur.size > 1) cur.delete(sysId);
+    this.selectGroup([...cur]);
   }
 
   ack(id: string): void {
@@ -191,6 +223,14 @@ export class Session {
 
   /** 지점 이동으로 가고 있는 곳 */
   private heading = new Map<number, GeoPoint>();
+  /** 기체마다 움직임 명령을 내린 횟수: 두 단계로 나가는 이동이 그사이 다른 명령이 있었는지 안다 */
+  private orders = new Map<number, number>();
+
+  private newOrder(sysId: number): number {
+    const n = (this.orders.get(sysId) ?? 0) + 1;
+    this.orders.set(sysId, n);
+    return n;
+  }
 
   private setAvoid(sysId: number, report: AvoidReport | null): void {
     this.store.update((s) => { const e = s.vehicles[sysId]; if (e) e.avoid = report; });
@@ -220,11 +260,13 @@ export class Session {
     const put = (patch: Partial<AvoidReport>): void => { Object.assign(report, patch, { atMs: performance.now() }); this.setAvoid(sysId, { ...report }); };
     const wait = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
     /** 운용자가 잡았거나 연결이 끊겼으면 그만둔다 */
-    const released = (): boolean => this.store.state.manual?.sysId === sysId || entry.link === 'lost' || !entry.frame?.armed;
+    const mine = this.newOrder(sysId); // 두 단계로 나가던 이동도 여기서 멈춘다
+    const released = (): boolean => this.orders.get(sysId) !== mine || this.store.state.manual?.sysId === sysId || entry.link === 'lost' || !entry.frame?.armed;
     try {
       put({});
       let stop = await this.source.sendCommand(sysId, { type: 'HOLD' });
-      if (!stop.ok) stop = await this.source.sendCommand(sysId, { type: 'HOLD' });
+      if (!stop.ok && !released()) stop = await this.source.sendCommand(sysId, { type: 'HOLD' });
+      if (released()) { this.setAvoid(sysId, null); return; }
       if (!stop.ok) {
         put({ state: 'failed', why: stop.message ?? '멈추라는 명령을 기체가 받지 않음' });
         this.log('emergency', sysId, `자동 회피 실패: ${report.why}`);
@@ -267,6 +309,7 @@ export class Session {
         if (released() || (i > 12 && entry.frame?.mode !== 'GUIDED')) { this.setAvoid(sysId, null); return; }
         if (Date.now() > deadline) { put({ state: 'failed', why: '고도가 오르지 않음 · 제자리에 멈춰 있음' }); return; }
       }
+      if (released()) { this.setAvoid(sysId, null); return; }
       put({ state: 'done' });
       const topText = obstacleM === null ? '' : ` (장애물 꼭대기 ${Math.round(obstacleM)} m)`;
       this.log('warning', sysId, `충돌이 예상되어 고도를 ${Math.round(report.fromM)} m → ${plan.toM} m 로 올림${topText}`);
@@ -285,7 +328,7 @@ export class Session {
           await wait(500);
           if (released() || entry.frame?.mode !== 'GUIDED') return;
           const o = other === undefined ? null : this.store.state.vehicles[other]?.frame;
-          if (o && o.armed && o.altRelM > 1 && distanceM(entry.frame, o) < 35) continue;
+          if (isFlying(o) && o && distanceM(entry.frame, o) < 35) continue;
           const go = await this.source.sendCommand(sysId, { type: 'START_MISSION' });
           if (go.ok) put({ resumed: true });
           return;
@@ -330,9 +373,10 @@ export class Session {
   }
 
   /** 한 대짜리 작성 중인 임무. 군집 임무와 함께 두지 않는다 (지도에 무엇을 올릴지 헷갈리지 않게) */
-  setDraft(mission: Mission | null): void {
-    this.store.update((s) => { s.draftMission = mission; if (mission) s.fleetDraft = null; });
-    this.channel.postMessage({ type: 'draft', mission } satisfies SyncMessage);
+  setDraft(mission: Mission | null, sysId = this.store.state.selectedSysId): void {
+    const owner = mission ? sysId : null;
+    this.store.update((s) => { s.draftMission = mission; s.draftSysId = owner; if (mission) s.fleetDraft = null; });
+    this.channel.postMessage({ type: 'draft', mission, sysId: owner } satisfies SyncMessage);
     if (mission) this.channel.postMessage({ type: 'fleet-draft', items: null } satisfies SyncMessage);
   }
 
@@ -411,7 +455,7 @@ export class Session {
     if (!rally.length) return { ok: false, message: '등록한 랠리 포인트가 없음' };
     const choice = nearestRally(f, null, rally);
     if (!choice) return { ok: false, message: '랠리 포인트를 고르지 못함' };
-    const required = await requiredAltForLeg(f, choice.point, home, this.sampleGround);
+    const required = await requiredAltForLeg(f, choice.point, home, this.samplerFor(sysId));
     if (required === null) return { ok: false, message: '가는 길의 지형 높이를 읽지 못해 보내지 않음' };
     const altRelM = Math.max(Math.round(f.altRelM), required, 5);
     this.log('info', sysId, `랠리 포인트 "${choice.name}" 로 이동 (${Math.round(choice.distanceM)} m, 높이 ${altRelM} m)`);
@@ -422,10 +466,14 @@ export class Session {
     const label = COMMAND_LABEL[command.type];
     // 가던 곳을 기억한다: 충돌을 피해 올라간 뒤 그 높이로 이어서 간다
     if (command.type === 'GOTO') this.heading.set(sysId, { latDeg: command.latDeg, lonDeg: command.lonDeg });
-    else if (command.type !== 'CHANGE_SPEED' && !command.type.startsWith('CAMERA') && command.type !== 'GIMBAL') this.heading.delete(sysId);
+    else if (MOVES.has(command.type)) this.heading.delete(sysId);
+    if (MOVES.has(command.type)) {
+      this.newOrder(sysId);
+      this.channel.postMessage({ type: 'order', sysId, to: this.heading.get(sysId) ?? null } satisfies SyncMessage);
+    }
     const result = await this.source.sendCommand(sysId, command);
     this.log(result.ok ? 'info' : 'warning', sysId,
-      result.ok ? `명령 수락: ${label}` : `명령 거부: ${label} — ${result.message ?? '사유 없음'}`);
+      result.ok ? `명령 수락: ${label}${result.message ? ` — ${result.message}` : ''}` : `명령 거부: ${label} — ${result.message ?? '사유 없음'}`);
     return result;
   }
 
@@ -437,11 +485,15 @@ export class Session {
     const entry = this.store.state.vehicles[sysId];
     const f = entry?.frame;
     if (entry && f && f.altRelM < altRelM - 2) {
-      const up = await this.command(sysId, { type: 'GOTO', latDeg: f.latDeg, lonDeg: f.lonDeg, altRelM });
+      const climbing = this.command(sysId, { type: 'GOTO', latDeg: f.latDeg, lonDeg: f.lonDeg, altRelM });
+      const mine = this.orders.get(sysId);
+      const up = await climbing;
       if (!up.ok) return up;
       const deadline = Date.now() + 120_000;
       for (;;) {
         await new Promise((r) => setTimeout(r, 500));
+        // 그사이 다른 움직임 명령(복귀·멈춤·새 이동)을 내렸으면 이 이동은 버린다. 기체의 모드 표시는 늦게 바뀌므로 모드만 보면 복귀를 덮어쓸 수 있다
+        if (this.orders.get(sysId) !== mine) return { ok: false, message: '다른 명령을 내려 이동을 취소함' };
         const now = entry.frame;
         if (!now || entry.link === 'lost') return { ok: false, message: '상승 중 연결이 끊겨 이동을 보내지 않음' };
         if (now.mode !== 'GUIDED') return { ok: false, message: `상승 중 모드가 ${now.mode} 로 바뀌어 이동을 취소함` };
@@ -466,11 +518,16 @@ export class Session {
   /**
    * 비행 장애물 면의 높이(해발) = 지면 + 그 자리의 건물(외곽선 + 여유 4 m, 옥탑 여유 3 m 포함) 또는 숲의 나무 높이(임상도 임분고 + 3 m) 중 높은 쪽.
    * 경로·임무 점검은 모두 이것을 쓴다. 지형 자료가 없으면 이륙 지점 높이의 평지에 건물만 얹는다.
-   * 건물 자료를 받지 못하면 지형만 본다.
+   * 건물 자료를 받지 못하면 그 지점은 null (모름)이다.
+   * 높이 기준이 기체마다 다르므로(datumOffsetM) 어느 기체의 길인지를 받는다.
    */
-  sampleGround = async (points: GeoPoint[]): Promise<Array<number | null>> => {
+  samplerFor(sysId: number | null): TerrainSampler {
+    return (points) => this.sampleGround(points, sysId);
+  }
+
+  private async sampleGround(points: GeoPoint[], sysId: number | null): Promise<Array<number | null>> {
     await this.terrain.ready;
-    const entry = this.store.selected;
+    const entry = sysId === null ? null : this.store.state.vehicles[sysId];
     const datum = entry?.datumOffsetM ?? 0;
     const t0 = performance.now();
     let tParts = 0, tObs = 0;
@@ -486,11 +543,13 @@ export class Session {
       if (ground === null) return null;
       // 건물은 한 번만 넣는다: 건물 자료로 계산한 높이(지형 + 건물)와 3D 화면에서 잰 윗면 중 높은 쪽.
       // (전에는 화면에서 잰 윗면에 건물 자료 높이를 또 더해, 같은 건물이 두 번 들어갔다)
-      const byData = ground + buildings[i];
+      const above = buildings[i];
+      if (above === null) return null; // 건물·숲 높이를 모르면 "장애물 없음"으로 보지 않는다
+      const byData = ground + above;
       const obstacle = top !== null && top > byData ? top : byData;
       return world ? obstacle - datum : obstacle;
     });
-  };
+  }
 
   log(level: StatusSeverity, sysId: number | null, text: string): void {
     this.store.update((s) => {
@@ -513,7 +572,7 @@ export class Session {
         this.store.update(() => { this.ensureVehicle(event.vehicle); });
         break;
       case 'frame':
-        this.onFrame(event.frame);
+        this.onFrame(event.frame, event.ageMs ?? 0);
         break;
       case 'mission':
         this.store.update((s) => {
@@ -552,7 +611,7 @@ export class Session {
         break;
       case 'traffic':
         // 20Hz 프레임처럼 제자리에서 바꾸고, 화면 알림은 주기 갱신에 맡긴다
-        this.store.state.traffic[event.contact.id] = { ...event.contact, timeMs: Date.now() };
+        this.store.state.traffic[event.contact.id] = { ...event.contact, timeMs: performance.now() }; // 나이를 재는 시계는 하나로 (tick 도 performance.now 를 쓴다)
         break;
       case 'ping':
         break;
@@ -580,8 +639,10 @@ export class Session {
   }
 
   /** 프레임은 초당 20번 오므로 구독자에게 알리지 않고 값만 바꾼다. 화면은 주기 갱신(tick)과 그리기 루프가 읽는다 */
-  private onFrame(raw: TelemetryFrame): void {
+  private onFrame(raw: TelemetryFrame, ageMs: number): void {
     const s = this.store.state;
+    const atMs = performance.now() - ageMs;
+    if (ageMs && (s.vehicles[raw.sysId]?.frameAtMs ?? 0) >= atMs - 50) return; // 다시 붙을 때 받은 마지막 값: 이미 가진 것이다
     const entry = s.vehicles[raw.sysId] ?? this.ensureVehicle({
       sysId: raw.sysId, autopilot: 'Generic', vehicleType: '기체', home: null,
     });
@@ -603,7 +664,7 @@ export class Session {
     entry.prevFrame = prev;
     entry.prevFrameAtMs = entry.frameAtMs;
     entry.frame = frame;
-    entry.frameAtMs = performance.now();
+    entry.frameAtMs = atMs;
     entry.homeDistanceM = home ? distanceM(home, frame) : null;
 
     entry.batt = stepBattery(entry.batt, voltLevel(frame.batteryV, entry.tuned), entry.frameAtMs);
@@ -636,9 +697,12 @@ export class Session {
     const now = performance.now();
     // 화면이 멈칫했다가(무거운 계산, 창이 뒤로 감) 돌아온 직후에는 밀린 수신을 아직 처리하지 못했을 수 있다.
     // 그때 연결을 판정하면 멀쩡한 연결을 끊겼다고 알리므로, 한 박자 뒤에 본다.
-    const stalled = now - this.lastTickMs > 500;
+    const gapMs = now - this.lastTickMs;
+    const stalled = gapMs > 500;
     this.lastTickMs = now;
-    if (stalled) this.linkGraceUntilMs = now + 600;
+    // 가려진 창은 1초에 한 번만 돌아 늘 '멈칫한' 것처럼 보인다 → 봐주는 것은 멈칫이 시작될 때와 아주 오래 멈췄을 때뿐이다
+    if (stalled && (!this.wasStalled || gapMs > 90_000)) this.linkGraceUntilMs = now + 600;
+    this.wasStalled = stalled;
 
     for (const entry of Object.values(s.vehicles)) {
       if (!entry.frame || now < this.linkGraceUntilMs) continue;
@@ -781,7 +845,7 @@ export class Session {
       const before = this.trackPoint.get(sysId);
       if (f) this.trackPoint.set(sysId, { latDeg: f.latDeg, lonDeg: f.lonDeg });
       if (!f || !before || s.terrain !== 'world' || !this.datumReady.has(sysId) || entry.link !== 'ok'
-        || !f.armed || f.altRelM < 1 || f.groundSpeedMs < 1.5 || distanceM(before, f) < 1) {
+        || !isFlying(f) || f.groundSpeedMs < 1.5 || distanceM(before, f) < 1) {
         entry.terrainAhead = null;
         continue;
       }
@@ -803,7 +867,7 @@ export class Session {
       // 비행 중에는 화면에서 윗면을 재지 않는다 (장면을 따로 그려 화면이 끊긴다): 지형 + 건물·숲 자료로 본다
       void Promise.all([this.terrain.sampleParts(points, false), groundObstacles(points)]).then(([parts, buildings]) => {
         // 지형 + 건물: 앞에 고층 건물이 있어도 경고한다. 건물은 한 번만 넣는다 (자료로 계산한 높이와 화면에서 잰 윗면 중 높은 쪽)
-        const ground = parts.map(({ ground: g, top }, i) => (g === null ? null : Math.max(g + buildings[i], top ?? -Infinity)));
+        const ground = parts.map(({ ground: g, top }, i) => (g === null ? null : Math.max(g + (buildings[i] ?? 0), top ?? -Infinity)));
         let worst: { clearanceM: number; inS: number; topMslM?: number } | null = null;
         let topMslM = -Infinity;
         ground.forEach((g, i) => {
@@ -843,7 +907,7 @@ export class Session {
         this.store.update((s) => { s.muted = message.muted; });
         break;
       case 'draft':
-        this.store.update((s) => { s.draftMission = message.mission; });
+        this.store.update((s) => { s.draftMission = message.mission; s.draftSysId = message.sysId ?? null; });
         break;
       case 'fleet-draft':
         this.store.update((s) => { s.fleetDraft = message.items; });
@@ -860,6 +924,11 @@ export class Session {
       case 'avoid':
         this.store.update((s) => { const e = s.vehicles[message.sysId]; if (e) e.avoid = message.report ? { ...message.report, atMs: performance.now() } : null; });
         break;
+      case 'order':
+        this.newOrder(message.sysId);
+        if (message.to) this.heading.set(message.sysId, message.to);
+        else this.heading.delete(message.sysId);
+        break;
       case 'auto-handled':
         this.autoHandledAt.set(message.id, performance.now());
         this.store.update((s) => { s.auto = { ...s.auto, state: cancelAuto(s.auto.state, message.id) }; });
@@ -868,7 +937,7 @@ export class Session {
         // 새로 열린 창에 지금의 화면 상태를 알려 준다
         const s = this.store.state;
         this.channel.postMessage({
-          type: 'state', selectedSysId: s.selectedSysId, muted: s.muted, draft: s.draftMission, fleet: s.fleetDraft, airspace: s.airspace, auto: s.auto.config,
+          type: 'state', selectedSysId: s.selectedSysId, muted: s.muted, draft: s.draftMission, draftSysId: s.draftSysId, fleet: s.fleetDraft, airspace: s.airspace, auto: s.auto.config,
         } satisfies SyncMessage);
         break;
       }
@@ -877,6 +946,7 @@ export class Session {
           if (message.selectedSysId !== null) s.selectedSysId = message.selectedSysId;
           s.muted = message.muted;
           s.draftMission = message.draft;
+          s.draftSysId = message.draftSysId ?? null;
           s.fleetDraft = message.fleet ?? null;
           s.airspace = message.airspace;
           if (message.auto) s.auto = { ...s.auto, config: message.auto };

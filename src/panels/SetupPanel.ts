@@ -211,7 +211,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
 
   /** 관심 지점: 그 자리 표면 높이(해발)를 읽어 함께 보낸다 */
   async function roi(point: GeoPoint): Promise<void> {
-    const [surface] = await ctx.session.sampleGround([point]);
+    const [surface] = await ctx.session.samplerFor(current())([point]);
     const home = ctx.store.selected?.info.home;
     const alt = surface ?? home?.altMslM;
     if (alt === undefined || alt === null) return say('그 지점의 높이를 알 수 없어 ROI 를 보내지 않았습니다.', 'fail');
@@ -400,7 +400,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
     const p = copyPlan?.base === id ? copyPlan : null;
     const total = p?.rows.reduce((a, r) => a + r.list.length, 0) ?? 0;
     return `<div class="setup-bar"><button class="tool-button" data-act="copy-compare" title="기체 번호 · 센서 보정값 · 조종기 끝값은 옮기지 않습니다">같은 기종 ${n}대를 이 기체에 맞추기</button>${total ? `<button class="tool-button active" data-act="copy-write">다른 값 ${total}개 쓰기</button>` : ''}</div>`
-      + (p ? p.rows.map((r) => `<details class="setup-group"><summary>${escapeHtml(vehicleName(r.sysId))}<span class="setup-have">${r.note || `다른 값 ${r.list.length}개`}</span></summary>${r.list.map((x) => `<div class="safety-param"><span>${x.name}</span><span>${Number(x.from.toPrecision(6))} → ${Number(x.to.toPrecision(6))}</span></div>`).join('')}</details>`).join('') : '');
+      + (p ? p.rows.map((r) => `<details class="setup-group"><summary>${escapeHtml(vehicleName(r.sysId))}<span class="setup-have">${r.note || `다른 값 ${r.list.length}개`}</span></summary>${r.list.map((x) => `<div class="safety-param"><span>${escapeHtml(x.name)}</span><span>${Number(x.from.toPrecision(6))} → ${Number(x.to.toPrecision(6))}</span></div>`).join('')}</details>`).join('') : '');
   };
 
   const control = (spec: Spec, raw: number | null | undefined): string => {
@@ -423,7 +423,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
     box.innerHTML = shown.map((k) => {
       const fv = fileValues?.[k];
       const diff = fv !== undefined && differs(values[k], fv);
-      return `<div class="setup-row${diff ? ' diff' : ''}"><span class="setup-name">${k}</span><input type="number" data-param="${k}" value="${values[k] === null ? '' : Number((values[k] as number).toPrecision(7))}" step="any">${fv !== undefined ? `<span class="setup-file">파일 ${fv}</span>` : '<span></span>'}</div>`;
+      return `<div class="setup-row${diff ? ' diff' : ''}"><span class="setup-name">${escapeHtml(k)}</span><input type="number" data-param="${escapeHtml(k)}" value="${values[k] === null ? '' : Number((values[k] as number).toPrecision(7))}" step="any">${fv !== undefined ? `<span class="setup-file">파일 ${fv}</span>` : '<span></span>'}</div>`;
     }).join('') + (names.length > shown.length ? `<div class="airspace-note">${names.length}개 중 400개만 보입니다. 검색어로 좁혀 주세요.</div>` : names.length ? '' : '<div class="airspace-note">해당하는 파라미터가 없습니다.</div>');
     const count = pane.querySelector('.setup-count');
     if (count) setText(count as HTMLElement, `${names.length} / ${Object.keys(values).length}개`);

@@ -80,7 +80,12 @@ function toRaw(item: MissionItem, index: number): RawItem {
     case 'TAKEOFF':
       return { id, command: CMD.TAKEOFF, frame: FRAME.RELATIVE, p: [0, 0, 0, 0, item.latDeg, item.lonDeg, item.altRelM] };
     case 'WAYPOINT':
-      return { id, command: CMD.WAYPOINT, frame: FRAME.RELATIVE, p: [0, 0, 0, 0, item.latDeg, item.lonDeg, item.altRelM] };
+      return { id, command: item.raw?.command ?? CMD.WAYPOINT, frame: FRAME.RELATIVE, p: [...(item.raw?.params ?? [0, 0, 0, 0]), item.latDeg, item.lonDeg, item.altRelM] };
+    case 'OTHER': {
+      const r = item.raw ?? { command: 0, frame: FRAME.MISSION, params: [0, 0, 0, 0], x: 0, y: 0, z: 0 };
+      const unit = r.frame === FRAME.MISSION ? 1 : 1e7;
+      return { id, command: r.command, frame: r.frame, p: [...r.params, r.x / unit, r.y / unit, r.z] };
+    }
     case 'LAND':
       return { id, command: CMD.LAND, frame: FRAME.RELATIVE, p: [0, 0, 0, 0, item.latDeg, item.lonDeg, 0] };
     case 'RTL':

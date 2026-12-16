@@ -31,6 +31,8 @@ export interface GeoFeature {
 /** 자료를 나눠 받는 칸 크기 (도). 위도 37° 에서 약 440 m × 400 m */
 export const CELL_DEG = 0.0045;
 const PER_CELL_LIMIT = 1500;
+/** 기억해 두는 칸 수 (전국을 돌아다녀도 메모리가 끝없이 늘지 않게) */
+const CACHE_CELLS = 1200;
 const MIN_AREA_M2 = 12;
 /** 비행 점검에서 외곽선 바깥으로 더 띄우는 거리 (m): 외곽선 오차·기체 크기·바람 */
 export const BUILDING_BUFFER_M = 4;
@@ -95,7 +97,7 @@ export function toFootprint(feature: GeoFeature, index: number): Footprint | nul
 const cellOf = (lonDeg: number, latDeg: number): [number, number] => [Math.floor(lonDeg / CELL_DEG), Math.floor(latDeg / CELL_DEG)];
 const cache = new Map<string, Promise<Footprint[]>>();
 
-/** 한 칸의 건물. 칸 경계에 걸친 건물은 중심이 있는 칸이 맡는다. 받지 못하면 빈 목록 (다음에 다시 받는다) */
+/** 한 칸의 건물. 칸 경계에 걸친 건물은 중심이 있는 칸이 맡는다. 받지 못하면 던진다: "건물 없음"과 "모름"을 섞지 않는다 (다음에 다시 받는다) */
 export function fetchCell(cx: number, cy: number, base = buildingsUrl): Promise<Footprint[]> {
   if (!base) return Promise.resolve([]);
   const key = `${cx},${cy}`;
@@ -108,21 +110,20 @@ export function fetchCell(cx: number, cy: number, base = buildingsUrl): Promise<
         if (!res.ok) throw new Error(`건물 자료 응답 ${res.status}`);
         return res.json() as Promise<{ features: GeoFeature[] }>;
       })
-      .then((fc) =>
-        fc.features
+      .then((fc) => {
+        if (!Array.isArray(fc.features)) throw new Error('건물 자료 형식이 다름');
+        if (fc.features.length >= PER_CELL_LIMIT) console.warn(`건물 자료가 한 칸(${key})에서 ${PER_CELL_LIMIT}동으로 잘렸습니다 (일부 건물이 빠질 수 있음)`);
+        return fc.features
           .map(toFootprint)
           .filter((f): f is Footprint => {
             if (!f) return false;
             const [x, y] = cellOf(f.lonDeg, f.latDeg);
             return x === cx && y === cy;
-          }),
-      )
-      .catch((err: unknown) => {
-        cache.delete(key);
-        console.warn('건물 자료를 받지 못했습니다:', err);
-        return [];
+          });
       });
+    hit.catch(() => cache.delete(key));
     cache.set(key, hit);
+    if (cache.size > CACHE_CELLS) cache.delete(cache.keys().next().value as string);
   }
   return hit;
 }
@@ -168,10 +169,10 @@ export function obstacleHeightAt(list: readonly Footprint[], p: GeoPoint, buffer
 }
 
 /**
- * 여러 점의 건물 장애물 높이 (지면 위 m). 자료가 없으면 모두 0.
+ * 여러 점의 건물 장애물 높이 (지면 위 m). 그 둘레의 자료를 받지 못한 점은 null (모름). 건물 자료를 쓰지 않게 설정했으면 모두 0.
  * 점들이 걸친 칸(과 이웃 칸: 경계 건물·여유 거리)을 받아 둔다.
  */
-export async function obstacleHeights(points: readonly GeoPoint[], base = buildingsUrl): Promise<number[]> {
+export async function obstacleHeights(points: readonly GeoPoint[], base = buildingsUrl): Promise<Array<number | null>> {
   if (!base || !points.length) return points.map(() => 0);
   const keys = new Set<string>();
   for (const p of points) {
@@ -182,14 +183,21 @@ export async function obstacleHeights(points: readonly GeoPoint[], base = buildi
   const list = keys.size > 120 ? [...new Set(points.map((p) => cellOf(p.lonDeg, p.latDeg).join(',')))] : [...keys];
   const cells = await Promise.all(list.map((k) => {
     const [cx, cy] = k.split(',').map(Number);
-    return fetchCell(cx, cy, base);
+    return fetchCell(cx, cy, base).catch((err: unknown) => {
+      console.warn('건물 자료를 받지 못했습니다:', err);
+      return null;
+    });
   }));
-  const byCell = new Map<string, Footprint[]>();
+  const byCell = new Map<string, Footprint[] | null>();
   list.forEach((k, i) => byCell.set(k, cells[i]));
   return points.map((p) => {
     const [cx, cy] = cellOf(p.lonDeg, p.latDeg);
     const near: Footprint[] = [];
-    for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) near.push(...(byCell.get(`${cx + dx},${cy + dy}`) ?? []));
+    for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) {
+      const cell = byCell.get(`${cx + dx},${cy + dy}`);
+      if (cell === null) return null;
+      if (cell) near.push(...cell);
+    }
     return obstacleHeightAt(near, p);
   });
 }

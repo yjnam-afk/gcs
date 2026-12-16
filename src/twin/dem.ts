@@ -2,9 +2,10 @@
  * 서버(Node)에서 사내 DEM(Terrarium PNG) 읽기. 외부 라이브러리 없이 PNG 를 푼다.
  * 높이는 해발 높이를 그대로 쓴다 (웹 화면과 같은 기준: 지형·건물·나무가 모두 같은 기준이라 서로 맞는다).
  */
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { inflateSync } from 'node:zlib';
+import { saveFile } from './cacheFile';
 import { sampleTile, terrariumHeightM, tilePosition, tileUrl } from '../core/terrarium';
 
 /**
@@ -130,7 +131,7 @@ async function demBytes(z: number, x: number, y: number): Promise<Uint8Array | n
   const none = res.status === 404 || res.status === 204;
   if (!none && !res.ok) throw new Error(`DEM 응답 ${res.status}`);
   const bytes = none ? new Uint8Array() : new Uint8Array(await res.arrayBuffer());
-  await mkdir(DEM_DIR, { recursive: true }).then(() => writeFile(file, bytes)).catch(() => undefined);
+  await saveFile(file, bytes).catch(() => undefined);
   return bytes.length ? bytes : null;
 }
 
@@ -153,25 +154,23 @@ export function demTileStrict(z: number, x: number, y: number): Promise<DemTile 
   return hit;
 }
 
-/** DEM 타일. 못 받았으면 알리고 null (높이 한 점을 묻는 쪽처럼, 없어도 이어 가야 하는 곳에서 쓴다) */
-export function demTile(z: number, x: number, y: number): Promise<DemTile | null> {
-  return demTileStrict(z, x, y).catch((err: unknown) => {
-    console.warn('[twin] DEM 타일을 받지 못함:', `${z}/${x}/${y}`, err instanceof Error ? err.message : err);
-    return null;
-  });
-}
-
-/** 한 지점의 지면 높이 (m). 자세한 단계부터 내려가며 있는 타일을 쓴다. 자료가 없으면 0 */
+/**
+ * 한 지점의 지면 높이 (m). 자세한 단계부터 내려가며 있는 타일을 쓴다. 자료가 없는 곳(바다)은 0.
+ * 서버가 답하지 못하면 던진다: 거친 단계나 0 으로 얼버무리면 건물이 공중에 뜨거나 묻힌 채 캐시에 남는다
+ */
 export async function heightAt(lonDeg: number, latDeg: number, zoom = DEM_MAX_ZOOM): Promise<number> {
   for (let z = Math.min(zoom, DEM_MAX_ZOOM); z >= DEM_MIN_ZOOM; z -= 1) {
     const p = tilePosition(lonDeg, latDeg, z);
     const tx = Math.floor(p.x);
     const ty = Math.floor(p.y);
-    const tile = await demTile(z, tx, ty);
+    const tile = await demTileStrict(z, tx, ty);
     if (tile) return sampleTile(tile.heights, tile.size, p.x - tx, p.y - ty);
   }
   return 0;
 }
+
+/** 이름표를 놓을 높이처럼, 모르면 0 으로 두어도 되는 곳에서만 쓴다 */
+export const heightAtOrZero = (lonDeg: number, latDeg: number, zoom: number): Promise<number> => heightAt(lonDeg, latDeg, zoom).catch(() => 0);
 
 export async function heightsAt(points: ReadonlyArray<{ lonDeg: number; latDeg: number }>, zoom = DEM_MAX_ZOOM): Promise<number[]> {
   return Promise.all(points.map((p) => heightAt(p.lonDeg, p.latDeg, zoom)));

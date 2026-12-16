@@ -1,4 +1,5 @@
 import type { HomePosition } from '../src/core/types.ts';
+import { hostname } from 'node:os';
 import { loadVideoConfig, type VideoConfig } from './video.ts';
 
 export interface ServerConfig {
@@ -17,6 +18,8 @@ export interface ServerConfig {
   /** 공간분석 서버에 등록된 지역 이름 */
   terrainRegion: string;
   video: VideoConfig;
+  /** 이 서버를 부를 때 써도 되는 이름들. IP 주소·localhost·이 컴퓨터 이름은 늘 되고, 도메인으로 쓰려면 GCS_HOSTS 에 적는다 */
+  hosts: string[];
   /** 접속해 들어갈 MAVLink TCP 주소들 (GCS_TCP=호스트:포트,호스트:포트) */
   tcp: Array<{ host: string; port: number }>;
   /** 비행 기록(.tlog) 폴더. 빈 문자열이면 남기지 않는다 */
@@ -50,6 +53,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): 
     terrainEngineUrl: (env.GCS_TERRAIN_ENGINE_URL ?? '').replace(/\/+$/, ''),
     terrainRegion: env.GCS_TERRAIN_REGION ?? '',
     video: loadVideoConfig(env),
+    hosts: ['localhost', hostname(), `${hostname()}.local`, ...(env.GCS_HOSTS ?? '').split(',')].map((h) => h.trim().toLowerCase()).filter(Boolean),
     tcp: (env.GCS_TCP ?? '').split(',').map((t) => t.trim()).filter(Boolean).map((t) => {
       const at = t.lastIndexOf(':');
       return { host: at > 0 ? t.slice(0, at) : '127.0.0.1', port: Number(at >= 0 ? t.slice(at + 1) : t) };

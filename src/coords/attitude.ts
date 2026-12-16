@@ -31,14 +31,6 @@ export interface BodyAxesEnu {
 
 const DEG = Math.PI / 180;
 
-export function degToRad(deg: number): number {
-  return deg * DEG;
-}
-
-export function radToDeg(rad: number): number {
-  return rad / DEG;
-}
-
 /** 각도를 [0, 360) 으로 */
 export function wrap360(deg: number): number {
   const r = deg % 360;

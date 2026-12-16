@@ -21,15 +21,16 @@ import { searchPlaces } from './search';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { heightAt } from './dem';
 import { aerialTile } from './aerial';
-import { hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
+import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
 import { tileBounds } from './geo';
-import { hdmapAutoStatus, hdmapSettled, wantHdmap } from './hdmapAuto';
+import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdmap } from './hdmapAuto';
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
 import { areaSub, areaTileset, bakeArea } from './cityArea';
-import { emptyPng, forestHeights, forestLabels, forestTile } from './forest';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { forestHeights, forestLabels, forestTile } from './forest';
+import { readFile, stat } from 'node:fs/promises';
+import { saveFile, saveLater } from './cacheFile';
 import { join, normalize } from 'node:path';
 
 const DATA_DIR = process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data';
@@ -37,65 +38,73 @@ import { buildingCellGlb, buildingsTileset, terrainTileGlb, terrainTileset, type
 
 const BUILDINGS_URL = (process.env.TWIN_BUILDINGS_URL ?? process.env.VITE_TWIN_BUILDINGS_URL ?? 'http://10.0.120.204/collections/building_3d/items').trim();
 
-const glbCache = new Map<string, Promise<Uint8Array | null>>();
-const GLB_CACHE_LIMIT = 400;
+/** glb = null 은 "그 칸에 아무것도 없음을 확인했다". keep = false 는 자료가 덜 들어간 것: 보여 주되 저장하지 않는다 */
+interface Made { glb: Uint8Array | null; keep: boolean }
+const glbCache = new Map<string, Promise<Made>>();
+const glbSize = new Map<string, number>();
+let glbBytes = 0;
+/** 타일 하나가 몇 KB 부터 몇 MB 까지라 장 수가 아니라 크기로 묶는다 */
+const GLB_CACHE_BYTES = 256 * 1024 * 1024;
+const forget = (key: string): void => { glbBytes -= glbSize.get(key) ?? 0; glbSize.delete(key); glbCache.delete(key); };
 
-/** 만든 타일은 디스크에도 저장 → 서버를 다시 켜도 바로 나간다. 재질·형상 규칙이 바뀌면 CACHE_VERSION 을 올린다 */
-const CACHE_VERSION = 'v5';
-const CACHE_DIR = join(DATA_DIR, 'cache', CACHE_VERSION);
+/** 만든 타일은 디스크에도 저장 → 서버를 다시 켜도 바로 나간다. 재질·형상 규칙이 바뀌면 저장 자리(GLB_DIR)의 번호를 올린다 */
 const OLD_CACHE_VERSIONS = ['v4', 'v3', 'v2'];
+/** "건물 없음"은 일주일 뒤 다시 확인한다 (새로 지은 건물이 자료에 들어온다) */
+const EMPTY_KEEP_MS = 7 * 24 * 3600_000;
 
-async function fromDisk(key: string, make: () => Promise<Uint8Array | null>): Promise<Uint8Array | null> {
-  const file = join(CACHE_DIR, `${key.replace(/[^a-z0-9]+/gi, '_')}.glb`);
+async function fromDisk(key: string, make: () => Promise<Made>): Promise<Made> {
+  const file = join(GLB_DIR, `${key.replace(/[^a-z0-9]+/gi, '_')}.glb`);
+  const b = await readFile(file).catch(() => null);
+  if (b?.length) return { glb: new Uint8Array(b), keep: true };
+  if (b && Date.now() - ((await stat(file).catch(() => null))?.mtimeMs ?? 0) < EMPTY_KEEP_MS) return { glb: null, keep: true };
+  let made: Made;
   try {
-    const b = await readFile(file);
-    return b.length ? new Uint8Array(b) : null;
-  } catch {
-    /* 없음 → 만든다 */
-  }
-  let glb: Uint8Array | null;
-  try {
-    glb = await make();
+    made = await make();
   } catch (err) {
     // 원본 서버가 답하지 못할 때: 예전에 만들어 둔 것이 있으면 그것을 보여 준다 (새 캐시에는 남기지 않아, 서버가 돌아오면 다시 만든다)
     for (const old of OLD_CACHE_VERSIONS) {
       try {
         const b = await readFile(join(DATA_DIR, 'cache', old, `${key.replace(/[^a-z0-9]+/gi, '_')}.glb`));
-        if (b.length) return new Uint8Array(b);
+        if (b.length) return { glb: new Uint8Array(b), keep: false };
       } catch {
         /* 없음 */
       }
     }
     throw err;
   }
-  await mkdir(CACHE_DIR, { recursive: true });
-  await writeFile(file, glb ?? new Uint8Array());
-  return glb;
+  if (made.keep) await saveFile(file, made.glb ?? new Uint8Array()).catch(() => undefined);
+  return made;
 }
 
-function cached(key: string, make: () => Promise<Uint8Array | null>): Promise<Uint8Array | null> {
+function cached(key: string, make: () => Promise<Made>): Promise<Made> {
   let hit = glbCache.get(key);
   if (!hit) {
-    hit = fromDisk(key, make).catch((err: unknown) => {
-      glbCache.delete(key);
-      throw err;
-    });
+    hit = fromDisk(key, make);
     glbCache.set(key, hit);
-    if (glbCache.size > GLB_CACHE_LIMIT) glbCache.delete(glbCache.keys().next().value as string);
+    hit.then((m) => {
+      if (!m.keep) return forget(key);
+      const n = (m.glb?.length ?? 0) + 200;
+      glbSize.set(key, n);
+      glbBytes += n;
+      for (const old of glbSize.keys()) { if (glbBytes <= GLB_CACHE_BYTES || old === key) break; forget(old); }
+    }, () => forget(key));
   }
   return hit;
 }
 
+/** 잘못된 물음 (400 으로 답한다) */
+class BadRequest extends Error {}
+/** 자료가 있는 곳은 우리나라뿐이다. 엉뚱한 좌표(극지방 등)로 타일을 세다가 서버가 멈추지 않게 여기서 거른다 */
+function pointOf(url: URL): [number, number] {
+  const lonText = url.searchParams.get('lon'), latText = url.searchParams.get('lat');
+  const lon = Number(lonText), lat = Number(latText);
+  if (!lonText || !latText || !(lon >= 123 && lon <= 133 && lat >= 32 && lat <= 40)) throw new BadRequest('좌표가 없거나 우리나라 밖입니다');
+  return [lon, lat];
+}
+
 function areaOf(url: URL): Area {
-  const num = (v: string | null | undefined, fallback: number): number => {
-    const n = Number(v);
-    return v !== null && v !== undefined && v !== '' && Number.isFinite(n) ? n : fallback;
-  };
-  return {
-    lonDeg: num(url.searchParams.get('lon'), num(process.env.GCS_SIM_LON, 127.156)),
-    latDeg: num(url.searchParams.get('lat'), num(process.env.GCS_SIM_LAT, 37.6185)),
-    radiusM: Math.min(20_000, Math.max(300, num(url.searchParams.get('r'), 3000))),
-  };
+  const [lonDeg, latDeg] = url.searchParams.has('lon') || url.searchParams.has('lat') ? pointOf(url) : [Number(process.env.GCS_SIM_LON) || 127.156, Number(process.env.GCS_SIM_LAT) || 37.6185];
+  return { lonDeg, latDeg, radiusM: Math.min(20_000, Math.max(300, Number(url.searchParams.get('r')) || 3000)) };
 }
 
 const CORS = { 'Access-Control-Allow-Origin': '*' };
@@ -119,9 +128,9 @@ const EMPTY_GLB = (() => {
   return out;
 })();
 
-function sendGlb(res: ServerResponse, glb: Uint8Array | null): void {
-  if (!glb) glb = EMPTY_GLB; // 빈 칸: 빈 응답은 Cesium 이 파싱 오류를 낸다 → 내용 없는 glTF
-  res.writeHead(200, { ...CORS, 'Content-Type': 'model/gltf-binary', 'Cache-Control': 'max-age=3600' });
+function sendGlb(res: ServerResponse, made: Made): void {
+  const glb = made.glb ?? EMPTY_GLB; // 빈 칸: 빈 응답은 Cesium 이 파싱 오류를 낸다 → 내용 없는 glTF
+  res.writeHead(200, { ...CORS, 'Content-Type': 'model/gltf-binary', 'Cache-Control': made.keep ? 'max-age=86400' : 'no-store' });
   res.end(Buffer.from(glb.buffer, glb.byteOffset, glb.byteLength));
 }
 
@@ -133,12 +142,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
   void (async () => {
     try {
       if (path === 'height') {
-        const lon = Number(url.searchParams.get('lon'));
-        const lat = Number(url.searchParams.get('lat'));
-        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
-          res.writeHead(400, CORS).end();
-          return;
-        }
+        const [lon, lat] = pointOf(url);
         return sendJson(res, { lonDeg: lon, latDeg: lat, groundM: await heightAt(lon, lat) });
       }
       const hs = /^hillshade\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);
@@ -148,10 +152,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         let png: Uint8Array | null = await readFile(file).catch(() => null);
         if (!png) {
           png = await hillshadeTile(z, x, y);
-          if (png) {
-            const made = png;
-            void mkdir(join(DATA_DIR, 'cache', 'hillshade2'), { recursive: true }).then(() => writeFile(file, made)).catch(() => undefined);
-          }
+          if (png) saveLater(file, png);
         }
         if (!png || !png.length) {
           res.writeHead(404, CORS).end();
@@ -181,18 +182,16 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         });
       }
       if (path === 'road-path') {
-        const lon = Number(url.searchParams.get('lon'));
-        const lat = Number(url.searchParams.get('lat'));
-        const len = Number(url.searchParams.get('len')) || 600;
-        if (!Number.isFinite(lon) || !Number.isFinite(lat)) {
-          res.writeHead(400, CORS).end();
-          return;
-        }
+        const [lon, lat] = pointOf(url);
+        const len = Math.min(20_000, Math.max(50, Number(url.searchParams.get('len')) || 600));
         return sendJson(res, (await roadPath(lon, lat, len)) ?? { name: '', widthM: 0, lengthM: 0, line: [] });
       }
       if (path === 'road-widths') {
         const a = areaOf(url);
         return sendJson(res, { source: '사내 road_line (수치지형도 도로중심선의 도로폭·차로수)', widths: await roadWidths(a.lonDeg, a.latDeg) });
+      }
+      if (path === 'where') {
+        return sendJson(res, { at: await dongAt(...pointOf(url)) });
       }
       if (path === 'names') {
         const a = areaOf(url);
@@ -206,13 +205,13 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         catch (err) { console.warn('[twin] 지역 검색 실패:', err instanceof Error ? err.message : 'unknown'); return sendJson(res, { places: [], error: '지역 검색 서비스에 연결하지 못함' }); }
       }
       if (path === 'hdmap-status') return sendJson(res, hdmapAutoStatus());
-      if (path === 'airspace') return sendJson(res, await nationalAirspace(Number(url.searchParams.get('lon')), Number(url.searchParams.get('lat'))));
+      if (path === 'airspace') return sendJson(res, await nationalAirspace(...pointOf(url)));
       // 임상도: 나무 높이(점 여러 개) · 둘레 숲 이름표 · 계절 색 타일
       if (path === 'forest-height') {
         const pts = (url.searchParams.get('pts') ?? '').split(';').map((t) => t.split(',').map(Number) as [number, number]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 400);
         return sendJson(res, { heights: await forestHeights(pts) });
       }
-      if (path === 'forest-stands') return sendJson(res, await forestLabels(Number(url.searchParams.get('lon')), Number(url.searchParams.get('lat')), Number(url.searchParams.get('r'))));
+      if (path === 'forest-stands') return sendJson(res, await forestLabels(...pointOf(url), Number(url.searchParams.get('r'))));
       const ft = /^forest\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);
       if (ft) {
         const [z, x, y] = ft.slice(1).map(Number);
@@ -221,9 +220,8 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         const file = join(DATA_DIR, 'cache', 'forestTile1', `${m}_${z}_${x}_${y}.png`);
         let png: Uint8Array | null = await readFile(file).catch(() => null);
         if (!png) {
-          const made = await forestTile(z, x, y, m).catch(() => null);
-          if (made) { const keep = made; void mkdir(join(DATA_DIR, 'cache', 'forestTile1'), { recursive: true }).then(() => writeFile(file, keep)).catch(() => undefined); }
-          png = made ?? emptyPng();
+          png = await forestTile(z, x, y, m); // 못 받으면 던진다: 빈 장을 주면 화면이 한 달 동안 '숲 없음'으로 기억한다
+          saveLater(file, png);
         }
         res.writeHead(200, { ...CORS, 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=2592000, immutable' }).end(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
         return;
@@ -239,22 +237,33 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         // 이 자리의 실측 차선을 아직 받는 중이면: 그림을 오래 두지 않는다 (받고 나면 차선이 들어간 그림으로 바뀌어야 한다)
         const tb = tileBounds(z, x, y);
         const settled = hdmapSettled(tb.west, tb.south, tb.east, tb.north);
+        const noStore = { ...head, 'Cache-Control': 'no-store' };
         if (!settled) { head['Cache-Control'] = 'no-store'; wantHdmap(tb.west, tb.south, tb.east, tb.north); }
         // 넓은 장(줌 13·14)은 만드는 데 오래 걸린다 (줌 15 칸 16~64개의 자료). 화면을 그동안 세워 두지 않는다:
         // 만들어 둔 것이 있으면 그것을, 없으면 빈 장을 바로 주고 뒤에서 한 장씩 만들어 둔다 (다음에 열 때 나온다)
         if (z < 15) {
-          const ready: Uint8Array | null = await readFile(join(DATA_DIR, 'cache', 'paint12', `${z}_${x}_${y}.png`)).catch(() => null);
-          if (ready) { res.writeHead(200, head).end(Buffer.from(ready)); return; }
+          const ready = await readFile(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null);
+          if (ready) { res.writeHead(200, head).end(ready); return; }
+          const old = await oldPaint(z, x, y);
           wideQueue = wideQueue.then(() => paintTile(z, x, y, true)).then(() => undefined, () => undefined);
-          res.writeHead(200, { ...head, 'Cache-Control': 'no-store' }).end(Buffer.from(encodePng(new Uint8Array(4), 1, 1)));
+          res.writeHead(200, noStore).end(old ?? Buffer.from(encodePng(new Uint8Array(4), 1, 1)));
           return;
         }
-        const png = await paintTile(z, x, y);
-        if (!png) {
+        // 지난 규칙으로 그려 둔 것이 있으면 그것을 먼저 보여 주고, 새 그림은 뒤에서 만든다 (규칙이 조금 바뀌었다고 화면을 기다리게 하지 않는다)
+        if (!painting.has(`${z}_${x}_${y}`) && !(await stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null))) {
+          const old = await oldPaint(z, x, y);
+          if (old) {
+            repaint(z, x, y);
+            res.writeHead(200, noStore).end(old);
+            return;
+          }
+        }
+        const paint = await paintTile(z, x, y);
+        if (!paint) {
           res.writeHead(404, CORS).end();
           return;
         }
-        res.writeHead(200, head).end(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
+        res.writeHead(200, paint.keep ? head : noStore).end(Buffer.from(paint.png.buffer, paint.png.byteOffset, paint.png.byteLength));
         return;
       }
       const g = /^ground\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);
@@ -271,10 +280,12 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
       }
       // vworld3d-2/ 는 같은 자료의 다른 이름: 예전에 빈 응답을 하루 동안 기억해 둔 화면(Unity 의 요청 캐시)이 새로 받게 한다
       // 운용 구역 건물 목록을 미리 합친 것 (없으면 404 → 화면은 원본 목록으로 뜨고, 그사이 뒤에서 만든다)
-      if (path === 'vworld3d/area.json' || path === 'vworld3d/area-rev') {
-        const a = areaOf(url);
-        const pack = await areaTileset(a.lonDeg, a.latDeg);
-        if (path === 'vworld3d/area-rev') return sendJson(res, { rev: pack?.rev ?? null });
+      // 자리는 주소의 길에 적는다 (?lon= 으로 적으면 화면이 그 꼬리를 건물 조각 주소마다 붙여, 저장해 둔 조각을 두고 새로 받는다)
+      const area = /^vworld3d\/area\/([\d.]+)_([\d.]+)\/(area(?:-[a-z0-9]+)?\.json|area-rev)$/.exec(path);
+      if (area) {
+        const [lon, lat] = pointOf(new URL(`http://localhost/?lon=${area[1]}&lat=${area[2]}`));
+        const pack = await areaTileset(lon, lat);
+        if (area[3] === 'area-rev') return sendJson(res, { rev: pack?.rev ?? null });
         if (!pack) { res.writeHead(404, { ...CORS, 'Cache-Control': 'no-store' }).end(); return; }
         const tag = `"${pack.rev}"`;
         const h = { ...CORS, 'Content-Type': 'application/json', 'Cache-Control': 'no-cache', ETag: tag };
@@ -309,7 +320,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         let body = new Uint8Array(await r.arrayBuffer());
         if (body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf) body = body.subarray(3);
         const out = Buffer.from(body.buffer, body.byteOffset, body.byteLength);
-        if (r.ok && out.length) void mkdir(join(DATA_DIR, 'cache', 'vworld3d'), { recursive: true }).then(() => writeFile(file, out)).catch(() => undefined);
+        if (r.ok && out.length) saveLater(file, out);
         // 실패했거나 빈 응답은 기억하지 않게 한다
         res.writeHead(r.status, r.ok && out.length ? head : { ...head, 'Cache-Control': 'no-store' });
         res.end(out);
@@ -329,22 +340,31 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
       }
       if (path === 'terrain/tileset.json') return sendJson(res, terrainTileset(areaOf(url), undefined, url.searchParams.get('style') === 'aerial' ? 'aerial' : 'material'));
       if (path === 'buildings/tileset.json') return sendJson(res, buildingsTileset(areaOf(url)));
+      const fill = /^buildings\/at\/([\d.]+)_([\d.]+)\/tileset\.json$/.exec(path); // 웹 지도용 (위와 같은 까닭으로 자리를 길에 적는다)
+      if (fill) return sendJson(res, buildingsTileset(areaOf(new URL(`http://localhost/?lon=${fill[1]}&lat=${fill[2]}`))));
       let m = /^terrain\/(\d+)\/(\d+)\/(\d+)\.glb$/.exec(path);
       if (m) {
         const [z, x, y] = m.slice(1).map(Number);
         const q = url.searchParams.get('style');
         const style = q === 'aerial' || q === 'far' ? q : 'material';
-        return sendGlb(res, await cached(`${style === 'aerial' ? 'ta' : style === 'far' ? 'tf' : 't'}/${z}/${x}/${y}`, () => terrainTileGlb(z, x, y, style)));
+        return sendGlb(res, await cached(`${style === 'aerial' ? 'ta' : style === 'far' ? 'tf' : 't'}/${z}/${x}/${y}`, async () => {
+          const tb = tileBounds(z, x, y);
+          const epoch = paintEpoch();
+          const settled = style !== 'material' || hdmapSettled(tb.west, tb.south, tb.east, tb.north);
+          const t = await terrainTileGlb(z, x, y, style);
+          return { glb: t.glb, keep: t.complete && settled && epoch === paintEpoch() };
+        }));
       }
       m = /^buildings\/(-?\d+)\/(-?\d+)\.glb$/.exec(path);
       if (m) {
         const [cx, cy] = m.slice(1).map(Number);
-        return sendGlb(res, await cached(`b2/${cx}/${cy}`, async () => (await buildingCellGlb(cx, cy, BUILDINGS_URL))?.glb ?? null));
+        return sendGlb(res, await cached(`b3/${cx}/${cy}`, async () => ({ glb: (await buildingCellGlb(cx, cy, BUILDINGS_URL))?.glb ?? null, keep: true })));
       }
       res.writeHead(404, CORS).end();
     } catch (err) {
+      if (err instanceof BadRequest) { res.writeHead(400, { ...CORS, 'Content-Type': 'text/plain; charset=utf-8' }).end(err.message); return; }
       console.warn('[twin] 요청 처리 실패:', url.pathname, err instanceof Error ? err.message : err);
-      if (!res.headersSent) res.writeHead(500, CORS);
+      if (!res.headersSent) res.writeHead(503, { ...CORS, 'Cache-Control': 'no-store', 'Retry-After': '10' });
       res.end();
     }
   })();
@@ -353,17 +373,28 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
 
 // ---------------------------------------------------------------- 바닥 그림 (웹 지도)
 
-const painting = new Map<string, Promise<Uint8Array | null>>();
+interface Paint { png: Uint8Array; keep: boolean }
+const painting = new Map<string, Promise<Paint | null>>();
+/** 지난 규칙(paint12)으로 그려 둔 그림. 새 그림이 만들어질 때까지 대신 보여 준다 */
+const oldPaint = (z: number, x: number, y: number): Promise<Buffer | null> => readFile(join(DATA_DIR, 'cache', 'paint12', `${z}_${x}_${y}.png`)).catch(() => null);
+/** 새 규칙으로 다시 그릴 것들: 뒤에서 한 장씩 */
+const repainting = new Set<string>();
+function repaint(z: number, x: number, y: number): void {
+  const key = `${z}_${x}_${y}`;
+  if (repainting.has(key)) return;
+  repainting.add(key);
+  wideQueue = wideQueue.then(() => paintTile(z, x, y, true)).then(() => undefined, () => undefined).finally(() => repainting.delete(key));
+}
 /** 넓은 장(줌 13·14)을 뒤에서 한 장씩 만드는 줄 */
 let wideQueue: Promise<void> = Promise.resolve();
 
-/** 바닥 그림 한 장: 디스크에 있으면 그것을, 없으면 만들어 디스크에 둔다. 같은 장을 동시에 두 번 만들지 않는다 */
 /** 화면이 지금 기다리는 바닥 그림 수. 미리 만들기(뒤에서 하는 일)는 이것이 0 이 될 때까지 비켜 선다 */
 let screenWaiting = 0;
 let screenLastAt = 0;
 /** 뒤에서 만들던 장을 화면이 요청하면 그 장은 바로 이어서 만든다 */
 const urgent = new Set<string>();
-function paintTile(z: number, x: number, y: number, background = false): Promise<Uint8Array | null> {
+/** 바닥 그림 한 장: 디스크에 있으면 그것을, 없으면 만들어 디스크에 둔다. 같은 장을 동시에 두 번 만들지 않는다 */
+function paintTile(z: number, x: number, y: number, background = false): Promise<Paint | null> {
   const key = `${z}_${x}_${y}`;
   let job = painting.get(key);
   if (!background) {
@@ -383,19 +414,21 @@ function paintTile(z: number, x: number, y: number, background = false): Promise
   }
   return job;
 }
-function paintJob(z: number, x: number, y: number, key: string, gate: (() => Promise<void>) | undefined): Promise<Uint8Array | null> {
+function paintJob(z: number, x: number, y: number, key: string, gate: (() => Promise<void>) | undefined): Promise<Paint | null> {
   let job = painting.get(key);
   if (!job) {
-    const file = join(DATA_DIR, 'cache', 'paint12', `${key}.png`);
+    const file = join(PAINT_DIR, `${key}.png`);
     job = (async () => {
-      const hit: Uint8Array | null = await readFile(file).catch(() => null);
-      if (hit) return hit;
+      const hit = await readFile(file).catch(() => null);
+      if (hit) return { png: hit, keep: true };
       if (gate) await gate();
+      const epoch = paintEpoch();
       const made = await groundTile(z, x, y, 'map', gate);
       if (!('png' in made)) return null;
-      const keep = made.png;
-      void mkdir(join(DATA_DIR, 'cache', 'paint12'), { recursive: true }).then(() => writeFile(file, keep)).catch(() => undefined);
-      return keep;
+      // 자료가 빠졌거나, 그리는 사이에 새 실측 차선이 들어왔으면 남기지 않는다 (다음 요청 때 다시 그린다)
+      const keep = !made.incomplete && epoch === paintEpoch();
+      if (keep) saveLater(file, made.png);
+      return { png: made.png, keep };
     })().finally(() => { painting.delete(key); urgent.delete(key); });
     painting.set(key, job);
   }
@@ -413,7 +446,7 @@ let areas: Array<[number, number]> = [];
 function rememberArea(lon: number, lat: number): void {
   const p: [number, number] = [Math.round(lon * 50) / 50, Math.round(lat * 50) / 50];
   areas = [p, ...areas.filter((a) => a[0] !== p[0] || a[1] !== p[1])].slice(0, 8);
-  void mkdir(join(DATA_DIR, 'cache'), { recursive: true }).then(() => writeFile(AREAS_FILE, JSON.stringify(areas))).catch(() => undefined);
+  saveLater(AREAS_FILE, JSON.stringify(areas));
 }
 // 건물을 건네는 프로세스: 켜자마자 지금 띄운 자리와 최근에 본 자리의 건물 목록을 합쳐 둔다 (화면이 열리기 전에)
 if (process.env.TWIN_ROLE === 'relay') {

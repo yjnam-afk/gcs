@@ -88,6 +88,22 @@ describe('자동 대응', () => {
     expect(stepAuto(EMPTY_AUTO_STATE, [ahead], { ...DEFAULT_AUTO_CONFIG, kinds: { ...DEFAULT_AUTO_CONFIG.kinds, terrain: false } }, 0, none).armed).toEqual([]);
   });
 
+  it('배터리가 낮음에서 위험으로 커지면, 이미 복귀를 보냈거나 취소했어도 착륙을 다시 센다', () => {
+    const low = alert({ id: '1:battery', command: { label: '복귀', command: { type: 'RTL' } } });
+    const critical = alert({ id: '1:battery', command: { label: '즉시 착륙', command: { type: 'LAND' } } });
+    let r = stepAuto(EMPTY_AUTO_STATE, [low], on, 0, none);
+    r = stepAuto(r.state, [low], on, 10_000, none);
+    expect(r.fire.map((f) => f.command.type)).toEqual(['RTL']);
+    r = stepAuto(r.state, [critical], on, 20_000, none);
+    expect(r.state.pending['1:battery'].dueMs).toBe(30_000);
+    r = stepAuto(r.state, [critical], on, 30_000, none);
+    expect(r.fire.map((f) => f.command.type)).toEqual(['LAND']);
+    // 세는 도중에 바뀌면 남은 시간도 새로 센다
+    r = stepAuto(EMPTY_AUTO_STATE, [low], on, 0, none);
+    r = stepAuto(r.state, [critical], on, 9_000, none);
+    expect(r.state.pending['1:battery'].dueMs).toBe(19_000);
+  });
+
   it('경고 종류를 가린다', () => {
     expect(autoKindOf('2:fence')).toBe('fence');
     expect(autoKindOf('2:terrain-ahead')).toBe('terrain');

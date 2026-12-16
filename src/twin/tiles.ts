@@ -11,7 +11,7 @@ import type { Vec2 } from '../procgen/types';
 import { DEM_MAX_ZOOM, demTileStrict, heightAt, heightsAt } from './dem';
 import { aerialTile, type AerialImage } from './aerial';
 import { groundTile } from './ground';
-import { covered, vworldBoxes, type Coverage } from './vworldCoverage';
+import { covered, vworldBoxes } from './vworldCoverage';
 import { BAY_M, FLOOR_M, facadePng } from './facade';
 import type { BuildingUse } from '../core/buildings';
 
@@ -20,6 +20,7 @@ async function groundImage(z: number, x: number, y: number): Promise<AerialImage
   if (z < 13) return null;
   // 실패는 그대로 던진다 (바닥 없는 회색 타일을 캐시에 남기지 않는다)
   const t = await groundTile(z, x, y);
+  if ('png' in t && t.incomplete) throw new Error('도로 중심선 자료를 받지 못함');
   return 'png' in t ? { type: 'image/png', body: t.png } : null;
 }
 const GROUND_MAX_ZOOM = 19;
@@ -237,8 +238,11 @@ export function terrainTileset(area: Area, maxZoom = DEM_MAX_ZOOM, style: 'mater
   };
 }
 
-/** 지형 타일 한 장: DEM 을 33×33 격자로 읽어 메시로 (가장자리에 치마를 달아 이웃 단계와의 틈을 가린다) */
-export async function terrainTileGlb(z: number, x: number, y: number, style: 'material' | 'aerial' | 'far' = 'material'): Promise<Uint8Array> {
+/**
+ * 지형 타일 한 장: DEM 을 33×33 격자로 읽어 메시로 (가장자리에 치마를 달아 이웃 단계와의 틈을 가린다).
+ * complete = 바닥 사진이 빠짐없이 들어갔다. 빠진 것은 보여 주기만 하고 캐시에 남기지 않는다
+ */
+export async function terrainTileGlb(z: number, x: number, y: number, style: 'material' | 'aerial' | 'far' = 'material'): Promise<{ glb: Uint8Array; complete: boolean }> {
   const b = tileBounds(z, x, y);
   const lon0 = (b.west + b.east) / 2;
   const lat0 = (b.south + b.north) / 2;
@@ -344,10 +348,11 @@ export async function terrainTileGlb(z: number, x: number, y: number, style: 'ma
       return { positions: p, normals: nr, uvs: t, indices: new Uint32Array(ix), image };
     }),
   );
+  const complete = prims.every((p) => p.image !== null) || style === 'material';
   // 치마 (틈 가리개): 사진 없이 회색
   const mainTris = (GRID - 1) * (GRID - 1) * 6;
   prims.push({ positions: yUpPos, normals: yUpNrm, uvs: new Float32Array(uv), indices: new Uint32Array(idx.slice(mainTris)), image: null });
-  return texturedGlb(prims);
+  return { glb: texturedGlb(prims), complete };
 }
 
 // ---------------------------------------------------------------- 건물
@@ -364,7 +369,7 @@ export function buildingsTileset(area: Area): object {
         boundingVolume: { region: [toRad(cx * CELL_DEG - 0.0005), toRad(cy * CELL_DEG - 0.0005), toRad((cx + 1) * CELL_DEG + 0.0005), toRad((cy + 1) * CELL_DEG + 0.0005), -60, 900] },
         // 칸 크기(약 400 m) 정도 떨어지면 내린다
         geometricError: 0,
-        content: { uri: `${cx}/${cy}.glb?v=fill2` },
+        content: { uri: `/twin/buildings/${cx}/${cy}.glb?v=fill3` },
       });
     }
   }
@@ -388,7 +393,7 @@ export async function buildingCellGlb(cx: number, cy: number, baseUrl: string): 
   if (!list.length) return null;
   const kx = 111_320 * Math.cos(toRad(originLat));
   // 브이월드 실사 건물이 이미 있는 자리는 건너뛴다 (빈 곳만 사내 자료로 채움)
-  const taken = await vworldBoxes([cx * CELL_DEG, cy * CELL_DEG, (cx + 1) * CELL_DEG, (cy + 1) * CELL_DEG]).catch((): Coverage => ({ small: [], large: [] }));
+  const taken = await vworldBoxes([cx * CELL_DEG, cy * CELL_DEG, (cx + 1) * CELL_DEG, (cy + 1) * CELL_DEG]);
   const free = list.filter((fp) => {
     let w = Infinity, s = Infinity, e = -Infinity, n = -Infinity;
     for (const [x, y] of fp.ring) { w = Math.min(w, x); e = Math.max(e, x); s = Math.min(s, y); n = Math.max(n, y); }
