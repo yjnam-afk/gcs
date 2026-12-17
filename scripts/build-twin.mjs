@@ -5,6 +5,10 @@ await build({
   configFile: false,
   publicDir: false,
   logLevel: 'warn',
-  build: { ssr: 'src/twin/server.ts', outDir: 'dist-twin', emptyOutDir: true, target: 'node22' },
+  build: {
+    ssr: true, outDir: 'dist-twin', emptyOutDir: true, target: 'node22',
+    // compose: 바닥을 합치는 일꾼이 따로 불러 쓴다
+    rollupOptions: { input: { server: 'src/twin/server.ts', compose: 'src/twin/compose.ts' }, output: { entryFileNames: '[name].js', chunkFileNames: '[name]-[hash].js' } },
+  },
 });
 console.log('dist-twin/server.js 생성');

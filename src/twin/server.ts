@@ -24,6 +24,7 @@ import { aerialTile } from './aerial';
 import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
 import { tileBounds } from './geo';
+import { mapTile } from './mapTile';
 import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdmap } from './hdmapAuto';
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
@@ -239,31 +240,29 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         const settled = hdmapSettled(tb.west, tb.south, tb.east, tb.north);
         const noStore = { ...head, 'Cache-Control': 'no-store' };
         if (!settled) { head['Cache-Control'] = 'no-store'; wantHdmap(tb.west, tb.south, tb.east, tb.north); }
-        // 넓은 장(줌 13·14)은 만드는 데 오래 걸린다 (줌 15 칸 16~64개의 자료). 화면을 그동안 세워 두지 않는다:
-        // 만들어 둔 것이 있으면 그것을, 없으면 빈 장을 바로 주고 뒤에서 한 장씩 만들어 둔다 (다음에 열 때 나온다)
-        if (z < 15) {
-          const ready = await readFile(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null);
-          if (ready) { res.writeHead(200, head).end(ready); return; }
-          const old = await oldPaint(z, x, y);
-          wideQueue = wideQueue.then(() => paintTile(z, x, y, true)).then(() => undefined, () => undefined);
-          res.writeHead(200, noStore).end(old ?? Buffer.from(encodePng(new Uint8Array(4), 1, 1)));
-          return;
-        }
-        // 지난 규칙으로 그려 둔 것이 있으면 그것을 먼저 보여 주고, 새 그림은 뒤에서 만든다 (규칙이 조금 바뀌었다고 화면을 기다리게 하지 않는다)
-        if (!painting.has(`${z}_${x}_${y}`) && !(await stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null))) {
-          const old = await oldPaint(z, x, y);
-          if (old) {
-            repaint(z, x, y);
-            res.writeHead(200, noStore).end(old);
-            return;
-          }
-        }
-        const paint = await paintTile(z, x, y);
+        const paint = await paintFor(z, x, y);
         if (!paint) {
           res.writeHead(404, CORS).end();
           return;
         }
-        res.writeHead(200, paint.keep ? head : noStore).end(Buffer.from(paint.png.buffer, paint.png.byteOffset, paint.png.byteLength));
+        res.writeHead(200, paint.keep ? head : noStore).end(paint.png ?? Buffer.from(encodePng(new Uint8Array(4), 1, 1)));
+        return;
+      }
+      // 웹 지도 바닥: 사진·바닥 그림·계절 숲 색을 한 장으로 합친 것
+      const mt = /^map\/(\d+)\/(\d+)\/(\d+)\.jpg$/.exec(path);
+      if (mt) {
+        const [z, x, y] = mt.slice(1).map(Number);
+        const month = Math.round(Number(url.searchParams.get('m')));
+        if (z < 6 || z > 18 || !(month >= 1 && month <= 12)) { res.writeHead(404, CORS).end(); return; }
+        let settled = true;
+        if (z >= 13) {
+          const tb = tileBounds(z, x, y);
+          settled = hdmapSettled(tb.west, tb.south, tb.east, tb.north);
+          if (!settled) wantHdmap(tb.west, tb.south, tb.east, tb.north);
+        }
+        const made = await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => (await paintFor(z, x, y)) ?? { png: null, keep: false });
+        res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': made.keep && settled ? 'public, max-age=2592000, immutable' : 'no-store' });
+        res.end(made.body);
         return;
       }
       const g = /^ground\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);
@@ -375,6 +374,26 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
 
 interface Paint { png: Uint8Array; keep: boolean }
 const painting = new Map<string, Promise<Paint | null>>();
+/** 화면에 줄 바닥 그림. 만드는 데 오래 걸리는 것은 기다리지 않는다: png 가 null 이면 아직 없음 (뒤에서 만든다) */
+async function paintFor(z: number, x: number, y: number): Promise<{ png: Uint8Array | null; keep: boolean } | null> {
+  const key = `${z}_${x}_${y}`;
+  const file = join(PAINT_DIR, `${key}.png`);
+  // 넓은 장(줌 13·14)은 만드는 데 오래 걸린다 (줌 15 칸 16~64개의 자료). 화면을 그동안 세워 두지 않는다:
+  // 만들어 둔 것이 있으면 그것을, 없으면 없다고 바로 답하고 뒤에서 한 장씩 만들어 둔다 (다음에 열 때 나온다)
+  if (z < 15) {
+    const ready = await readFile(file).catch(() => null);
+    if (ready) return { png: ready, keep: true };
+    const old = await oldPaint(z, x, y);
+    wideQueue = wideQueue.then(() => paintTile(z, x, y, true)).then(() => undefined, () => undefined);
+    return { png: old, keep: false };
+  }
+  // 지난 규칙으로 그려 둔 것이 있으면 그것을 먼저 보여 주고, 새 그림은 뒤에서 만든다 (규칙이 조금 바뀌었다고 화면을 기다리게 하지 않는다)
+  if (!painting.has(key) && !(await stat(file).catch(() => null))) {
+    const old = await oldPaint(z, x, y);
+    if (old) { repaint(z, x, y); return { png: old, keep: false }; }
+  }
+  return paintTile(z, x, y);
+}
 /** 지난 규칙(paint12)으로 그려 둔 그림. 새 그림이 만들어질 때까지 대신 보여 준다 */
 const oldPaint = (z: number, x: number, y: number): Promise<Buffer | null> => readFile(join(DATA_DIR, 'cache', 'paint12', `${z}_${x}_${y}.png`)).catch(() => null);
 /** 새 규칙으로 다시 그릴 것들: 뒤에서 한 장씩 */
@@ -488,9 +507,11 @@ function warmPaint(lon: number, lat: number): void {
   const started = Date.now();
   warming = warming.then(async () => {
     let made = 0;
+    const month = new Date().getMonth() + 1;
     for (const [z, x, y] of todo) {
       const t0 = Date.now();
-      await paintTile(z, x, y, true).catch(() => null);
+      const paint = await paintTile(z, x, y, true).catch(() => null);
+      if (paint?.keep) await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
       if (Date.now() - t0 > 20) { made += 1; await new Promise((r) => setTimeout(r, 15)); } // 새로 만든 장이면 숨을 돌린다 (화면이 요청한 장이 먼저 나가게)
     }
     console.info(`[twin] 바닥 그림 미리 만들기 끝: ${todo.length}장 중 새로 ${made}장 (${Math.round((Date.now() - started) / 1000)}초)`);

@@ -44,7 +44,7 @@ const twinBundle = join(here, '..', 'dist-twin', 'server.js');
 //   2번: 받아 둔 것을 그대로 건네는 것 (실사 건물 · 항공사진 · 음영). 계산이 없어 빠르다 → 바닥 그림 계산 뒤에 줄 서지 않게 따로 둔다
 const TWIN_COUNT = 3;
 const RELAY_PATHS = /^\/twin\/(vworld3d|vworld3d-2|ground|hillshade)(\/|\?|$)/;
-const WEB_PATHS = /^\/twin\/(paint|lanes|names|search|road-widths|road-path|hillshade|vworld3d|vworld3d-2|hdmap-status|airspace|ground|forest|forest-height|forest-stands)(\/|\?|$)/;
+const WEB_PATHS = /^\/twin\/(map|paint|lanes|names|search|road-widths|road-path|hillshade|vworld3d|vworld3d-2|hdmap-status|airspace|ground|forest|forest-height|forest-stands)(\/|\?|$)/;
 const twins: Array<ChildProcess | null> = Array.from({ length: TWIN_COUNT }, () => null);
 let twinRestarts = 0;
 let closing = false;

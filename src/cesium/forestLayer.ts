@@ -36,19 +36,21 @@ export function seasonMonth(): number {
   return new Date().getMonth() + 1;
 }
 
-export function attachForest(viewer: Viewer): void {
+/** setVisible: 숲 색 덧입힘 (항공사진 바닥일 때만 쓴다. 합친 바닥에는 들어 있다) */
+export function attachForest(viewer: Viewer): { setVisible: (on: boolean) => void } {
   let layer: ImageryLayer | null = null;
+  let wanted = false;
   const applySeason = (): void => {
     if (viewer.isDestroyed()) return;
     if (layer) viewer.imageryLayers.remove(layer, true);
     layer = null;
+    if (!wanted) { viewer.scene.requestRender(); return; }
     const m = seasonMonth();
     if (m >= 6 && m <= 8) { viewer.scene.requestRender(); return; } // 여름: 사진 그대로
     layer = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/forest/{z}/{x}/{y}.png?m=${m}`, maximumLevel: 15, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {});
     viewer.imageryLayers.add(layer);
     viewer.scene.requestRender();
   };
-  applySeason();
   window.addEventListener('gcs-season', applySeason);
 
   const labels = viewer.scene.primitives.add(new LabelCollection({ scene: viewer.scene })) as LabelCollection;
@@ -106,4 +108,5 @@ export function attachForest(viewer: Viewer): void {
     if (viewer.isDestroyed()) window.clearInterval(timer);
     else refresh();
   }, 4000);
+  return { setVisible: (on) => { if (on !== wanted) { wanted = on; applySeason(); } } };
 }

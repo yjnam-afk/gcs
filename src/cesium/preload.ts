@@ -49,6 +49,8 @@ const OPENING_MAX = 16;
 const OPENING_MAX_FLYING = 48;
 /** 지도가 막 열렸을 때는 조작이 먼저다: 나는 기체가 없으면 이만큼 있다가 둘레를 받기 시작한다 */
 const SETTLE_MS = 4000;
+/** 앞길을 훑는 간격. 장면마다 훑으면 장면 하나에 5~11 ms 가 더 든다 (건물을 그리는 것만큼) */
+const PASS_MS = 120;
 const ROOMY_BYTES = 1800 * 1024 * 1024;
 
 /** nextViews: 앞으로 볼 화면들 (가까운 것부터). 빈 목록이면 쉰다. onPending: 앞길에 아직 못 받은 건물이 있는지 */
@@ -62,6 +64,13 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
   let since = 0;
   let frames = 0;
   let active = false;
+  let passAt = 0;
+  let wake = 0;
+  /** 다음에 훑을 때 장면이 한 번 돌게 한다 (그사이 화면을 쉬지 않고 그리게 하지 않는다) */
+  const again = (): void => {
+    if (wake) return;
+    wake = window.setTimeout(() => { wake = 0; if (!viewer.isDestroyed()) scene.requestRender(); }, PASS_MS);
+  };
   /** 앞길을 다 받았으면 이때까지 쉰다 (보이지 않는 화면을 훑는 일도 장면마다 10 ms 가 든다) */
   let restUntil = 0;
   let missed = false;
@@ -107,13 +116,13 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     }, 0);
     const flying = document.body.dataset.flying === '1';
     const most = flying ? OPENING_MAX_FLYING : now - openedAt < SETTLE_MS || openedAt === Number.POSITIVE_INFINITY ? -1 : OPENING_MAX;
-    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most;
-    if (active) aim(views[index]);
+    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most && now - passAt >= PASS_MS;
+    if (active) { passAt = now; aim(views[index]); }
   });
   scene.postRender.addEventListener(() => {
     if (!active) {
       if (!views.length) onPending?.(false);
-      else if (performance.now() >= restUntil) scene.requestRender(); // 펼치던 것이 끝나기를 기다리는 중: 이어서 받으려면 장면이 돌아야 한다
+      else if (performance.now() >= restUntil) again(); // 펼치던 것이 끝나기를 기다리는 중: 이어서 받으려면 장면이 돌아야 한다
       return;
     }
     frames += 1;
@@ -135,8 +144,6 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
       }
       since = now;
       frames = 0;
-    } else if (waiting > 0) {
-      scene.requestRender();
-    }
+    } else again();
   });
 }

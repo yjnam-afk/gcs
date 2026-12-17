@@ -1,7 +1,8 @@
 /**
  * 쿼드콥터 3D 모델을 코드로 만들어 glTF data URI 로 돌려준다 (외부 모델 파일 없음).
  * glTF 좌표: +Z 앞, +Y 위, +X 왼쪽. 앞쪽 팔·프로펠러를 주황으로 칠해 기수 방향이 보이게 한다.
- * 프로펠러 4개는 따로 떨어진 노드이고, glTF 애니메이션으로 돈다 (시동이 걸렸을 때만 재생).
+ * 몸체와 프로펠러를 한 메시에 담고 뼈대(skin)로 프로펠러만 돌린다 (시동이 걸렸을 때만 재생).
+ * 프로펠러를 따로 두면 한 대에 그리기 명령이 11개씩 나가, 30대가 뜨면 건물보다 드론을 그리는 데 시간이 더 들었다.
  */
 
 type Rgb = [number, number, number];
@@ -11,6 +12,21 @@ class MeshBuilder {
   normals: number[] = [];
   colors: number[] = [];
   indices: number[] = [];
+  /** 꼭짓점마다 따라 움직이는 뼈 번호 */
+  joints: number[] = [];
+
+  /** 다른 메시를 옮겨 붙인다. joint: 따라 돌 뼈 */
+  add(m: MeshBuilder, x: number, y: number, z: number, joint: number): void {
+    const base = this.positions.length / 3;
+    while (this.joints.length < base) this.joints.push(0);
+    for (let i = 0; i < m.positions.length; i += 3) {
+      this.positions.push(m.positions[i] + x, m.positions[i + 1] + y, m.positions[i + 2] + z);
+      this.joints.push(joint);
+    }
+    this.normals.push(...m.normals);
+    this.colors.push(...m.colors);
+    for (const i of m.indices) this.indices.push(i + base);
+  }
 
   private quad(a: number[], b: number[], c: number[], d: number[], normal: number[], color: Rgb): void {
     const base = this.positions.length / 3;
@@ -84,8 +100,8 @@ class GltfWriter {
     return this.bufferViews.length - 1;
   }
 
-  floats(values: number[], type: 'SCALAR' | 'VEC3' | 'VEC4', target?: number, withBounds = false): number {
-    const size = type === 'SCALAR' ? 1 : type === 'VEC3' ? 3 : 4;
+  floats(values: number[], type: 'SCALAR' | 'VEC3' | 'VEC4' | 'MAT4', target?: number, withBounds = false): number {
+    const size = type === 'SCALAR' ? 1 : type === 'VEC3' ? 3 : type === 'VEC4' ? 4 : 16;
     const accessor: Record<string, unknown> = {
       bufferView: this.push(new Float32Array(values), target), componentType: 5126, count: values.length / size, type,
     };
@@ -108,6 +124,12 @@ class GltfWriter {
     return this.accessors.length - 1;
   }
 
+  /** 네 개씩 묶은 뼈 번호 */
+  private shorts(values: number[]): number {
+    this.accessors.push({ bufferView: this.push(new Uint16Array(values), 34962), componentType: 5123, count: values.length / 4, type: 'VEC4' });
+    return this.accessors.length - 1;
+  }
+
   mesh(m: MeshBuilder, material: number): Record<string, unknown> {
     return {
       primitives: [{
@@ -115,6 +137,10 @@ class GltfWriter {
           POSITION: this.floats(m.positions, 'VEC3', 34962, true),
           NORMAL: this.floats(m.normals, 'VEC3', 34962),
           COLOR_0: this.floats(m.colors, 'VEC3', 34962),
+          ...(m.joints.length ? {
+            JOINTS_0: this.shorts(m.joints.flatMap((j) => [j, 0, 0, 0])),
+            WEIGHTS_0: this.floats(m.joints.flatMap(() => [1, 0, 0, 0]), 'VEC4', 34962),
+          } : {}),
         },
         indices: this.indices(m.indices),
         material,
@@ -188,8 +214,12 @@ export function droneModelUri(kind: 'quad' | 'hexa' | 'vtol' | 'plane' = 'quad')
     return m;
   };
 
+  const PROP_Y = 0.085;
+  const rotors = spots.map((s) => ({ x: s.dx * radius, z: s.dz * radius, sampler: s.sampler }));
+  const [frontProp, rearProp] = [propeller(front), propeller(rear)];
+  spots.forEach((s, i) => body.add(s.dz > 0 ? frontProp : rearProp, rotors[i].x, PROP_Y, rotors[i].z, i + 1));
   const w = new GltfWriter();
-  const meshes = [w.mesh(body, 0), w.mesh(propeller(front), 1), w.mesh(propeller(rear), 1)];
+  const meshes = [w.mesh(body, 0)];
 
   // 한 바퀴를 네 구간으로 나눈 회전 키프레임 (Y축 회전 쿼터니언)
   const period = 0.3;
@@ -203,22 +233,24 @@ export function droneModelUri(kind: 'quad' | 'hexa' | 'vtol' | 'plane' = 'quad')
   const cw = w.floats(spin(1), 'VEC4');
   const ccw = w.floats(spin(-1), 'VEC4');
 
-  // 노드 0 = 뿌리, 1 = 몸체, 2~5 = 프로펠러 (앞왼, 앞오른, 뒤왼, 뒤오른). 대각선끼리 같은 방향으로 돈다
-  const rotors = spots.map((s) => ({ x: s.dx * radius, z: s.dz * radius, mesh: s.dz > 0 ? 1 : 2, sampler: s.sampler }));
+  // 뼈 0 = 몸체, 1~ = 프로펠러. 제자리를 원점으로 되돌린 뒤 돌리도록 역행렬을 준다 (열 우선)
+  const bind = !rotors.length ? null : w.floats(
+    [{ x: 0, z: 0, y: 0 }, ...rotors.map((r) => ({ ...r, y: PROP_Y }))].flatMap((r) => [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, -r.x, -r.y, -r.z, 1]), 'MAT4');
+  // 노드 0 = 뿌리, 1 = 모형, 2 = 몸체 뼈, 3~ = 프로펠러 뼈
   const buffer = w.bufferUri();
   const gltf = {
     asset: { version: '2.0', generator: 'gcs-twin' },
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [
-      { children: [1, ...rotors.map((_, i) => i + 2)] },
-      { mesh: 0 },
-      ...rotors.map((r) => ({ mesh: r.mesh, translation: [r.x, 0.085, r.z] })),
+      { children: bind === null ? [1] : [1, 2, ...rotors.map((_, i) => i + 3)] },
+      bind === null ? { mesh: 0 } : { mesh: 0, skin: 0 },
+      ...(bind === null ? [] : [{ name: 'body' }, ...rotors.map((r) => ({ translation: [r.x, PROP_Y, r.z] }))]),
     ],
     meshes,
+    skins: bind === null ? undefined : [{ inverseBindMatrices: bind, skeleton: 0, joints: [2, ...rotors.map((_, i) => i + 3)] }],
     materials: [
-      { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.15, roughnessFactor: 0.55 } },
-      { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0, roughnessFactor: 0.4 }, doubleSided: true },
+      { pbrMetallicRoughness: { baseColorFactor: [1, 1, 1, 1], metallicFactor: 0.15, roughnessFactor: 0.55 }, doubleSided: true },
     ],
     animations: !rotors.length ? undefined : [{
       name: 'spin',
@@ -226,13 +258,14 @@ export function droneModelUri(kind: 'quad' | 'hexa' | 'vtol' | 'plane' = 'quad')
         { input: timeAccessor, output: cw, interpolation: 'LINEAR' },
         { input: timeAccessor, output: ccw, interpolation: 'LINEAR' },
       ],
-      channels: rotors.map((r, i) => ({ sampler: r.sampler, target: { node: i + 2, path: 'rotation' } })),
+      channels: rotors.map((r, i) => ({ sampler: r.sampler, target: { node: i + 3, path: 'rotation' } })),
     }],
     buffers: [buffer],
     bufferViews: w.bufferViews,
     accessors: w.accessors,
   };
-  const uri = `data:model/gltf+json;base64,${toBase64(new TextEncoder().encode(JSON.stringify(gltf)))}`;
+  // 짧은 주소로 준다: 엔진은 기체마다 장면마다 이 주소를 다시 해석한다. 내용이 통째로 든 긴 주소면 30대에 장면의 4 % 가 거기에 들었다
+  const uri = URL.createObjectURL(new Blob([JSON.stringify(gltf)], { type: 'model/gltf+json' }));
   cache.set(kind, uri);
   return uri;
 }

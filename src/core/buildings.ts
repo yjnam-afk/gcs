@@ -152,6 +152,33 @@ function distanceToRing(poly: readonly Vec2[], x: number, y: number): number {
   return best;
 }
 
+/** 칸마다, 건물을 작은 네모(약 45 m)로 나눠 적어 둔 찾아보기: 점 하나에 둘레의 건물 수천 동을 훑지 않게 한다 */
+const BUCKET_DEG = 0.0005;
+const bucketOf = (lonDeg: number, latDeg: number): number => Math.floor(lonDeg / BUCKET_DEG) * 1_000_000 + Math.floor(latDeg / BUCKET_DEG);
+const indexes = new WeakMap<readonly Footprint[], Map<number, Footprint[]>>();
+function indexOf(cell: readonly Footprint[]): Map<number, Footprint[]> {
+  let index = indexes.get(cell);
+  if (index) return index;
+  index = new Map();
+  for (const fp of cell) {
+    const kx = mPerDegLon(fp.latDeg);
+    const xs = fp.ring.map((p) => p[0]);
+    const ys = fp.ring.map((p) => p[1]);
+    const lo = [fp.lonDeg + (Math.min(...xs) - BUILDING_BUFFER_M) / kx, fp.latDeg + (Math.min(...ys) - BUILDING_BUFFER_M) / M_PER_DEG_LAT];
+    const hi = [fp.lonDeg + (Math.max(...xs) + BUILDING_BUFFER_M) / kx, fp.latDeg + (Math.max(...ys) + BUILDING_BUFFER_M) / M_PER_DEG_LAT];
+    for (let i = Math.floor(lo[0] / BUCKET_DEG); i <= Math.floor(hi[0] / BUCKET_DEG); i += 1) {
+      for (let j = Math.floor(lo[1] / BUCKET_DEG); j <= Math.floor(hi[1] / BUCKET_DEG); j += 1) {
+        const key = i * 1_000_000 + j;
+        const list = index.get(key);
+        if (list) list.push(fp);
+        else index.set(key, [fp]);
+      }
+    }
+  }
+  indexes.set(cell, index);
+  return index;
+}
+
 /** 이 점이 건물(외곽선 + 여유 bufferM) 위에 있으면 그 건물의 높이 + 옥탑 여유, 아니면 0 */
 export function obstacleHeightAt(list: readonly Footprint[], p: GeoPoint, bufferM = BUILDING_BUFFER_M): number {
   let best = 0;
@@ -159,8 +186,6 @@ export function obstacleHeightAt(list: readonly Footprint[], p: GeoPoint, buffer
     const kx = mPerDegLon(fp.latDeg);
     const x = (p.lonDeg - fp.lonDeg) * kx;
     const y = (p.latDeg - fp.latDeg) * M_PER_DEG_LAT;
-    // 멀리 있는 건물은 빨리 건너뛴다 (외곽선 반경보다 넉넉히)
-    if (Math.abs(x) > 400 || Math.abs(y) > 400) continue;
     if (inside(fp.ring, x, y) || distanceToRing(fp.ring, x, y) <= bufferM) {
       best = Math.max(best, buildingHeightM(fp) + ROOF_EXTRA_M);
     }
@@ -192,12 +217,14 @@ export async function obstacleHeights(points: readonly GeoPoint[], base = buildi
   list.forEach((k, i) => byCell.set(k, cells[i]));
   return points.map((p) => {
     const [cx, cy] = cellOf(p.lonDeg, p.latDeg);
-    const near: Footprint[] = [];
+    const bucket = bucketOf(p.lonDeg, p.latDeg);
+    let top = 0;
     for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) {
       const cell = byCell.get(`${cx + dx},${cy + dy}`);
       if (cell === null) return null;
-      if (cell) near.push(...cell);
+      const near = cell && indexOf(cell).get(bucket);
+      if (near) top = Math.max(top, obstacleHeightAt(near, p));
     }
-    return obstacleHeightAt(near, p);
+    return top;
   });
 }

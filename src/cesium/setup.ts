@@ -37,8 +37,10 @@ import { attachMapNames } from './mapNames';
 import { attachRoadUse } from './roadUse';
 import { attachRoofPhoto } from './roofPhoto';
 import { attachAirspace } from './airspaceLayer';
-import { attachForest } from './forestLayer';
+import { attachForest, seasonMonth } from './forestLayer';
 import { channel } from './channel';
+import { calmShadow } from './calmShadow';
+import { gentleTiles, handsOn, tuneJobs } from './hands';
 import { distanceM } from '../core/geo';
 import type { GeoPoint } from '../core/types';
 
@@ -154,11 +156,22 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   }
 
   // 지형 음영: 사내 DEM 으로 계산한 그늘·볕 그림을 사진 위에 덧씌운다 (이 지형에는 법선이 없어 햇빛 명암만으로는 산이 밋밋하다)
-  // 바닥을 항공사진 대신 재질 + 실측 도로로 (사진 속 건물·차가 땅에 눌려 붙어 보이지 않게). 화면 효과에서 끈다
-  const paint = options.interactive
-    ? ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/paint/{z}/{x}/{y}.png?v=13`, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {})
-    : null;
-  if (paint) viewer.imageryLayers.add(paint);
+  // 바닥: 항공사진 위에 재질 + 실측 도로 + 계절 숲 색을 서버가 한 장으로 합쳐 준다 (사진 속 건물·차가 땅에 눌려 붙어 보이지 않게).
+  // 화면 효과에서 끄면 항공사진만 보인다. 보이지 않는 겹은 받지도 않는다
+  const photo = LOCAL_DATA.imageryUrl ? viewer.imageryLayers.get(0) : null;
+  let paint: ImageryLayer | null = null;
+  const layGround = (): void => {
+    if (viewer.isDestroyed() || !photo) return;
+    const old = paint;
+    paint = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/map/{z}/{x}/{y}.jpg?m=${seasonMonth()}&v=1`, minimumLevel: 6, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {});
+    paint.show = old?.show ?? true;
+    viewer.imageryLayers.add(paint, 1);
+    if (old) viewer.imageryLayers.remove(old, true);
+    scene.requestRender();
+  };
+  const scene = viewer.scene;
+  layGround();
+  window.addEventListener('gcs-season', layGround);
   viewer.camera.percentageChanged = Math.min(viewer.camera.percentageChanged, 0.2);
   const hillshade = demSource
     ? viewer.imageryLayers.addImageryProvider(
@@ -169,13 +182,12 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   const names = options.interactive && options.city !== false ? attachMapNames(viewer) : null;
   const roadUse = options.interactive ? attachRoadUse(viewer) : null;
   if (options.interactive) attachAirspace(viewer);
-  if (options.interactive) attachForest(viewer);
+  const forest = options.interactive ? attachForest(viewer) : null;
 
   void getWorldTerrain().then((provider) => {
     if (provider && !viewer.isDestroyed()) viewer.scene.terrainProvider = provider;
   });
 
-  const scene = viewer.scene;
   // 그림자는 한 겹으로: 엔진 기본(네 겹)은 같은 건물을 네 번 더 그려 장면마다 2,700번 그린다 (그림자 없이는 730번).
   // 그만큼 장면 수가 줄고, 건물 조각은 장면마다 조금씩 처리되므로 건물이 그만큼 늦게 나타났다
   {
@@ -184,6 +196,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     const old = inner.shadowMap;
     inner.shadowMap = new single({ context: inner.context, lightCamera: inner._shadowMapCamera, enabled: false, numberOfCascades: 1 });
     old.destroy();
+    calmShadow(inner.shadowMap);
   }
   // 지도 자료를 받는 동안(느린 장비·회선에서는 몇 초~수십 초) 지구가 아직 그려지지 않은 곳으로
   // 별이 박힌 검은 우주가 비쳐 화면이 깨진 것처럼 보인다 → 별·달을 끄고 차분한 바탕색을 둔다
@@ -211,8 +224,8 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   // 작은 기체 시점 창은 큰 지도와 계산 능력을 나눠 쓴다: 작게 있을 때는 초당 8회, 크게 펼치면 20회
   const calmRate = options.interactive ? 30 : 8;
   if (!options.interactive) window.setInterval(() => {
-    if (!viewer.isDestroyed()) viewer.targetFrameRate = viewer.canvas.clientWidth > 700 ? 20 : calmRate;
-  }, 500);
+    if (!viewer.isDestroyed()) viewer.targetFrameRate = viewer.canvas.clientWidth > 700 ? 20 : handsOn() ? 3 : calmRate;
+  }, 200);
   if (!options.interactive) viewer.targetFrameRate = calmRate;
   // 쉴 때는 그리지 않는다: 기체가 다 땅에 있고 지도를 만지지도 않으면 초당 2회만 그린다 (그래픽 카드가 쉬어 팬이 멎는다)
   {
@@ -251,7 +264,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
         }
         const rate = loading ? 240 : calmRate;
         if (options.interactive && viewer.targetFrameRate !== rate) viewer.targetFrameRate = rate;
-        const every = loading ? 0 : busy ? (options.interactive ? 33 : 120) : 500;
+        const every = loading ? 0 : busy ? (options.interactive ? 33 : handsOn() ? 300 : 120) : 500;
         if (every === 500) restedAt.set(viewer, now); // 일부러 쉬는 중: 느린 장비로 잘못 알고 화질을 낮추지 않게
         if (now - last >= every) { last = now; scene.requestRender(); }
         window.requestAnimationFrame(tick);
@@ -270,11 +283,12 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   if (options.interactive) {
     type Surface = { _loadQueueTimeSlice?: number; _tileLoadQueueHigh: unknown[]; _tileLoadQueueMedium: unknown[] };
     const burstMs = 24;
+    tuneJobs(scene);
     scene.preUpdate.addEventListener(() => {
       const surface = (scene.globe as unknown as { _surface?: Surface })._surface;
       if (!surface || typeof surface._loadQueueTimeSlice !== 'number') return;
       const behind = surface._tileLoadQueueHigh.length + surface._tileLoadQueueMedium.length;
-      surface._loadQueueTimeSlice = document.body.dataset.mapReady !== '1' ? burstMs : behind > 8 ? burstMs : 5;
+      surface._loadQueueTimeSlice = document.body.dataset.mapReady !== '1' ? burstMs : behind > 8 && !handsOn() ? burstMs : 5;
     });
   }
   // 가림막 뒤에서는 화면에 쓸 조각만 바로 받는다: 거친 단계를 먼저 그려 보이는 것은 가려져 있어 헛일이다
@@ -312,7 +326,8 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     // 기체 시점 창은 HDR 을 쓰지 않는다 (작은 창이라 차이가 거의 없고 가볍다)
     applyRenderSettings(viewer, options.interactive ? { ...s, shadows: s.shadows && !noShadows.has(viewer) } : { ...s, ssao: false, hdr: false, shadows: false, showFps: false });
     if (hillshade) hillshade.show = s.hillshade;
-    if (paint) paint.show = s.paintGround;
+    if (paint && photo) { paint.show = s.paintGround; photo.show = !s.paintGround; }
+    forest?.setVisible(!s.paintGround); // 합친 바닥에는 숲 색이 이미 들어 있다
     names?.setVisible(s.mapNames);
     roadUse?.setVisible(s.roadUse);
   };
@@ -329,13 +344,16 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
 /**
  * 그래픽 성능이 낮은 장비(노트북 내장 그래픽 등)에서 화면이 끊기거나 깨져 보이지 않게,
  * 초당 장면 수가 낮게 이어지면 화질을 한 단계씩 낮춘다. 한 번 낮춘 것은 그 창에서 유지한다.
- *  1단계: 그리는 해상도를 화면 배율 1배로  2단계: 해상도 75%·계단 현상 보정 끔  3단계: 그림자 끔
+ *  1단계: 먼 건물·바닥을 조금 거칠게 (대개 느린 것은 그래픽 카드가 아니라 조각 수다)  2단계: 그리는 해상도를 화면 배율 1배로
+ *  3단계: 해상도 75%·계단 현상 보정 끔  4단계: 그림자 끔
  */
 const LOW_FPS = 18;
 /** 화면이 일부러 쉰(초당 2회) 마지막 시각 */
 const restedAt = new WeakMap<Viewer, number>();
 /** 느려서 그림자를 끈 화면: 화면 효과 설정이 다시 적용돼도 켜지 않는다 */
 const noShadows = new WeakSet<Viewer>();
+/** 지금 쓰는 건물 품질 (느린 장비에서 한 번 낮추면 새로 받는 벌에도 쓴다) */
+const reduced = { sse: 0 };
 function watchFrameRate(viewer: Viewer): void {
   let frames = 0;
   let windowStart = performance.now();
@@ -360,12 +378,19 @@ function watchFrameRate(viewer: Viewer): void {
       return;
     }
     lowWindows = fps < LOW_FPS ? lowWindows + 1 : 0;
-    if (lowWindows < 2 || level >= 3) return;
+    if (lowWindows < 2 || level >= 4) return;
     lowWindows = 0;
     level += 1;
     if (level === 1) {
-      viewer.resolutionScale = Math.min(viewer.resolutionScale, 1 / dpr);
+      reduced.sse = CITY_SSE * 1.5;
+      for (let i = 0; i < viewer.scene.primitives.length; i += 1) {
+        const p = viewer.scene.primitives.get(i) as unknown;
+        if (p instanceof Cesium3DTileset && p.maximumScreenSpaceError === CITY_SSE) p.maximumScreenSpaceError = reduced.sse;
+      }
+      viewer.scene.globe.maximumScreenSpaceError = 2.2;
     } else if (level === 2) {
+      viewer.resolutionScale = Math.min(viewer.resolutionScale, 1 / dpr);
+    } else if (level === 3) {
       // 해상도만 낮춘다 (셰이더를 다시 만들지 않는다)
       viewer.resolutionScale *= 0.75;
       viewer.scene.msaaSamples = 1;
@@ -412,7 +437,7 @@ function tuneGroundRequests(): void {
   new PerformanceObserver((list) => {
     for (const e of list.getEntries() as PerformanceResourceTiming[]) {
       // 브라우저에 저장된 것은 회선을 말해 주지 않는다. 서버가 새로 만드느라 늦은 것이 섞여도 흔들리지 않게 가운데값을 본다
-      if (!e.transferSize || !/\/twin\/(ground|hillshade)\//.test(e.name)) continue;
+      if (!e.transferSize || !/\/twin\/(map|ground|hillshade)\//.test(e.name)) continue;
       recent.push(e.responseEnd - e.requestStart);
     }
     if (recent.length < 12) return;
@@ -552,7 +577,7 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
       window.setTimeout(() => el.remove(), 450);
       warmPicking();
     }
-  }, 200);
+  }, 100);
   return {
     buildings: (tileset) => {
       if (buildingsKnown) return;
@@ -642,8 +667,11 @@ class CityLayer {
 
   private async open(url: string): Promise<Cesium3DTileset> {
     const t = await Cesium3DTileset.fromUrl(url, this.options);
+    if (reduced.sse && this.options.maximumScreenSpaceError === CITY_SSE) t.maximumScreenSpaceError = reduced.sse;
     const shader = makeShader(this.cond);
     t.customShader = shader;
+    lightCounters(t);
+    gentleTiles(t);
     this.shaders.push(shader);
     // 그림자는 드리우기만 한다. 받게 하면 해를 등진 벽 전체가 그늘로 처리돼 건물이 시커멓게 나온다
     t.shadows = ShadowMode.CAST_ONLY;
@@ -718,6 +746,15 @@ class CityLayer {
   }
 }
 
+/**
+ * 엔진은 건물 묶음의 집계를 장면마다 세 번씩 통째로 베끼는데, 그 안에 사진 수백 장의 번호표가 들어 있다 (장면의 3~5 %).
+ * 베낀 쪽에서는 번호표를 쓰지 않으므로, 베낄 때만 비어 보이게 한다
+ */
+function lightCounters(t: Cesium3DTileset): void {
+  const st = (t as unknown as { _statistics?: { texturesReferenceCounterById?: object } })._statistics;
+  if (st?.texturesReferenceCounterById) st.texturesReferenceCounterById = new Proxy({}, { ownKeys: () => [] });
+}
+
 const layers: CityLayer[] = [];
 let cityDown = false;
 /** 건물이 덜 온 것을 화면에 알린다: 빈 땅으로 보이는 것이 정말 빈 땅인지 자료를 못 받은 것인지 알 수 있어야 한다 */
@@ -761,6 +798,8 @@ function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) 
       foveatedScreenSpaceError: false,
       // 기본값(켜짐)이면 낮게 기울여 볼 때 먼 쪽 건물을 일부러 덜 받는다 → 화면에 보이는데도 건물이 비어 보인다. 끈다
       dynamicScreenSpaceError: false,
+      // 조각마다 아래 조각까지 화면 안인지 거듭 따지는 검사: 조각이 많은 도심에서는 덜 그리는 것보다 따지는 데 더 든다 (장면의 10 %)
+      cullWithChildrenBounds: false,
       // 외벽 사진을 조명 없이 그대로 보여 주므로 하늘빛 반사 계산은 쓰이지 않는다. 켜 두면 그 계산용 프로그램을 만드느라 첫 화면이 3초쯤 멈춘다
       environmentMapOptions: { enabled: false },
     };
@@ -769,7 +808,7 @@ function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) 
     // 건물은 전용 통로(포트 +20)로 받는다: 바닥 타일과 요청 자리를 다투지 않는다. 통로가 없으면(개발 서버 등) 같은 주소로 받는다
     const base = `${await channel(20)}/twin/vworld3d/`;
     // 자리는 주소의 길에 적는다. ?lon= 으로 적으면 엔진이 그 꼬리를 건물 조각 주소마다 붙여, 자리를 옮길 때마다 저장해 둔 조각을 두고 새로 받는다
-    const at = lastPlace();
+    const at = lastPlace() ?? await Promise.race([firstPlace, new Promise<null>((r) => window.setTimeout(() => r(null), 2500))]);
     const areaBase = at ? `${base}area/${at.lonDeg.toFixed(2)}_${at.latDeg.toFixed(2)}/` : null;
     const askRev = (ms: number): Promise<string | null> => areaBase
       ? fetch(`${areaBase}area-rev`, { signal: AbortSignal.timeout(ms) }).then((r) => r.json() as Promise<{ rev: string | null }>).then((r) => r.rev, () => null)
@@ -833,6 +872,11 @@ function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) 
   tileQueue = next.catch((err: unknown) => console.warn('건물을 올리지 못했습니다:', err));
   return next;
 }
+
+/** 처음 여는 브라우저에는 지난번 자리가 없다: 기체가 있는 자리를 기다려 그곳의 합쳐 둔 건물 목록으로 연다 (원본 목록은 훨씬 느리다) */
+let tellFirst: (p: GeoPoint) => void = () => undefined;
+const firstPlace = new Promise<GeoPoint>((r) => { tellFirst = r; });
+export const placeKnown = (p: GeoPoint): void => { if (inKorea(p)) tellFirst({ lonDeg: p.lonDeg, latDeg: p.latDeg }); };
 
 const inKorea = (p: GeoPoint): boolean => p.lonDeg > 123 && p.lonDeg < 133 && p.latDeg > 32 && p.latDeg < 40;
 /** 지난번에 보던 자리 */

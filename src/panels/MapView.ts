@@ -23,9 +23,10 @@ import { droneModelUri } from '../cesium/droneModel';
 import { profileFor } from '../core/profiles';
 import { contactName, identify, IDENTITY_LABEL, type Identity } from '../core/traffic';
 import { poseOrientation, posePosition } from '../cesium/pose';
-import { createViewer } from '../cesium/setup';
+import { createViewer, placeKnown } from '../cesium/setup';
 import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
+import { createTrails, type Trail } from '../cesium/trails';
 import { preloadAhead } from '../cesium/preload';
 import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
 import { createDroneMenu } from './DroneMenu';
@@ -36,11 +37,10 @@ interface VehicleVisual {
   position: Cartesian3;
   orientation: Quaternion;
   ground: Cartesian3;
-  trail: Cartesian3[];
+  trail: Trail;
   labelText: string;
   /** 만든 다음 프레임부터 true. Cesium 이 개체를 받아들인 뒤에만 추적 대상으로 삼을 수 있다 */
   ready: boolean;
-  extras: Entity[];
 }
 
 const SELECTED = Color.fromCssColorString('#ffd23f');
@@ -60,6 +60,10 @@ export function createMapView(ctx: PanelContext): Panel {
   const canvasHost = h('div', 'cesium-host');
   el.append(canvasHost);
   const viewer: Viewer = createViewer(canvasHost, { interactive: true });
+  const stopAsking = ctx.store.subscribe(() => {
+    const f = ctx.store.selected?.frame;
+    if (f) { placeKnown(f); window.setTimeout(() => stopAsking(), 0); }
+  });
   watchMap(viewer, canvasHost, ctx.store, ctx.session);
   // 건물·구조물 윗면 높이를 충돌 검사에 넣는다 (기체 모형·경로선 같은 표시물은 뺀다)
   ctx.session.terrain.setSurfaceSampler(async (points) => {
@@ -435,6 +439,7 @@ export function createMapView(ctx: PanelContext): Panel {
   let chosen = new Set<number>();
   ctx.store.subscribe((s) => { chosen = new Set(s.groupAll ? groupMembers(s).map((v) => v.info.sysId) : s.selectedSysId !== null ? [s.selectedSysId] : []); });
 
+  const newTrail = createTrails(viewer);
   function ensureVisual(entry: VehicleEntry): VehicleVisual {
     const sysId = entry.info.sysId;
     let v = visuals.get(sysId);
@@ -442,7 +447,7 @@ export function createMapView(ctx: PanelContext): Panel {
     const visual: VehicleVisual = {
       entity: undefined as unknown as Entity,
       position: new Cartesian3(), orientation: new Quaternion(), ground: new Cartesian3(),
-      trail: [], labelText: '', ready: false, extras: [],
+      trail: newTrail(), labelText: '', ready: false,
     };
     visual.entity = viewer.entities.add({
       id: `vehicle-${sysId}`,
@@ -452,9 +457,9 @@ export function createMapView(ctx: PanelContext): Panel {
       viewFrom: new Cartesian3(300, 380, 210),
       model: {
         uri: droneModelUri(profileFor(entry.info.vehicleType).key), minimumPixelSize: 64, maximumScale: 160, shadows: ShadowMode.ENABLED,
-        // 윤곽선: 어두운 건물·도로 앞에서도 기체 모양이 떨어져 보이게
-        silhouetteColor: new CallbackProperty(() => (chosen.has(sysId) ? SELECTED : BEHIND), false),
-        silhouetteSize: 2,
+        // 윤곽선: 고른 기체만. 윤곽선은 모형을 한 번 더 그리는 일이라 30대 모두에 두르면 화면이 느려진다 (나머지는 자리 점으로 보인다)
+        silhouetteColor: SELECTED,
+        silhouetteSize: new CallbackProperty(() => (chosen.has(sysId) ? 2 : 0), false),
         // 하늘빛 반사 계산은 끈다: 작은 기체 모형에서는 차이가 안 보이는데, 그 계산용 프로그램을 만드느라 첫 화면이 몇 초 멈춘다
         environmentMapOptions: { enabled: false },
         // 프로펠러는 시동이 걸렸을 때만 돈다
@@ -479,20 +484,6 @@ export function createMapView(ctx: PanelContext): Panel {
         horizontalOrigin: HorizontalOrigin.CENTER, disableDepthTestDistance: Number.POSITIVE_INFINITY,
       },
     });
-    // 지나온 궤적
-    visual.extras.push(viewer.entities.add({
-      polyline: {
-        positions: new CallbackProperty(() => visual.trail, false), width: 2,
-        material: Color.fromCssColorString('#ffffff').withAlpha(0.7),
-      },
-    }));
-    // 기체에서 지면까지 내린 선 (높이 가늠용)
-    visual.extras.push(viewer.entities.add({
-      polyline: {
-        positions: new CallbackProperty(() => [visual.position, visual.ground], false), width: 1,
-        material: Color.fromCssColorString('#ffffff').withAlpha(0.45),
-      },
-    }));
     visuals.set(sysId, visual);
     v = visual;
     return v;
@@ -517,11 +508,7 @@ export function createMapView(ctx: PanelContext): Panel {
       // 여러 대(7대 이상)면 고른 기체만 자세히, 나머지는 번호만 (이름표가 서로 덮는다)
       const crowd = many && entry.info.sysId !== state.selectedSysId;
       v.labelText = crowd ? `${entry.info.sysId}${lost}` : `${vehicleName(entry.info.sysId)} · ${f.mode} · ${f.altRelM.toFixed(0)} m${lost}`;
-      const last = v.trail[v.trail.length - 1];
-      if (!last || Cartesian3.distance(last, v.position) > 2) {
-        v.trail.push(Cartesian3.clone(v.position));
-        if (v.trail.length > 3000) v.trail.splice(0, v.trail.length - 3000);
-      }
+      v.trail.move(v.position, v.ground);
     }
     const selected = ctx.store.selected;
     if (selected?.frame && !framedOnce) {

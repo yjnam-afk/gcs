@@ -70,7 +70,20 @@ const BLOCKING: NationalKind[] = ['prohibited', 'restricted', 'ctr', 'atz', 'dan
 // 관제권 층에는 접근관제구역(TCA)도 섞여 있다. 지표에서 시작하지 않으므로 뺀다
 const fromGround = (z: NationalZone): boolean => !/TCA/i.test(z.name) && (/^(SFC|GND|0)/i.test(z.lower.trim()) || z.lower.trim() === '');
 
+/** 구역의 네모 범위 [서, 남, 동, 북]: 멀리 있는 구역은 테두리를 다 훑지 않고 건너뛴다 (기체 30대 × 구역 수십 개를 해마다 묻는다) */
+const boxes = new WeakMap<number[][], [number, number, number, number]>();
+function boxOf(ring: number[][]): [number, number, number, number] {
+  let b = boxes.get(ring);
+  if (!b) {
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const [x, y] of ring) { b[0] = Math.min(b[0], x); b[1] = Math.min(b[1], y); b[2] = Math.max(b[2], x); b[3] = Math.max(b[3], y); }
+    boxes.set(ring, b);
+  }
+  return b;
+}
 function inRing(point: GeoPoint, ring: number[][]): boolean {
+  const [west, south, east, north] = boxOf(ring);
+  if (point.lonDeg < west || point.lonDeg > east || point.latDeg < south || point.latDeg > north) return false;
   let inside = false;
   for (let i = 0, j = ring.length - 1; i < ring.length; j = i, i += 1) {
     const [xi, yi] = ring[i];

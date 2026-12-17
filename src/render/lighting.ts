@@ -178,8 +178,8 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   }
 
   // 위성 사진 보정
-  const base = viewer.imageryLayers.length > 0 ? viewer.imageryLayers.get(0) : undefined;
-  if (base) {
+  for (let i = 0; i < viewer.imageryLayers.length; i += 1) {
+    const base = viewer.imageryLayers.get(i);
     base.brightness = s.imageryBoost ? 1.06 : 1;
     base.contrast = s.imageryBoost ? 1.12 : 1;
     base.saturation = s.imageryBoost ? 1.18 : 1;

@@ -20,7 +20,8 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "cesium": "^1.148.1"
+    "cesium": "^1.148.1",
+    "jpeg-js": "^0.4.4"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
