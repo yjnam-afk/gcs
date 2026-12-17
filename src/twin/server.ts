@@ -512,7 +512,9 @@ function warmPaint(lon: number, lat: number): void {
       const t0 = Date.now();
       const paint = await paintTile(z, x, y, true).catch(() => null);
       if (paint?.keep) await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
-      if (Date.now() - t0 > 20) { made += 1; await new Promise((r) => setTimeout(r, 15)); } // 새로 만든 장이면 숨을 돌린다 (화면이 요청한 장이 먼저 나가게)
+      const spent = Date.now() - t0;
+      // 새로 만든 장이면 일한 만큼 쉰다: 쉬지 않고 만들면 CPU 하나를 몇 분씩 다 써서, 같은 PC 에서 보는 지도가 느려진다
+      if (spent > 20) { made += 1; await new Promise((r) => setTimeout(r, Math.min(1000, spent))); }
     }
     console.info(`[twin] 바닥 그림 미리 만들기 끝: ${todo.length}장 중 새로 ${made}장 (${Math.round((Date.now() - started) / 1000)}초)`);
   });

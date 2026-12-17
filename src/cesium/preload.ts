@@ -4,6 +4,7 @@
  * 기체가 곧 있을 곳에서 볼 화면을 차례로 넣어, 지금 화면을 그리는 틈에 앞길의 조각을 받아 둔다.
  */
 import { Cartesian3, Cartesian4, Cesium3DTileset, CullingVolume, Ellipsoid, type Camera, type Viewer } from 'cesium';
+import { handsOn } from './hands';
 
 /**
  * position: 그때 카메라가 있을 곳 (얼마나 곱게 받을지를 정한다)
@@ -116,7 +117,7 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     }, 0);
     const flying = document.body.dataset.flying === '1';
     const most = flying ? OPENING_MAX_FLYING : now - openedAt < SETTLE_MS || openedAt === Number.POSITIVE_INFINITY ? -1 : OPENING_MAX;
-    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most && now - passAt >= PASS_MS;
+    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most && now - passAt >= (handsOn() ? PASS_MS * 4 : PASS_MS);
     if (active) { passAt = now; aim(views[index]); }
   });
   scene.postRender.addEventListener(() => {

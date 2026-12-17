@@ -262,9 +262,10 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
           }
           if (now - lastProgress > 15_000 && now - lastInput > 15_000) loading = false;
         }
-        const rate = loading ? 240 : calmRate;
+        const hands = options.interactive && handsOn(); // 끄는 동안에는 낼 수 있는 만큼 낸다 (손을 떼면 다시 30장)
+        const rate = loading || hands ? 240 : calmRate;
         if (options.interactive && viewer.targetFrameRate !== rate) viewer.targetFrameRate = rate;
-        const every = loading ? 0 : busy ? (options.interactive ? 33 : handsOn() ? 300 : 120) : 500;
+        const every = loading || hands ? 0 : busy ? (options.interactive ? 33 : handsOn() ? 300 : 120) : 500;
         if (every === 500) restedAt.set(viewer, now); // 일부러 쉬는 중: 느린 장비로 잘못 알고 화질을 낮추지 않게
         if (now - last >= every) { last = now; scene.requestRender(); }
         window.requestAnimationFrame(tick);
@@ -337,7 +338,8 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   }
   // 해 위치가 실제 시각을 따를 때 낮·밤 전환을 놓치지 않게 가끔 다시 맞춘다
   if (options.look !== false) window.setInterval(applyLook, 10 * 60 * 1000);
-  if (options.adaptive !== false) watchFrameRate(viewer);
+  // 작은 화면은 일부러 초당 8장으로 그린다: 느린 것으로 잘못 알고 화질을 낮추지 않게 큰 지도만 본다
+  if (options.adaptive !== false && options.interactive) watchFrameRate(viewer);
   return viewer;
 }
 
@@ -355,6 +357,14 @@ const noShadows = new WeakSet<Viewer>();
 /** 지금 쓰는 건물 품질 (느린 장비에서 한 번 낮추면 새로 받는 벌에도 쓴다) */
 const reduced = { sse: 0 };
 function watchFrameRate(viewer: Viewer): void {
+  /** 새 건물 조각을 펼치는 중인가: 그동안 느린 것은 장비 탓이 아니다 */
+  const unpacking = (): boolean => {
+    for (let i = 0; i < viewer.scene.primitives.length; i += 1) {
+      const p = viewer.scene.primitives.get(i) as unknown;
+      if (p instanceof Cesium3DTileset && ((p as unknown as { _processingQueue?: unknown[] })._processingQueue?.length ?? 0) > 4) return true;
+    }
+    return false;
+  };
   let frames = 0;
   let windowStart = performance.now();
   let lowWindows = 0;
@@ -373,7 +383,7 @@ function watchFrameRate(viewer: Viewer): void {
     frames = 0;
     windowStart = now;
     // 가려진 창은 브라우저가 일부러 느리게 그리므로 세지 않는다. 처음 몇 초(자료를 받는 중)도 느리다
-    if (rested || document.hidden || elapsed > 6000 || now < readyAt + 12000 || !viewer.scene.globe.tilesLoaded) {
+    if (rested || document.hidden || elapsed > 6000 || now < readyAt + 12000 || !viewer.scene.globe.tilesLoaded || unpacking()) {
       lowWindows = 0;
       return;
     }

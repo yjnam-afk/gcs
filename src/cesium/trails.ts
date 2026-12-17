@@ -7,9 +7,14 @@ import { Cartesian3, Color, Material, PolylineCollection, type Polyline, type Vi
 
 /** 굳히는 토막 하나의 점 수 */
 const CHUNK = 48;
-/** 기체마다 남기는 토막 수 (약 3,000점) */
-const MAX_CHUNKS = 62;
+/** 굳힌 토막이 이만큼 모이면 한 묶음으로, 묶음이 이만큼 모이면 큰 묶음으로 합친다 (묶음마다 한 번에 그려진다) */
+const MERGE = 16;
+/** 큰 묶음 수의 한도: 넘으면 가장 오래된 것부터 지운다 (모든 기체를 합쳐 약 200 km) */
+const MAX_BIG = 8;
 const STEP_M = 2;
+
+/** 궤적선에 붙이는 이름표: 건물 높이를 잴 때 이 이름이 붙은 것은 뺀다 (안 빼면 기체 아래로 내린 선을 높은 장애물로 잰다) */
+export const TRAIL_MARK = { trail: true };
 
 export interface Trail {
   /** 장면마다: 지금 자리와 그 아래 땅 */
@@ -23,8 +28,37 @@ export function createTrails(viewer: Viewer): () => Trail {
   const tails = collect();
   const drops = collect();
   const color = (alpha: number): Material => Material.fromType('Color', { color: Color.WHITE.withAlpha(alpha) });
+  /** 굳힌 토막: 낱개 · 묶음 · 큰 묶음. 토막마다 따로 두면 30대가 오래 날 때 1,800번을 따로 그린다 */
+  const frozen: PolylineCollection[][] = [[], [], []];
+  const owners = new WeakMap<Polyline, object>();
+  const bundle = (parts: { line: Cartesian3[]; owner: object }[]): PolylineCollection => {
+    const c = collect();
+    for (const p of parts) owners.set(c.add({ positions: p.line, width: 2, material: color(0.7), id: TRAIL_MARK }), p.owner);
+    return c;
+  };
+  const partsOf = (c: PolylineCollection): { line: Cartesian3[]; owner: object }[] =>
+    Array.from({ length: c.length }, (_, i) => { const l = c.get(i); return { line: l.positions, owner: owners.get(l) ?? l }; });
+  const keep = (line: Cartesian3[], owner: object): void => {
+    frozen[0].push(bundle([{ line, owner }]));
+    for (let level = 0; level < 2; level += 1) {
+      if (frozen[level].length < MERGE) return;
+      const old = frozen[level].splice(0);
+      frozen[level + 1].push(bundle(old.flatMap(partsOf)));
+      for (const c of old) viewer.scene.primitives.remove(c);
+    }
+    if (frozen[2].length > MAX_BIG) viewer.scene.primitives.remove(frozen[2].shift());
+  };
+  const forget = (owner: object): void => {
+    for (const level of frozen) {
+      for (let i = level.length - 1; i >= 0; i -= 1) {
+        const c = level[i];
+        for (let k = c.length - 1; k >= 0; k -= 1) { const l = c.get(k); if (owners.get(l) === owner) c.remove(l); }
+        if (!c.length) { viewer.scene.primitives.remove(c); level.splice(i, 1); }
+      }
+    }
+  };
   return () => {
-    const done: PolylineCollection[] = [];
+    const owner = {};
     /** 끝 토막에 들어 있는 점 (CHUNK 개까지) */
     let points: Cartesian3[] = [];
     let tail: Polyline | null = null;
@@ -41,10 +75,7 @@ export function createTrails(viewer: Viewer): () => Trail {
       return out;
     };
     const freeze = (): void => {
-      const c = collect();
-      c.add({ positions: points, width: 2, material: color(0.7) });
-      done.push(c);
-      if (done.length > MAX_CHUNKS) viewer.scene.primitives.remove(done.shift());
+      keep(points, owner);
       points = [points[points.length - 1]];
     };
 
@@ -57,20 +88,19 @@ export function createTrails(viewer: Viewer): () => Trail {
         Cartesian3.multiplyByScalar(ground, 1 - 1 / Cartesian3.magnitude(ground), down);
         const line = [Cartesian3.clone(at), Cartesian3.clone(down)];
         if (drop) drop.positions = line;
-        else drop = drops.add({ positions: line, width: 1, material: color(0.45) });
+        else drop = drops.add({ positions: line, width: 1, material: color(0.45), id: TRAIL_MARK });
         const last = points[points.length - 1];
         if (!last || Cartesian3.distance(last, at) > STEP_M) {
           points.push(Cartesian3.clone(at));
           if (points.length >= CHUNK) freeze();
         }
         if (tail) tail.positions = padded(at);
-        else tail = tails.add({ positions: padded(at), width: 2, material: color(0.7) });
+        else tail = tails.add({ positions: padded(at), width: 2, material: color(0.7), id: TRAIL_MARK });
       },
       remove() {
         if (tail) tails.remove(tail);
         if (drop) drops.remove(drop);
-        for (const c of done) viewer.scene.primitives.remove(c);
-        done.length = 0;
+        forget(owner);
         points = [];
         tail = drop = null;
       },

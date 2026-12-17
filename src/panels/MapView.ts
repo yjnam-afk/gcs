@@ -26,7 +26,8 @@ import { poseOrientation, posePosition } from '../cesium/pose';
 import { createViewer, placeKnown } from '../cesium/setup';
 import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
-import { createTrails, type Trail } from '../cesium/trails';
+import { createTrails, TRAIL_MARK, type Trail } from '../cesium/trails';
+import { handsOn } from '../cesium/hands';
 import { preloadAhead } from '../cesium/preload';
 import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
 import { createDroneMenu } from './DroneMenu';
@@ -65,13 +66,26 @@ export function createMapView(ctx: PanelContext): Panel {
     if (f) { placeKnown(f); window.setTimeout(() => stopAsking(), 0); }
   });
   watchMap(viewer, canvasHost, ctx.store, ctx.session);
+  let measuring: Promise<unknown> = Promise.resolve();
   // 건물·구조물 윗면 높이를 충돌 검사에 넣는다 (기체 모형·경로선 같은 표시물은 뺀다)
   ctx.session.terrain.setSurfaceSampler(async (points) => {
     // 지도가 다 뜨기 전에는 재지 않는다: 이 측정은 장면을 따로 그려서 하므로, 받는 도중에 하면 화면이 그만큼 늦게 뜬다 (그동안은 건물 자료의 높이를 쓴다)
     if (viewer.isDestroyed() || !viewer.scene.sampleHeightSupported || document.body.dataset.mapReady !== '1') return points.map(() => null);
-    const cartos = points.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg));
-    const result = await viewer.scene.sampleHeightMostDetailed(cartos, viewer.entities.values.slice(), 1.0);
-    return result.map((c) => (c && Number.isFinite(c.height) ? c.height : null));
+    const job = measuring.then(async () => {
+      const out: Array<number | null> = [];
+      // 한 점에 20~40 ms 가 든다: 30대가 한꺼번에 뜰 때 한 장면에 다 재면 화면이 1초 넘게 멈춘다 → 장면마다 몇 점씩 나눠 잰다
+      for (let i = 0; i < points.length;) {
+        if (viewer.isDestroyed()) return points.map(() => null);
+        const few = points.slice(i, i + (handsOn() ? 1 : document.body.dataset.flying === '1' ? 2 : 6));
+        const asked = viewer.scene.sampleHeightMostDetailed(few.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg)), [...viewer.entities.values, TRAIL_MARK], 1.0);
+        viewer.scene.requestRender();
+        for (const c of await asked) out.push(c && Number.isFinite(c.height) ? c.height : null);
+        i += few.length;
+      }
+      return out;
+    });
+    measuring = job.catch(() => undefined);
+    return job;
   });
   // 개발 중 화면 검증용 (배포 빌드에는 들어가지 않는다)
   if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsViewer?: unknown }).__gcsViewer = viewer;
@@ -924,13 +938,20 @@ export function createMapView(ctx: PanelContext): Panel {
   // ----- 마우스가 가리키는 곳의 높이 (지형·건물 윗면) -----
   const readout = h('div', 'map-readout');
   el.append(readout);
-  let lastMoveMs = 0;
+  // 자리를 알려면 그래픽 카드가 그리던 것을 다 끝낼 때까지 기다려야 한다 (한 번에 20~30 ms). 끄는 동안은 하지 않고, 마우스가 멈췄을 때 한 번만 묻는다
+  let pointTimer = 0;
+  const mouseAt = new Cartesian2();
   const moveHandler = new ScreenSpaceEventHandler(scene.canvas);
   moveHandler.setInputAction((event: ScreenSpaceEventHandler.MotionEvent) => {
-    const now = performance.now();
-    if (compact || now - lastMoveMs < 120) return;
-    lastMoveMs = now;
-    const hit = scene.pickPositionSupported ? scene.pickPosition(event.endPosition) : undefined;
+    window.clearTimeout(pointTimer);
+    if (compact) return;
+    Cartesian2.clone(event.endPosition, mouseAt);
+    pointTimer = window.setTimeout(readPoint, 120);
+  }, ScreenSpaceEventType.MOUSE_MOVE);
+  const readPoint = (): void => {
+    if (viewer.isDestroyed() || compact) return;
+    if (handsOn()) { pointTimer = window.setTimeout(readPoint, 150); return; }
+    const hit = scene.pickPositionSupported ? scene.pickPosition(mouseAt) : undefined;
     if (!hit || !Number.isFinite(hit.x)) {
       setText(readout, '');
       return;
@@ -942,7 +963,7 @@ export function createMapView(ctx: PanelContext): Panel {
     const msl = carto.height - (entry?.datumOffsetM ?? 0);
     const rel = home ? ` · 이륙 지점보다 ${msl - home.altMslM >= 0 ? '+' : ''}${Math.round(msl - home.altMslM)} m` : '';
     setText(readout, `가리킨 곳 ${CesiumMath.toDegrees(carto.latitude).toFixed(5)}, ${CesiumMath.toDegrees(carto.longitude).toFixed(5)} · ${toMgrs({ latDeg: CesiumMath.toDegrees(carto.latitude), lonDeg: CesiumMath.toDegrees(carto.longitude) })} · 표면 높이 해발 ${Math.round(msl)} m${rel}`);
-  }, ScreenSpaceEventType.MOUSE_MOVE);
+  };
 
   // ----- 표적 표시 -----
   const targetEntities = new Map<number, Entity>();
