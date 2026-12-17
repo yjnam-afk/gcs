@@ -527,6 +527,36 @@ export class Session {
     return this.command(sysId, { type: 'GOTO', latDeg: point.latDeg, lonDeg: point.lonDeg, altRelM });
   }
 
+  /**
+   * 넘을 수 없는 건물을 돌아가는 이동: 꺾이는 점을 차례로 보낸다. 한 점에 닿아야 다음 점을 보내므로,
+   * 연결이 끊기거나 다른 명령을 내리면 기체는 마지막으로 받은 점에서 멈춘다 (건물 쪽으로 질러가지 않는다)
+   */
+  async gotoVia(sysId: number, points: GeoPoint[], altRelM: number): Promise<CommandResult> {
+    const entry = this.store.state.vehicles[sysId];
+    let first = true;
+    for (const p of points) {
+      const going = first ? this.goto(sysId, p, altRelM) : this.command(sysId, { type: 'GOTO', latDeg: p.latDeg, lonDeg: p.lonDeg, altRelM });
+      first = false;
+      const r = await going;
+      if (!r.ok) return r;
+      const mine = this.orders.get(sysId);
+      if (p === points[points.length - 1]) return r;
+      let best = Number.POSITIVE_INFINITY;
+      let nearerAt = Date.now();
+      for (;;) {
+        await new Promise((done) => setTimeout(done, 300));
+        if (this.orders.get(sysId) !== mine) return { ok: false, message: '다른 명령을 내려 이동을 취소함' };
+        const f = entry?.frame;
+        if (!f || entry.link === 'lost') return { ok: false, message: '연결이 끊겨 다음 점을 보내지 않음' };
+        const d = distanceM(f, p);
+        if (d < 4) break;
+        if (d < best - 1) { best = d; nearerAt = Date.now(); }
+        if (Date.now() - nearerAt > 60_000) return { ok: false, message: '돌아가는 길에서 더 나아가지 않아 멈춤' };
+      }
+    }
+    return { ok: false, message: '갈 곳이 없음' };
+  }
+
   async upload(sysId: number, mission: Mission): Promise<CommandResult> {
     const result = await this.source.uploadMission(sysId, mission);
     this.log(result.ok ? 'info' : 'warning', sysId,

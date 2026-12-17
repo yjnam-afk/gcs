@@ -8,12 +8,13 @@
  */
 import { vehicleName, type VehicleEntry, groupMembers } from '../core/store';
 import type { CommandResult, GeoPoint, VehicleCommand } from '../core/types';
-import { requiredAltForLeg } from '../mission/plan';
+import { MIN_CLEARANCE_M, requiredAltForLeg } from '../mission/plan';
+import { detour } from '../mission/detour';
 import { checkPath, nationalBlocking, NATIONAL_LABEL, nationalUnknown, sampleLeg } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { distanceM } from '../core/geo';
 import type { CommandKey } from './commandButtons';
-import { emit, h, isTyping, on, setText, type Panel, type PanelContext } from './Panel';
+import { emit, formatDistance, h, isTyping, on, setText, type Panel, type PanelContext } from './Panel';
 import { createMissionPanel } from './MissionPanel';
 
 /** 전체 이륙 때 기체마다 벌리는 높이 (같은 높이로 날면 경로가 겹칠 때 부딪힌다) */
@@ -153,6 +154,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     yes.addEventListener('click', () => {
       if (!pending) return;
       const current = pending;
+      previewing = false; // 실행하면 길을 그대로 보여 둔다
       let value = 0;
       if (field && input) {
         value = Number(field.value);
@@ -169,7 +171,10 @@ export function createCommandPanel(ctx: PanelContext): Panel {
     yes.focus();
   }
 
+  /** 확인을 기다리며 지도에 돌아가는 길을 그려 두었는가 (취소하면 지운다) */
+  let previewing = false;
   function cancel(): void {
+    if (previewing) { previewing = false; emit(ctx.bus, 'goto-target', null); }
     pending = null;
     el.classList.remove('confirming');
     if (ctx.store.state.pickingGoto) ctx.store.update((s) => { s.pickingGoto = false; });
@@ -312,6 +317,50 @@ export function createCommandPanel(ctx: PanelContext): Panel {
       checkPath(sampleLeg(entry.frame ?? f, altRelM, point, altRelM, '가는 길'), home, ctx.store.state.airspace).problems[0] ?? null;
     const readFrom: GeoPoint = { latDeg: f.latDeg, lonDeg: f.lonDeg };
     showResult('가는 길의 지형·건물 높이를 읽는 중…', 'wait');
+    /** 곧장 가면 높이 상한에 걸릴 때: 옆으로 돌아가는 길을 찾아 확인을 받는다 */
+    const goAround = async (capM: number, needM: number): Promise<void> => {
+      showResult('높은 건물을 돌아가는 길을 찾는 중…', 'wait');
+      const { fence, zones } = ctx.store.state.airspace;
+      const found = await detour([readFrom, point], sample, {
+        topMslM: home.altMslM + capM - MIN_CLEARANCE_M - 5, marginM: 20,
+        closed: (p) => distanceM(home, p) > fence.radiusM - 10 || zones.some((z) => z.kind === 'prohibited' && distanceM(z.center, p) < z.radiusM + 10),
+      });
+      if (ctx.store.selected !== entry) return;
+      const refuse = (why: string): void => showResult(`${why}. 이동 명령을 보내지 않음`, 'fail');
+      const way = found.route;
+      if (!found.changed) return refuse(`곧장 넘으려면 ${needM} m 가 필요하고(상한 ${capM} m), 돌아가는 길도 없음`);
+      let min = 5, lengthM = 0;
+      for (let i = 1; i < way.length; i += 1) {
+        const r = await requiredAltForLeg(way[i - 1], way[i], home, sample);
+        if (r === null) return refuse('돌아가는 길의 높이를 읽지 못함');
+        min = Math.max(min, r);
+        lengthM += distanceM(way[i - 1], way[i]);
+      }
+      if (ctx.store.selected !== entry) return;
+      if (min > capM) return refuse(`고른 지점이 높은 건물 위 (${min} m 필요 · 상한 ${capM} m)`);
+      const problemAt = (v: number): string | null => way.slice(1).map((p, i) => checkPath(sampleLeg(way[i], v, p, v, '돌아가는 길'), home, ctx.store.state.airspace).problems[0]).find(Boolean) ?? null;
+      const current = Math.round((entry.frame ?? f).altRelM);
+      const bad = problemAt(Math.max(min, current));
+      if (bad) return refuse(bad);
+      result.className = 'command-result';
+      const show = (v: number): void => emit(ctx.bus, 'goto-target', { ...point, altMslM: home.altMslM + entry.datumOffsetM + v, via: way });
+      const start = Math.min(Math.max(min, current), capM);
+      show(start);
+      const blocked = new Map(way.slice(1).flatMap((p, i) => sampleLeg(way[i], min, p, min, '')).flatMap((q) => nationalBlocking(q.point, ctx.store.state.national ?? [])).map((z) => [z.id, z]));
+      previewing = true;
+      ask({
+        targetKey: targetKey(),
+        title: `${vehicleName(sysId)} · 높은 건물을 돌아 이동`,
+        note: `${formatDistance(lengthM)} · ${way.length - 2}번 꺾음 (최소 ${min} m)${[...blocked.values()].map((z) => ` · ${NATIONAL_LABEL[z.kind]} ${z.name} 안을 지남, 비행 승인 필요`).join('')}${nationalUnknown(way, ctx.store.state.nationalCells) ? ' · 국가 공역은 확인하지 못함' : ''}`,
+        run: async (v) => {
+          const now = problemAt(v);
+          if (now) return { ok: false, message: now };
+          if (entry.frame && distanceM(entry.frame, readFrom) > 10) return { ok: false, message: '기체가 움직여 길이 바뀜. 지점을 다시 고를 것' };
+          return ctx.session.gotoVia(sysId, way.slice(1), v);
+        },
+        after: show,
+      }, { label: '높이 (m, 이륙 지점 기준)', value: start, min, max: capM });
+    };
     void requiredAltForLeg(readFrom, point, home, sample).then((required) => {
       if (ctx.store.selected !== entry) return;
       if (required === null) {
@@ -322,7 +371,7 @@ export function createCommandPanel(ctx: PanelContext): Panel {
       const min = Math.max(5, required);
       const fence = ctx.store.state.airspace.fence;
       if (fence.enabled && min > fence.maxAltM) {
-        showResult(`가는 길을 넘으려면 ${min} m 가 필요한데 지오펜스 높이 상한은 ${fence.maxAltM} m. 이동 명령을 보내지 않음`, 'fail');
+        void goAround(fence.maxAltM, min).catch(() => showResult('돌아가는 길을 계산하지 못함. 이동 명령을 보내지 않음', 'fail'));
         return;
       }
       const current = Math.round((entry.frame ?? f).altRelM);

@@ -1122,10 +1122,17 @@ export function createMapView(ctx: PanelContext): Panel {
 
   // ----- 지점 이동 목표 표시 -----
   let gotoMarker: Entity | null = null;
-  on<(GeoPoint & { altMslM: number }) | null>(ctx.bus, 'goto-target', (target) => {
+  let gotoWay: Entity | null = null;
+  on<(GeoPoint & { altMslM: number; via?: GeoPoint[] }) | null>(ctx.bus, 'goto-target', (target) => {
     if (gotoMarker) viewer.entities.remove(gotoMarker);
+    if (gotoWay) viewer.entities.remove(gotoWay);
     gotoMarker = null;
+    gotoWay = null;
     if (!target) return;
+    if (target.via) {
+      const pink = Color.fromCssColorString('#ff6ad5');
+      gotoWay = viewer.entities.add({ polyline: { positions: target.via.map((p) => Cartesian3.fromDegrees(p.lonDeg, p.latDeg, target.altMslM)), width: 3, material: pink, depthFailMaterial: pink.withAlpha(0.35) } });
+    }
     gotoMarker = viewer.entities.add({
       position: Cartesian3.fromDegrees(target.lonDeg, target.latDeg, target.altMslM),
       point: { pixelSize: 13, color: Color.fromCssColorString('#ff6ad5'), outlineColor: Color.WHITE, outlineWidth: 2, disableDepthTestDistance: Number.POSITIVE_INFINITY },
