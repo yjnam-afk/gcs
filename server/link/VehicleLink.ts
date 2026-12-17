@@ -24,6 +24,7 @@ import type {
   VehicleInfo, ParamResult, TrafficContact } from '../../src/core/types.ts';
 import { decodeFrame, encode, readFrames, type Fields, type MavPacket, type RawFrame } from '../mavlink/codec.ts';
 import { MAV } from '../mavlink/defs.ts';
+import { rtcmFragments } from './rtcm.ts';
 import { isFlying } from '../../src/core/flight.ts';
 import { autopilotName, holdModes, modeName, modeNumber, vehicleTypeName } from './modes.ts';
 
@@ -40,11 +41,17 @@ export interface LinkOptions {
   tlogDir?: string;
 }
 
+/** 이어져 있는 길 (TCP 소켓, 시리얼 포트). 없으면 UDP */
+interface Pipe {
+  write(bytes: Uint8Array): void;
+  /** 텔레메트리 모뎀처럼 좁은 길이면 자료를 덜 자주 달라고 한다 */
+  slow: boolean;
+}
+
 interface Remote {
   address: string;
   port: number;
-  /** TCP 로 이어진 기체면 그 소켓 */
-  tcp?: net.Socket;
+  pipe?: Pipe;
 }
 
 interface Vehicle {
@@ -170,7 +177,7 @@ const MISSION_ACK_TEXT: Record<number, string> = {
 };
 
 function sameRemote(a: Remote, b: Remote): boolean {
-  return a.tcp || b.tcp ? a.tcp === b.tcp : a.address === b.address && a.port === b.port;
+  return a.pipe || b.pipe ? a.pipe === b.pipe : a.address === b.address && a.port === b.port;
 }
 
 function num(fields: Fields, key: string): number {
@@ -265,23 +272,58 @@ export class VehicleLink extends EventEmitter {
     const sock = net.connect({ host, port });
     sock.setNoDelay(true);
     this.tcpSockets.add(sock);
-    let rest: Uint8Array = new Uint8Array(0);
+    const stream = this.openStream({ address: host, port }, (b) => { if (!sock.destroyed) sock.write(b); });
     let up = false;
     sock.on('connect', () => { up = true; console.log(`[link] TCP ${host}:${port} 연결됨`); });
-    sock.on('data', (chunk: Buffer) => {
-      const joined = new Uint8Array(rest.length + chunk.length);
-      joined.set(rest, 0);
-      joined.set(chunk, rest.length);
-      const cut = readFrames(joined, true);
-      rest = cut.rest;
-      this.receive(cut.frames, { address: host, port, tcp: sock });
-    });
+    sock.on('data', (chunk: Buffer) => stream(chunk));
     sock.on('error', (err) => { if (up) console.error(`[link] TCP ${host}:${port} 오류: ${err.message}`); });
     sock.on('close', () => {
       this.tcpSockets.delete(sock);
       if (up) console.log(`[link] TCP ${host}:${port} 끊김 · 다시 연결 시도`);
       if (!this.stopped) setTimeout(() => this.connectTcp(host, port), 3000).unref();
     });
+  }
+
+  /** 끊김 없이 이어지는 길(TCP·시리얼)을 연다. 돌려준 함수에 받은 바이트를 넣으면 프레임으로 잘라 해석한다 */
+  openStream(from: { address: string; port: number }, write: (bytes: Uint8Array) => void, slow = false): (chunk: Uint8Array) => void {
+    const remote: Remote = { ...from, pipe: { write, slow } };
+    let rest: Uint8Array = new Uint8Array(0);
+    return (chunk) => {
+      const joined = new Uint8Array(rest.length + chunk.length);
+      joined.set(rest, 0);
+      joined.set(chunk, rest.length);
+      const cut = readFrames(joined, true);
+      rest = cut.rest;
+      this.receive(cut.frames, remote);
+    };
+  }
+
+  // ───────────────────────── RTK 보정 신호 ─────────────────────────
+
+  private rtcmSeq = 0;
+  /** RTCM3 한 개를 모든 기체에 보낸다. 받는 이를 적지 않는 메시지라 같은 길의 기체들(모뎀 하나에 여러 대)에는 한 번만 보낸다 */
+  sendRtcm(bytes: Uint8Array): boolean {
+    const parts = rtcmFragments(bytes, this.rtcmSeq++);
+    if (!parts) return false;
+    const done: Remote[] = [];
+    const now = Date.now();
+    for (const v of this.vehicles.values()) {
+      if (now - v.rxAtMs > GAP_MS || done.some((r) => sameRemote(r, v.remote))) continue;
+      done.push(v.remote);
+      for (const p of parts) this.sendTo(v, 'GPS_RTCM_DATA', { flags: p.flags, len: p.len, data: p.data });
+    }
+    return true;
+  }
+
+  /** 지금 자리를 아는 기체 하나의 위치 (가상 기준점 서비스에 알려 줄 것) */
+  somewhere(): { latDeg: number; lonDeg: number; altMslM: number; sats: number } | null {
+    const now = Date.now();
+    for (const v of this.vehicles.values()) {
+      if (v.hasPos && now - v.posAtMs < 10_000 && (v.latDeg !== 0 || v.lonDeg !== 0) && v.gpsFix !== 'NO_GPS' && v.gpsFix !== 'NO_FIX') {
+        return { latDeg: v.latDeg, lonDeg: v.lonDeg, altMslM: v.altMslM, sats: v.gpsSats };
+      }
+    }
+    return null;
   }
 
   // ───────────────────────── 기록 (tlog) ─────────────────────────
@@ -456,6 +498,8 @@ export class VehicleLink extends EventEmitter {
   private async onVehicleConnected(v: Vehicle): Promise<void> {
     if (this.clockMs !== null) return; // 지난 기록: 물어볼 기체가 없다
     this.requestIntervals(v);
+    // 좁은 길을 나눠 쓰는 기체가 늘었다 → 먼저 붙은 기체도 덜 자주 보내게 한다
+    if (v.remote.pipe?.slow) for (const o of this.vehicles.values()) if (o !== v && sameRemote(o.remote, v.remote)) this.requestIntervals(o);
     this.requestHome(v);
     const downloaded = await this.downloadMission(v);
     if (downloaded && downloaded.items.length > 0) this.setMission(v, downloaded);
@@ -468,7 +512,11 @@ export class VehicleLink extends EventEmitter {
 
   private requestIntervals(v: Vehicle): void {
     v.askedAtMs = this.now();
-    for (const [msgId, us] of INTERVALS) {
+    const sharing = v.remote.pipe?.slow ? [...this.vehicles.values()].filter((o) => sameRemote(o.remote, v.remote)).length : 0;
+    for (const [msgId, fast] of INTERVALS) {
+      // 모뎀(57600)은 초당 2~4 KB 뿐이다: 자세·위치 4 Hz, 나머지 1 Hz, 여러 대면 그만큼 나눈다
+      // 위치·자세는 0.6초보다 늦추지 않는다 (1초가 넘으면 화면이 "수신 지연" 으로 본다)
+      const us = !sharing ? fast : fast <= 50_000 ? Math.min(600_000, 250_000 * sharing) : Math.min(2_000_000, 1_000_000 * sharing);
       this.sendTo(v, 'COMMAND_LONG', {
         target_system: v.sysId, target_component: v.compId,
         command: MAV.CMD.SET_MESSAGE_INTERVAL, param1: msgId, param2: us,
@@ -712,7 +760,7 @@ export class VehicleLink extends EventEmitter {
     if (!this.socket) return;
     const bytes = encode(name, fields, this.options.gcsSysId, MAV.COMP.MISSIONPLANNER, this.txSeq++);
     this.record(bytes);
-    if (v.remote.tcp) { if (!v.remote.tcp.destroyed) v.remote.tcp.write(bytes); }
+    if (v.remote.pipe) v.remote.pipe.write(bytes);
     else this.socket.send(bytes, v.remote.port, v.remote.address);
   }
 

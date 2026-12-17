@@ -22,7 +22,8 @@
   "dependencies": {
     "cesium": "^1.148.1",
     "draco3d": "^1.5.9",
-    "jpeg-js": "^0.4.4"
+    "jpeg-js": "^0.4.4",
+    "serialport": "^13.0.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",

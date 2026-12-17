@@ -4,6 +4,8 @@
  *   POST /link/command  { sysId, command }  → CommandResult (기체 ACK까지 기다린 결과)
  *   POST /link/mission  { sysId, mission }  → CommandResult
  *   GET  /link/replay/{이름}  비행 기록을 화면 이벤트로 풀어 준다 (한 줄에 하나, src/telemetry/replayFormat.ts)
+ *   GET  /link/ports    시리얼 포트 목록과 RTK 상태 · POST /link/ports/open, /link/ports/close { path }
+ *   POST /link/rtk/ntrip { host, port, mount, user, password } 또는 { off: true }
  *   POST /link/sim      { sysId, injection } 내장 시뮬레이터 시험 주입 (시뮬레이터를 띄웠을 때만)
  *
  * Vite 개발 서버의 미들웨어로도, 단독 서버(server/main.ts)로도 쓴다.
@@ -18,6 +20,8 @@ import type { CommandResult, LinkEvent } from '../src/core/types.ts';
 import type { ServerConfig } from './config.ts';
 import { followDetector, relayWhep } from './video.ts';
 import { VehicleLink } from './link/VehicleLink.ts';
+import { Connections } from './link/connections.ts';
+import { systemSerial, type SerialDriver } from './link/serial.ts';
 import { replayLines } from './link/replay.ts';
 import { SimVehicle } from './sim/SimVehicle.ts';
 
@@ -78,7 +82,7 @@ function sameOrigin(req: IncomingMessage): boolean {
   }
 }
 
-export async function createLinkServer(config: ServerConfig): Promise<LinkServer> {
+export async function createLinkServer(config: ServerConfig, serial: SerialDriver = systemSerial): Promise<LinkServer> {
   const link = new VehicleLink({
     udpPort: config.udpPort, bindAddress: config.udpBind, gcsSysId: config.gcsSysId, simulated: config.sim,
     video: !!config.video.whepUrl, detector: !!config.video.detectorWsUrl,
@@ -94,6 +98,9 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
     throw err;
   }
   console.log(`[link] MAVLink 수신 대기: UDP ${config.udpBind}:${config.udpPort} (GCS System ID ${config.gcsSysId})`);
+
+  const connections = new Connections(link, config.linksFile, serial);
+  connections.start();
 
   const sims = new Map<number, SimVehicle>();
   if (config.sim) {
@@ -258,6 +265,22 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
         else void sendReplay(file, res);
         return true;
       }
+      if (req.method === 'GET' && path === '/link/ports') {
+        void connections.status().then((body) => sendJson(res, 200, body));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/ports/open') {
+        void post(req, res, (b) => connections.open(String(b.path)));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/ports/close') {
+        void post(req, res, async (b) => connections.close(String(b.path)));
+        return true;
+      }
+      if (req.method === 'POST' && path === '/link/rtk/ntrip') {
+        void post(req, res, async (b) => connections.setNtrip(b.off ? null : { host: String(b.host ?? '').trim(), port: Number(b.port) || 2101, mount: String(b.mount ?? '').trim().replace(/^\//, ''), user: String(b.user ?? '').trim(), password: String(b.password ?? '') }));
+        return true;
+      }
       if (req.method === 'POST' && path === '/link/command') {
         void post(req, res, (b) => link.command(Number(b.sysId), b.command as never));
         return true;
@@ -347,6 +370,7 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
       stopDetector();
       for (const res of clients) res.end();
       for (const sim of sims.values()) sim.stop();
+      connections.stop();
       link.stop();
     },
   };

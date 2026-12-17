@@ -22,6 +22,8 @@ export interface ServerConfig {
   hosts: string[];
   /** 접속해 들어갈 MAVLink TCP 주소들 (GCS_TCP=호스트:포트,호스트:포트) */
   tcp: Array<{ host: string; port: number }>;
+  /** 화면에서 고른 연결(시리얼 포트 · RTK 보정 서비스)을 기억할 파일. 빈 문자열이면 기억하지 않는다 */
+  linksFile: string;
   /** 비행 기록(.tlog) 폴더. 빈 문자열이면 남기지 않는다 */
   tlogDir: string;
 }
@@ -58,6 +60,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): 
       const at = t.lastIndexOf(':');
       return { host: at > 0 ? t.slice(0, at) : '127.0.0.1', port: Number(at >= 0 ? t.slice(at + 1) : t) };
     }).filter((t) => t.port > 0 && t.port < 65536),
+    linksFile: env.GCS_LINKS_FILE ?? 'links.json',
     // 실기체·SITL 은 늘 기록한다. 내장 시뮬레이션만 돌릴 때는 디스크를 채우지 않게 끈다 (GCS_TLOG=1 로 켠다)
     tlogDir: env.GCS_TLOG === '0' || ((sim || env.GCS_SIM === '1') && env.GCS_TLOG !== '1') ? '' : (env.GCS_TLOG_DIR || 'flightlogs'),
     simHome: {

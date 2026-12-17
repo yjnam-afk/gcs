@@ -16,6 +16,7 @@ interface Entry {
 /** 설정 창의 갈래. 갈래마다 기존 창 하나가 오른쪽 칸에 들어온다 */
 const SECTIONS: Entry[] = [
   { selector: '.setup-toggle', label: '기체', note: '파라미터 · 보정 · 장비 · 기록', group: '', panel: true },
+  { selector: '.links-toggle', label: '연결', note: 'USB · 모뎀 · RTK', group: '', panel: true },
   { selector: '.airspace-toggle', label: '공역', note: '지오펜스 · 금지 구역 · 랠리', group: '', panel: true },
   { selector: '.render-toggle', label: '화면', note: '해 · 그림자 · 지명', group: '', panel: true },
   { selector: '.sim-toggle', label: '시험', note: '모의 고장 주입', group: '', panel: true },

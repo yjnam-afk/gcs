@@ -6,3 +6,4 @@ public/cesium/
 *.log
 dist-twin/
 flightlogs/
+links.json

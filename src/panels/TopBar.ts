@@ -127,7 +127,7 @@ export function createTopBar(ctx: PanelContext): Panel {
 
     const gpsBad = f.gpsFix === 'NO_GPS' || f.gpsFix === 'NO_FIX' || f.gpsFix === '2D'
       || f.gpsSats < THRESHOLDS.gpsMinSats || f.gpsHdop > THRESHOLDS.gpsMaxHdop;
-    const fixName = f.gpsFix.startsWith('RTK') ? 'RTK' : f.gpsFix === '3D' || f.gpsFix === 'DGPS' ? '3D Fix' : f.gpsFix === '2D' ? '2D' : '없음';
+    const fixName = f.gpsFix === 'RTK_FIXED' ? 'RTK' : f.gpsFix === 'RTK_FLOAT' ? 'RTK 맞추는 중' : f.gpsFix === '3D' || f.gpsFix === 'DGPS' ? '3D Fix' : f.gpsFix === '2D' ? '2D' : '없음';
     setText(gps.value, `${fixName} · ${f.gpsSats}`);
     level(gps, gpsBad ? 'warn' : '');
 

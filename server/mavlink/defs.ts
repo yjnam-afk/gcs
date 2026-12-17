@@ -61,6 +61,7 @@ const RAW: Array<[number, string, number, string]> = [
   [191, 'MAG_CAL_PROGRESS', 92, 'direction_x:f32 direction_y:f32 direction_z:f32 compass_id:u8 cal_mask:u8 cal_status:u8 attempt:u8 completion_pct:u8 completion_mask:u8[10]'],
   [192, 'MAG_CAL_REPORT', 36,
     'fitness:f32 ofs_x:f32 ofs_y:f32 ofs_z:f32 diag_x:f32 diag_y:f32 diag_z:f32 offdiag_x:f32 offdiag_y:f32 offdiag_z:f32 compass_id:u8 cal_mask:u8 cal_status:u8 autosaved:u8 orientation_confidence:f32 old_orientation:u8 new_orientation:u8 scale_factor:f32'],
+  [233, 'GPS_RTCM_DATA', 35, 'flags:u8 len:u8 data:u8[180]'],
   [242, 'HOME_POSITION', 104,
     'latitude:i32 longitude:i32 altitude:i32 x:f32 y:f32 z:f32 q:f32[4] approach_x:f32 approach_y:f32 approach_z:f32 time_usec:u64'],
   [245, 'EXTENDED_SYS_STATE', 130, 'vtol_state:u8 landed_state:u8'],

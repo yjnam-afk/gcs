@@ -10,6 +10,7 @@ import type { HomePosition, SimInjection } from '../../src/core/types.ts';
 import { offsetM, toLocalM } from '../../src/core/geo.ts';
 import { decodeAll, encode, type Fields, type MavPacket } from '../mavlink/codec.ts';
 import { MAV } from '../mavlink/defs.ts';
+import { splitGnss } from '../link/rtcm.ts';
 
 export interface SimOptions {
   sysId: number;
@@ -258,6 +259,22 @@ export class SimVehicle {
 
   // ───────────────────────── 수신 ─────────────────────────
 
+  private rtcm: { seq: number; parts: number[][] } = { seq: -1, parts: [] };
+  private rtcmAtMs = 0;
+  /** 보정 신호 조각을 모아 검사값까지 맞으면 RTK 로 본다 (실제 수신기가 하듯 조각이 빠지면 버린다) */
+  private onRtcm(f: Fields): void {
+    const flags = n(f, 'flags');
+    const data = (f.data as number[]).slice(0, n(f, 'len'));
+    const whole = (bytes: number[]): void => { if (splitGnss(Uint8Array.from(bytes)).parts.some((p) => p.kind === 'rtcm')) this.rtcmAtMs = Date.now(); };
+    if (!(flags & 1)) return whole(data);
+    const seq = flags >> 3;
+    const at = (flags >> 1) & 3;
+    if (at === 0) this.rtcm = { seq, parts: [] };
+    if (seq !== this.rtcm.seq || at !== this.rtcm.parts.length) { this.rtcm = { seq: -1, parts: [] }; return; }
+    this.rtcm.parts.push(data);
+    if (data.length < 180 || at === 3) whole(this.rtcm.parts.flat());
+  }
+
   private onPacket(p: MavPacket): void {
     const f = p.fields;
     if (p.name === 'HEARTBEAT') {
@@ -267,6 +284,7 @@ export class SimVehicle {
     if ('target_system' in f && n(f, 'target_system') !== this.opt.sysId && n(f, 'target_system') !== 0) return;
 
     switch (p.name) {
+      case 'GPS_RTCM_DATA': this.onRtcm(f); break;
       case 'COMMAND_LONG': this.onCommandLong(f); break;
       case 'COMMAND_INT': this.onCommandInt(f); break;
       case 'SET_MODE': this.setMode(this.fromWire(n(f, 'custom_mode'))); break;
@@ -846,7 +864,7 @@ export class SimVehicle {
         battery_remaining: Math.round(this.batteryPct),
       });
       this.send('GPS_RAW_INT', {
-        time_usec: boot * 1000, fix_type: 3, lat: Math.round(pos.latDeg * 1e7), lon: Math.round(pos.lonDeg * 1e7),
+        time_usec: boot * 1000, fix_type: now - this.rtcmAtMs < 5000 ? 6 : 3, lat: Math.round(pos.latDeg * 1e7), lon: Math.round(pos.lonDeg * 1e7),
         alt: Math.round((this.home.altMslM + rel) * 1000), eph: 90, epv: 140, vel: Math.round(groundSpeed * 100),
         cog: Math.round(this.yawDeg * 100) % 36000, satellites_visible: 14,
       });

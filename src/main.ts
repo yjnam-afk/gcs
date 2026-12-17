@@ -18,6 +18,7 @@ import { mountSimPanel } from './panels/SimPanel';
 import { mountAirspacePanel } from './panels/AirspacePanel';
 import { mountSafetyPanel } from './panels/SafetyPanel';
 import { mountSetupPanel } from './panels/SetupPanel';
+import { mountLinksPanel } from './panels/LinksPanel';
 import { mountSettingsMenu } from './panels/SettingsMenu';
 import { mountDock } from './panels/Dock';
 import { mountPalette } from './panels/Palette';
@@ -61,6 +62,7 @@ if (layout.main.panel === 'MapView' || layout.pip?.panel === 'MapView') {
   mountAirspacePanel(ctx, document.body);
   mountSafetyPanel(ctx, document.body);
   mountSetupPanel(ctx, document.body);
+  if (!replay) mountLinksPanel(document.body); // 지난 기록을 보는 창에서 지금의 연결을 건드리지 않게
   mountRenderPanel(ctx, document.body);
   mountTwinPanel(ctx, document.body);
   mountManualControl(ctx, document.body);
