@@ -13,7 +13,7 @@ import { createAttitudePanel } from './panels/AttitudePanel';
 import { createCommandPanel } from './panels/CommandPanel';
 import { createDroneView } from './panels/DroneView';
 import { createMapView } from './panels/MapView';
-import type { PanelContext, PanelFactory } from './panels/Panel';
+import { emit, type PanelContext, type PanelFactory } from './panels/Panel';
 import { mountSimPanel } from './panels/SimPanel';
 import { mountAirspacePanel } from './panels/AirspacePanel';
 import { mountSafetyPanel } from './panels/SafetyPanel';
@@ -25,7 +25,9 @@ import { mountManualControl } from './panels/ManualControl';
 import { createInstrumentPanel } from './panels/InstrumentPanel';
 import { createMessagePanel } from './panels/MessagePanel';
 import { createTopBar } from './panels/TopBar';
+import { mountReplayBar } from './panels/ReplayBar';
 import { BridgeTelemetrySource } from './telemetry/BridgeTelemetrySource';
+import { ReplayTelemetrySource } from './telemetry/ReplayTelemetrySource';
 
 const registry: Record<string, PanelFactory> = {
   MapView: createMapView,
@@ -42,7 +44,11 @@ const { preset, windowId, note } = resolveLayout(window.location.search);
 document.title = `GCS Twin · ${preset.name}${Object.keys(preset.windows).length > 1 ? ` · 창 ${windowId}` : ''}`;
 
 const store = new Store();
-const session = new Session(store, new BridgeTelemetrySource(), new TerrainService());
+// ?replay=이름.tlog 로 열면 지난 비행을 다시 본다 (기체로는 아무것도 나가지 않는다)
+const replayName = new URLSearchParams(window.location.search).get('replay');
+const replay = replayName ? new ReplayTelemetrySource(replayName) : null;
+if (replay) document.title = `재생 · ${replayName}`;
+const session = new Session(store, replay ?? new BridgeTelemetrySource(), new TerrainService(), !!replay);
 const ctx: PanelContext = { store, session, bus: new EventTarget(), layoutName: preset.name, windowId };
 
 const layout = preset.windows[String(windowId)];
@@ -77,6 +83,10 @@ if (layout.main.panel === 'MapView' && layout.right?.some((ref) => ref.panel ===
   mountPalette(ctx, document.body);
 }
 
+if (replay) {
+  replay.onSeek = () => { session.resetHistory(); emit(ctx.bus, 'trails-clear'); };
+  mountReplayBar(replay, document.body);
+}
 unlockSoundOnFirstGesture();
 session.start();
 if (note) session.log('warning', null, note);

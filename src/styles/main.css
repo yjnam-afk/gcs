@@ -1502,3 +1502,18 @@ body.lean:has(.mission-panel.open) .slot-right > .command-panel:not(.confirming)
 .wp-chip button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
 .wp-chip button:hover { background: rgba(255, 255, 255, 0.18); }
 .wp-chip .wp-del { color: #ff7a86; }
+
+/* 비행 기록 재생: 명령 줄 자리에 시간 막대가 놓인다. 기체를 움직이는 것은 모두 감춘다 */
+.setup-files { display: flex; gap: 14px; }
+body.replay .dock, body.replay .drone-menu, body.replay .manual-bar, body.replay .slot-right > .command-panel { display: none !important; }
+.replay-bar { position: fixed; left: 50%; bottom: 14px; transform: translateX(-50%); z-index: 46; display: flex; align-items: center; gap: 10px; width: min(760px, calc(100vw - 180px)); height: 58px; padding: 0 10px; border-radius: 999px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35); color: #fff; }
+.replay-bar .dock-act, .replay-bar .dock-act.go { width: 42px; height: 42px; flex: none; display: flex; align-items: center; justify-content: center; border: 0; border-radius: 50%; background: transparent; color: #fff; cursor: pointer; }
+.replay-bar .dock-act.replay-play { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+.replay-time { flex: none; font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.replay-time.end { opacity: 0.65; font-weight: 500; }
+.replay-range { flex: 1; min-width: 60px; height: 30px; accent-color: #fff; cursor: pointer; }
+.replay-speed { flex: none; min-width: 44px; height: 36px; border: 0; border-radius: 999px; background: rgba(255, 255, 255, 0.14); color: #fff; font-size: 14px; font-weight: 700; cursor: pointer; }
+.replay-note { display: none; flex: 1; text-align: center; font-size: 14px; font-weight: 600; }
+.replay-bar.loading > :not(.replay-note) { display: none; }
+.replay-bar.loading .replay-note { display: block; }
+@media (max-width: 760px) { .replay-bar { width: calc(100vw - 16px); bottom: 70px; } .replay-time.end { display: none; } }

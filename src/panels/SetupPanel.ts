@@ -497,9 +497,9 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
         <div class="airspace-note">조종기 스틱 보정, 가속도계 6면 보정, ESC 보정, 펌웨어 설치는 아직 없습니다.</div>`;
     } else if (tab === 'logs') {
       const mb = (n: number): string => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
-      pane.innerHTML = `<div class="airspace-note">기체와 주고받은 MAVLink 를 서버가 그대로 남긴 파일(.tlog)입니다. Mission Planner · QGroundControl · MAVExplorer 에서 열어 다시 보거나 그래프로 볼 수 있습니다. 내장 시뮬레이션만 돌릴 때는 남기지 않습니다 (서버를 GCS_TLOG=1 로 켜면 남깁니다).</div>
+      pane.innerHTML = `<div class="airspace-note">기체와 주고받은 MAVLink 를 서버가 그대로 남긴 파일(.tlog)입니다. Mission Planner · QGroundControl · MAVExplorer 에서도 열립니다. 내장 시뮬레이션만 돌릴 때는 남기지 않습니다 (서버를 GCS_TLOG=1 로 켜면 남깁니다).</div>
         <div class="setup-bar"><button class="tool-button" data-act="logs">목록 새로 고침</button><span class="setup-count">${logList ? (logList.dir ? `폴더 ${escapeHtml(logList.dir)} · ${logList.recording ? `지금 기록 중: ${escapeHtml(logList.recording)}` : '지금은 기록하지 않음'}` : '이 서버는 비행 기록을 남기지 않게 켜져 있습니다') : '받는 중…'}</span></div>
-        <div class="setup-rows">${(logList?.files ?? []).map((f) => `<div class="setup-row"><span class="setup-name">${escapeHtml(f.name)}</span><span>${mb(f.bytes)} · ${new Date(f.modifiedMs).toLocaleString('ko-KR')}</span><a class="setup-file" href="/link/logs/${encodeURIComponent(f.name)}" download>내려받기</a></div>`).join('') || (logList ? '<div class="airspace-note">남은 기록이 없습니다.</div>' : '')}</div>`;
+        <div class="setup-rows">${(logList?.files ?? []).map((f) => `<div class="setup-row"><span class="setup-name">${escapeHtml(f.name)}</span><span>${mb(f.bytes)} · ${new Date(f.modifiedMs).toLocaleString('ko-KR')}</span><span class="setup-files"><a class="setup-file" href="/?replay=${encodeURIComponent(f.name)}" target="_blank" rel="noopener">▶ 재생</a><a class="setup-file" href="/link/logs/${encodeURIComponent(f.name)}" download>내려받기</a></span></div>`).join('') || (logList ? '<div class="airspace-note">남은 기록이 없습니다.</div>' : '')}</div>`;
     } else {
       pane.innerHTML = `<div class="airspace-note">기체가 그 장비를 달고 있지 않으면 "지원하지 않음" 으로 거부됩니다. 관심 지점(ROI)은 지도에서 오른쪽 클릭으로 겁니다.</div>
         <div class="setup-group-title">좌표로 지정</div>

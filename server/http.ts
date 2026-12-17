@@ -3,6 +3,7 @@
  *   GET  /link/events   서버 → 화면 이벤트 스트림 (SSE)
  *   POST /link/command  { sysId, command }  → CommandResult (기체 ACK까지 기다린 결과)
  *   POST /link/mission  { sysId, mission }  → CommandResult
+ *   GET  /link/replay/{이름}  비행 기록을 화면 이벤트로 풀어 준다 (한 줄에 하나, src/telemetry/replayFormat.ts)
  *   POST /link/sim      { sysId, injection } 내장 시뮬레이터 시험 주입 (시뮬레이터를 띄웠을 때만)
  *
  * Vite 개발 서버의 미들웨어로도, 단독 서버(server/main.ts)로도 쓴다.
@@ -11,10 +12,13 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createReadStream, existsSync, statSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { join } from 'node:path';
+import { once } from 'node:events';
+import { createGzip } from 'node:zlib';
 import type { CommandResult, LinkEvent } from '../src/core/types.ts';
 import type { ServerConfig } from './config.ts';
 import { followDetector, relayWhep } from './video.ts';
 import { VehicleLink } from './link/VehicleLink.ts';
+import { replayLines } from './link/replay.ts';
 import { SimVehicle } from './sim/SimVehicle.ts';
 
 export interface LinkServer {
@@ -188,6 +192,31 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
     }
   };
 
+  /** 이름으로 기록 파일을 찾는다. 폴더 밖은 열지 않는다 */
+  const logFile = (name: string): string => {
+    const dir = link.logs().dir;
+    const file = dir && /^[\w.-]+\.tlog$/.test(name) ? join(dir, name) : '';
+    return file && existsSync(file) ? file : '';
+  };
+  const sendReplay = async (file: string, res: ServerResponse): Promise<void> => {
+    res.writeHead(200, { 'Content-Type': 'application/x-ndjson; charset=utf-8', 'Content-Encoding': 'gzip', 'Cache-Control': 'no-store' });
+    const zip = createGzip({ level: 4 });
+    zip.pipe(res);
+    let gone = false;
+    const closed = new Promise<void>((r) => res.on('close', () => { gone = true; r(); }));
+    try {
+      await replayLines(file, config.gcsSysId, async (text) => {
+        if (gone) throw new Error('화면이 닫힘');
+        if (!zip.write(text)) await Promise.race([once(zip, 'drain'), closed]);
+      });
+      zip.end();
+    } catch (err) {
+      if (!gone) console.error('[link] 비행 기록을 풀지 못함:', (err as Error).message);
+      zip.destroy();
+      res.destroy();
+    }
+  };
+
   return {
     handle(req, res) {
       const path = (req.url ?? '').split('?')[0];
@@ -214,14 +243,19 @@ export async function createLinkServer(config: ServerConfig): Promise<LinkServer
       }
       if (req.method === 'GET' && path.startsWith('/link/logs/')) {
         const name = path.slice('/link/logs/'.length); // 기록 파일 이름에는 바꿔 적을 글자가 없다
-        const dir = link.logs().dir;
-        const file = dir && /^[\w.-]+\.tlog$/.test(name) ? join(dir, name) : '';
-        if (!file || !existsSync(file)) { sendJson(res, 404, { ok: false, message: '그런 기록이 없음' }); return true; }
+        const file = logFile(name);
+        if (!file) { sendJson(res, 404, { ok: false, message: '그런 기록이 없음' }); return true; }
         const size = statSync(file).size;
         res.writeHead(200, { 'Content-Type': 'application/octet-stream', 'Content-Disposition': `attachment; filename="${name}"`, 'Content-Length': size, 'Cache-Control': 'no-store' });
         // 기록 중인 파일은 받는 동안에도 늘어난다 → 처음 잰 크기까지만 보낸다
         if (size) createReadStream(file, { end: size - 1 }).pipe(res);
         else res.end();
+        return true;
+      }
+      if (req.method === 'GET' && path.startsWith('/link/replay/')) {
+        const file = logFile(path.slice('/link/replay/'.length));
+        if (!file) sendJson(res, 404, { ok: false, message: '그런 기록이 없음' });
+        else void sendReplay(file, res);
         return true;
       }
       if (req.method === 'POST' && path === '/link/command') {

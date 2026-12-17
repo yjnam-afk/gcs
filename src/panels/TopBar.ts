@@ -135,7 +135,7 @@ export function createTopBar(ctx: PanelContext): Panel {
     setText(signal.value, f.rssiDbm === null ? `손실 ${f.linkLossPct.toFixed(0)}%` : `${f.rssiDbm} dBm`);
     level(signal, weak ? 'warn' : '');
 
-    setText(time.value, entry.armedSinceMs === null ? '—' : formatDuration((Date.now() - entry.armedSinceMs) / 1000));
+    setText(time.value, entry.armedSinceMs === null ? '—' : formatDuration((f.timeMs + performance.now() - entry.frameAtMs - entry.armedSinceMs) / 1000));
   }
   ctx.store.subscribe(render);
   render();

@@ -23,7 +23,7 @@ export interface VehicleEntry {
   mission: Mission | null;
   ret: ReturnEstimate | null;
   homeDistanceM: number | null;
-  /** 시동이 걸린 시각 (Date.now 기준). 시동이 꺼져 있으면 null */
+  /** 시동이 걸린 시각 (상태에 적힌 시각 기준). 시동이 꺼져 있으면 null */
   armedSinceMs: number | null;
   /**
    * 기체가 알려 주는 해발 고도와 지형 자료의 높이 기준(타원체)의 차이 (m).

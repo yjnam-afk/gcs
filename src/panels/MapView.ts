@@ -1054,6 +1054,8 @@ export function createMapView(ctx: PanelContext): Panel {
     })));
   }
 
+  on(ctx.bus, 'trails-clear', () => { for (const v of visuals.values()) v.trail.clear(); });
+
   // ----- 지점 이동 목표 표시 -----
   let gotoMarker: Entity | null = null;
   on<(GeoPoint & { altMslM: number }) | null>(ctx.bus, 'goto-target', (target) => {

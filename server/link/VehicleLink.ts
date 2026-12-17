@@ -328,6 +328,40 @@ export class VehicleLink extends EventEmitter {
     return { recording: this.tlog ? this.tlogName : null, dir, files };
   }
 
+  // ───────────────────────── 재생 (지난 기록) ─────────────────────────
+
+  /** 기록을 다시 푸는 중이면 그 기록의 시각, 아니면 null (지금 시각을 쓴다) */
+  private clockMs: number | null = null;
+  private now(): number { return this.clockMs ?? Date.now(); }
+  /** 기록에서 꺼낸 프레임을 그때 받은 것처럼 해석한다. 이 링크는 start() 하지 않은 것이어야 한다 (기체로 아무것도 나가지 않는다) */
+  replay(atMs: number, frames: RawFrame[]): void {
+    this.clockMs = atMs;
+    for (const f of frames) this.replayMission(f);
+    this.receive(frames, { address: '기록', port: 0 });
+    if (atMs - this.replayUpkeepMs > 2000 || atMs < this.replayUpkeepMs) { this.replayUpkeepMs = atMs; this.upkeep(); }
+  }
+  private replayUpkeepMs = 0;
+  replayFrames(atMs: number): void {
+    this.clockMs = atMs;
+    this.emitFrames();
+  }
+  /** 오간 임무 항목을 모아 그때의 임무를 되살린다 (올린 것은 GCS 가, 읽은 것은 기체가 보낸 항목이다) */
+  private replayItems = new Map<number, { count: number; items: Fields[] }>();
+  private replayMission(f: RawFrame): void {
+    if (f.def?.name !== 'MISSION_COUNT' && f.def?.name !== 'MISSION_ITEM_INT') return;
+    const p = decodeFrame(f);
+    if (!p || num(p.fields, 'mission_type') !== 0) return;
+    const v = this.vehicles.get(p.sysId) ?? this.vehicles.get(num(p.fields, 'target_system'));
+    if (!v) return;
+    if (p.name === 'MISSION_COUNT') { this.replayItems.set(v.sysId, { count: num(p.fields, 'count'), items: [] }); return; }
+    const got = this.replayItems.get(v.sysId);
+    if (!got || num(p.fields, 'seq') !== got.items.length) return;
+    got.items.push(p.fields);
+    if (got.items.length < got.count) return;
+    this.replayItems.delete(v.sysId);
+    this.setMission(v, { name: '기록된 임무', createdAtMs: this.now(), items: this.itemsFrom(v, got.items) });
+  }
+
   // ───────────────────────── 수신 ─────────────────────────
 
   private onDatagram(data: Buffer, rinfo: dgram.RemoteInfo): void {
@@ -351,7 +385,7 @@ export class VehicleLink extends EventEmitter {
 
   /** 다른 주소에서 같은 번호의 기체가 또 들어오는가. 먼저 붙어 있던 쪽만 쓰고 운용자에게 알린다 (두 기체를 오가며 명령하면 위험하다) */
   private isDuplicate(v: Vehicle, remote: Remote): boolean {
-    const now = Date.now();
+    const now = this.now();
     if (sameRemote(v.remote, remote)) { v.rxAtMs = now; return false; }
     if (now - v.rxAtMs > DUPLICATE_MS) {
       v.remote = remote;
@@ -401,7 +435,7 @@ export class VehicleLink extends EventEmitter {
       sysId: p.sysId, compId: p.compId, remote,
       autopilot, type: num(p.fields, 'type'), customMode: 0, armed: false,
       hasPos: false, hasAtt: false, hasVfr: false,
-      posAtMs: 0, attAtMs: 0, heartbeatAtMs: 0, rxAtMs: Date.now(), bootMs: 0, askedAtMs: 0, duplicateWarnedMs: 0, landed: null, lastFrame: null,
+      posAtMs: 0, attAtMs: 0, heartbeatAtMs: 0, rxAtMs: this.now(), bootMs: 0, askedAtMs: 0, duplicateWarnedMs: 0, landed: null, lastFrame: null,
       latDeg: 0, lonDeg: 0, altMslM: 0, altRelM: 0, vxMs: 0, vyMs: 0, vzMs: 0,
       rollDeg: 0, pitchDeg: 0, yawDeg: 0, groundSpeedMs: 0, climbRateMs: 0,
       batteryPct: null, batteryV: 0, gpsFix: 'NO_GPS', gpsSats: 0, gpsHdop: 99.99, rssiDbm: null,
@@ -412,7 +446,7 @@ export class VehicleLink extends EventEmitter {
     };
     this.vehicles.set(v.sysId, v);
     this.openTlog();
-    console.log(`[link] 기체 ${v.sysId} 연결 (${autopilotName(autopilot)}, ${vehicleTypeName(v.type)}) ← ${remote.address}:${remote.port}`);
+    if (this.clockMs === null) console.log(`[link] 기체 ${v.sysId} 연결 (${autopilotName(autopilot)}, ${vehicleTypeName(v.type)}) ← ${remote.address}:${remote.port}`);
     this.emitEvent({ type: 'vehicle', vehicle: this.info(v) });
     void this.onVehicleConnected(v);
     return v;
@@ -420,6 +454,7 @@ export class VehicleLink extends EventEmitter {
 
   /** 연결 직후: 메시지 주기 요청 → 홈 요청 → 기체에 저장된 임무 읽기 */
   private async onVehicleConnected(v: Vehicle): Promise<void> {
+    if (this.clockMs !== null) return; // 지난 기록: 물어볼 기체가 없다
     this.requestIntervals(v);
     this.requestHome(v);
     const downloaded = await this.downloadMission(v);
@@ -432,7 +467,7 @@ export class VehicleLink extends EventEmitter {
   }
 
   private requestIntervals(v: Vehicle): void {
-    v.askedAtMs = Date.now();
+    v.askedAtMs = this.now();
     for (const [msgId, us] of INTERVALS) {
       this.sendTo(v, 'COMMAND_LONG', {
         target_system: v.sysId, target_component: v.compId,
@@ -447,7 +482,7 @@ export class VehicleLink extends EventEmitter {
     v.bootMs = bootMs;
     // 50일마다 0 으로 돌아가는 것(뒤로 2^32)은 다시 켜진 것이 아니다
     if (back < 5000 || back > 4_000_000_000) return;
-    console.log(`[link] 기체 ${v.sysId} 이(가) 다시 켜짐 → 메시지 주기를 다시 요청`);
+    if (this.clockMs === null) console.log(`[link] 기체 ${v.sysId} 이(가) 다시 켜짐 → 메시지 주기를 다시 요청`);
     v.homeFromVehicle = false;
     v.landed = null;
     void this.onVehicleConnected(v);
@@ -472,7 +507,7 @@ export class VehicleLink extends EventEmitter {
 
   /** 2초마다 하는 관리: 끊긴 위치 자료 다시 요청, 기록 파일 나누기, 손실률 */
   private upkeep(): void {
-    const now = Date.now();
+    const now = this.now();
     for (const v of this.vehicles.values()) {
       if (now - v.heartbeatAtMs < 2500 && now - v.posAtMs > 3000 && now - v.askedAtMs > 5000) this.requestIntervals(v);
     }
@@ -498,7 +533,7 @@ export class VehicleLink extends EventEmitter {
       case 'HEARTBEAT': {
         if (p.compId !== v.compId) return;
         const wasArmed = v.armed;
-        const now = Date.now();
+        const now = this.now();
         if (v.heartbeatAtMs > 0 && now - v.heartbeatAtMs > GAP_MS) { this.requestIntervals(v); this.requestHome(v); }
         v.heartbeatAtMs = now;
         v.customMode = num(f, 'custom_mode');
@@ -537,7 +572,7 @@ export class VehicleLink extends EventEmitter {
         v.vyMs = num(f, 'vy') / 100;
         v.vzMs = num(f, 'vz') / 100;
         v.hasPos = true;
-        v.posAtMs = Date.now();
+        v.posAtMs = this.now();
         v.dirty = true;
         this.checkReboot(v, num(f, 'time_boot_ms'));
         // 기체가 홈을 알려 주지 않으면 시동 전 지상 위치를 홈으로 본다
@@ -554,7 +589,7 @@ export class VehicleLink extends EventEmitter {
         v.pitchDeg = num(f, 'pitch') * RAD;
         v.yawDeg = ((num(f, 'yaw') * RAD) % 360 + 360) % 360;
         v.hasAtt = true;
-        v.attAtMs = Date.now();
+        v.attAtMs = this.now();
         v.dirty = true;
         break;
       case 'VFR_HUD':
@@ -600,7 +635,7 @@ export class VehicleLink extends EventEmitter {
             latDeg: num(f, 'lat') / 1e7, lonDeg: num(f, 'lon') / 1e7, altMslM: num(f, 'altitude') / 1000,
             headingDeg: num(f, 'heading') / 100, speedMs: num(f, 'hor_velocity') / 100, climbMs: num(f, 'ver_velocity') / 100,
             squawk: flags & 32 ? num(f, 'squawk') : null, emitter: EMITTER[num(f, 'emitter_type')] ?? '종류 미상',
-            source: 'adsb', timeMs: Date.now(),
+            source: 'adsb', timeMs: this.now(),
           },
         });
         break;
@@ -634,13 +669,13 @@ export class VehicleLink extends EventEmitter {
     let severity: StatusSeverity = sev <= 2 ? 'emergency' : sev <= 4 ? 'warning' : 'info';
     // 시동 전 점검 문구는 기체가 '위급'으로 보내지만, 땅에서 시동이 꺼져 있으면 위급한 일이 아니다
     if (severity === 'emergency' && !v.armed && /^(PreArm|Arm):/i.test(text)) severity = 'warning';
-    const timeMs = Date.now();
+    const timeMs = this.now();
     v.lastStatusText = { timeMs, text };
     this.emitEvent({ type: 'statustext', sysId: v.sysId, status: { timeMs, severity, text } });
   }
 
   private emitFrames(): void {
-    const now = Date.now();
+    const now = this.now();
     for (const v of this.vehicles.values()) {
       if (!v.dirty || !v.hasPos || !v.hasAtt) continue;
       // 하트비트만 오고 위치·자세가 끊겼으면 옛 값을 새것처럼 보내지 않는다 → 화면은 '끊김'으로 본다
@@ -1179,8 +1214,7 @@ export class VehicleLink extends EventEmitter {
     }
     if (!countPacket) return null;
     const count = num(countPacket.fields, 'count');
-    const off = v.missionSeqOffset;
-    const items: MissionItem[] = [];
+    const got: Fields[] = [];
     for (let seq = 0; seq < count; seq++) {
       let item: MavPacket | null = null;
       for (let attempt = 0; attempt < 3 && !item; attempt++) {
@@ -1189,8 +1223,17 @@ export class VehicleLink extends EventEmitter {
         item = await wait;
       }
       if (!item) return null;
-      if (seq < off) continue;
-      const f = item.fields;
+      got.push(item.fields);
+    }
+    this.sendTo(v, 'MISSION_ACK', { ...target, type: 0 });
+    return { name: '기체에 저장된 임무', createdAtMs: Date.now(), items: this.itemsFrom(v, got) };
+  }
+
+  /** 기체의 임무 항목(0번부터)을 화면의 항목으로 바꾼다 */
+  private itemsFrom(v: Vehicle, got: Fields[]): MissionItem[] {
+    const off = v.missionSeqOffset;
+    const items: MissionItem[] = [];
+    for (const f of got.slice(off)) {
       const command = num(f, 'command');
       const frame = num(f, 'frame');
       const raw: NonNullable<MissionItem['raw']> = {
@@ -1214,7 +1257,6 @@ export class VehicleLink extends EventEmitter {
           break;
       }
     }
-    this.sendTo(v, 'MISSION_ACK', { ...target, type: 0 });
-    return { name: '기체에 저장된 임무', createdAtMs: Date.now(), items };
+    return items;
   }
 }

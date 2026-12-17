@@ -60,7 +60,9 @@ export class Session {
   readonly store: Store;
   readonly source: TelemetrySource;
   readonly terrain: TerrainService;
-  private channel = new BroadcastChannel('gcs-twin-ui');
+  private channel: BroadcastChannel;
+  /** 지난 기록을 보는 창: 다른 창과 화면 상태를 맞추지 않고, 자동 대응도 하지 않는다 */
+  readonly replay: boolean;
   private drain = new Map<number, DrainEstimator>();
   private clearedAt = new Map<string, number>();
   /** 기체가 보낸 비상 메시지처럼 한 번 일어난 일을 잠깐 조건으로 유지한다 */
@@ -87,8 +89,11 @@ export class Session {
   /** 보정 중 기체가 알려 오는 것 (조종기 값 · 놓을 자세 · 나침반 진행) 을 듣는 곳 */
   readonly setupListeners = new Set<(sysId: number, live: SetupLive) => void>();
 
-  constructor(store: Store, source: TelemetrySource, terrain: TerrainService) {
+  constructor(store: Store, source: TelemetrySource, terrain: TerrainService, replay = false) {
     this.store = store;
+    this.replay = replay;
+    this.channel = new BroadcastChannel(replay ? `gcs-twin-replay-${crypto.getRandomValues(new Uint32Array(1))[0]}` : 'gcs-twin-ui');
+    if (replay) store.state.muted = true;
     this.source = source;
     this.terrain = terrain;
     try {
@@ -124,6 +129,8 @@ export class Session {
     this.channel.onmessage = (e: MessageEvent<SyncMessage>) => this.onSync(e.data);
     this.channel.postMessage({ type: 'hello' } satisfies SyncMessage);
 
+    // 재생 창은 소리·자동 대응의 대표가 되지 않는다 (실제 관제 창이 맡아야 한다)
+    if (this.replay) { window.setInterval(() => this.tick(), 250); return; }
     if ('locks' in navigator) {
       void navigator.locks.request('gcs-twin-sound', () => {
         this.soundLeader = true;
@@ -146,6 +153,20 @@ export class Session {
       this.autoLeader = true;
     }
     window.setInterval(() => this.tick(), 250);
+  }
+
+  /** 재생에서 다른 때로 건너뛸 때: 그때까지의 경고·기록·추정은 버린다 */
+  resetHistory(): void {
+    this.drain.clear();
+    this.clearedAt.clear();
+    this.eventConditions = [];
+    this.trackPoint.clear();
+    this.store.update((s) => {
+      s.alerts = [];
+      s.log = [];
+      s.traffic = {};
+      for (const v of Object.values(s.vehicles)) { v.batt = null; v.terrainAhead = null; }
+    });
   }
 
   // ---------- 화면에서 부르는 동작 ----------
@@ -188,6 +209,7 @@ export class Session {
 
   /** 자동 대응 설정을 바꾼다. 이 브라우저에 저장하고 다른 창에도 알린다 */
   setAutoConfig(config: AutoConfig): void {
+    if (this.replay) return;
     const before = this.store.state.auto.config;
     this.store.update((s) => { s.auto = { ...s.auto, config }; });
     try {
@@ -434,6 +456,7 @@ export class Session {
   /** 공역 설정을 바꾼다. 이 브라우저에 저장하고 다른 창에도 알린다 */
   setAirspace(config: AirspaceConfig): void {
     this.store.update((s) => { s.airspace = config; });
+    if (this.replay) return; // 실제 관제의 설정을 바꾸지 않는다
     try {
       window.localStorage.setItem(AIRSPACE_KEY, JSON.stringify(config));
     } catch {
@@ -679,7 +702,7 @@ export class Session {
       entry.ret = null;
     }
 
-    if (frame.armed && entry.armedSinceMs === null) entry.armedSinceMs = Date.now();
+    if (frame.armed && entry.armedSinceMs === null) entry.armedSinceMs = frame.timeMs;
     if (!frame.armed) entry.armedSinceMs = null;
 
     if (prev) {

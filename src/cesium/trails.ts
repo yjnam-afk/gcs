@@ -12,10 +12,14 @@ const MERGE = 16;
 /** 큰 묶음 수의 한도: 넘으면 가장 오래된 것부터 지운다 (모든 기체를 합쳐 약 200 km) */
 const MAX_BIG = 8;
 const STEP_M = 2;
+/** 한 번에 이만큼 건너뛰었으면 그사이를 날아온 것으로 잇지 않는다 (수신이 끊겼다 이어짐, 기록 재생에서 다른 때로 감) */
+const BREAK_M = 200;
 
 export interface Trail {
   /** 장면마다: 지금 자리와 그 아래 땅 */
   move: (at: Cartesian3, ground: Cartesian3) => void;
+  /** 지나온 선만 지운다 */
+  clear: () => void;
   remove: () => void;
 }
 
@@ -86,6 +90,10 @@ export function createTrails(viewer: Viewer): () => Trail {
         const line = [Cartesian3.clone(at), Cartesian3.clone(down)];
         if (drop) drop.positions = line;
         else drop = drops.add({ positions: line, width: 1, material: color(0.45) });
+        if (points.length && Cartesian3.distance(points[points.length - 1], at) > BREAK_M) {
+          if (points.length > 1) keep(points, owner);
+          points = [];
+        }
         const last = points[points.length - 1];
         if (!last || Cartesian3.distance(last, at) > STEP_M) {
           points.push(Cartesian3.clone(at));
@@ -93,6 +101,12 @@ export function createTrails(viewer: Viewer): () => Trail {
         }
         if (tail) tail.positions = padded(at);
         else tail = tails.add({ positions: padded(at), width: 2, material: color(0.7) });
+      },
+      clear() {
+        if (tail) tails.remove(tail);
+        forget(owner);
+        points = [];
+        tail = null;
       },
       remove() {
         if (tail) tails.remove(tail);
