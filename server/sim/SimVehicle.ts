@@ -54,7 +54,7 @@ const DEFAULT_PARAMS: Record<string, number> = {
   RC1_MIN: 1100, RC1_MAX: 1900, RC1_TRIM: 1500, RC2_MIN: 1100, RC2_MAX: 1900, RC2_TRIM: 1500, RC3_MIN: 1100, RC3_MAX: 1900, RC3_TRIM: 1100, RC4_MIN: 1100, RC4_MAX: 1900, RC4_TRIM: 1500,
   RCMAP_ROLL: 1, RCMAP_PITCH: 2, RCMAP_THROTTLE: 3, RCMAP_YAW: 4, COMPASS_USE: 1, COMPASS_AUTODEC: 1, GPS_TYPE: 1, MNT1_TYPE: 0, CAM1_TYPE: 0, RNGFND1_TYPE: 0, FLOW_TYPE: 0, PRX1_TYPE: 0,
   INS_ACCOFFS_X: 0, INS_ACCOFFS_Y: 0, INS_ACCOFFS_Z: 0, COMPASS_OFS_X: 0, COMPASS_OFS_Y: 0, COMPASS_OFS_Z: 0, COMPASS_DEV_ID: 97539,
-  INS_GYRO_FILTER: 20, INS_ACCEL_FILTER: 20, LOG_BITMASK: 176126, SYSID_THISMAV: 1, SYSID_MYGCS: 255,
+  ESC_CALIBRATION: 0, INS_GYRO_FILTER: 20, INS_ACCEL_FILTER: 20, LOG_BITMASK: 176126, SYSID_THISMAV: 1, SYSID_MYGCS: 255,
   RTL_ALT: 3000, FENCE_ENABLE: 0, FENCE_TYPE: 3, FENCE_RADIUS: 300, FENCE_ALT_MAX: 100, FENCE_ACTION: 1, FENCE_MARGIN: 2,
 };
 
@@ -186,6 +186,9 @@ export class SimVehicle {
       case 'traffic':
         this.trafficOn = injection.on;
         this.trafficStartMs = Date.now();
+        break;
+      case 'rc':
+        this.rc = injection.channels.slice(0, 8).map(Number);
         break;
       case 'groundAlt':
         if (!this.armed) this.home.altMslM = injection.altMslM;
@@ -488,6 +491,7 @@ export class SimVehicle {
     return { roi: this.roi, gimbal: this.gimbal, photos: this.photos };
   }
 
+  private rc = [1500, 1500, 1100, 1500, 1800, 1500, 1500, 1500];
   private accelStep = 0;
   private magCal: { startMs: number; autosave: boolean; sentPct: number; reported: boolean } | null = null;
   private saveMag(): void {
@@ -857,7 +861,7 @@ export class SimVehicle {
     if (now - this.acc.slow >= 500) {
       this.acc.slow = now;
       // 조종기: 스틱을 놓아 둔 상태 (스로틀만 맨 아래)
-      this.send('RC_CHANNELS', { time_boot_ms: boot, chan_raw: [1500, 1500, 1100, 1500, 1800, 1500, 1500, 1500, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chancount: 8, rssi: 200 });
+      this.send('RC_CHANNELS', { time_boot_ms: boot, chan_raw: [...this.rc, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], chancount: 8, rssi: 200 });
       this.send('EXTENDED_SYS_STATE', { vtol_state: 0, landed_state: this.alt > 0.3 ? 2 : 1 });
       this.send('SYS_STATUS', {
         voltage_battery: Math.round((14.0 + 2.8 * (this.batteryPct / 100)) * 1000), current_battery: this.armed ? 1800 : 50,

@@ -10,6 +10,7 @@ import { vehicleName } from '../core/store';
 import { formatDms, parseCoordinate, toMgrs } from '../core/coords';
 import type { GeoPoint, VehicleCommand } from '../core/types';
 import { paramsToCopy } from '../core/paramCopy';
+import { createCalibration } from './CalibrationPane';
 import { emit, escapeHtml, h, on, setText, type PanelContext } from './Panel';
 
 interface Spec {
@@ -174,6 +175,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
 
   const say = (text: string, kind: 'ok' | 'fail' | 'wait'): void => { message = { text, kind }; render(); };
   const current = (): number | null => ctx.store.state.selectedSysId;
+  const calibration = createCalibration(ctx, say);
 
   async function load(sysId: number): Promise<void> {
     if (loading.has(sysId)) return;
@@ -445,6 +447,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
     const values = cache.get(id) ?? null;
     if (!values && !loading.has(id) && entry.link === 'ok' && (tab === 'guide' || tab === 'all') && !message) void load(id);
     const armed = !!entry.frame?.armed;
+    calibration.update(id, armed);
     const key = `${peers(id).length}|${tab}|${id}|${values ? Object.keys(values).length : 0}|${armed}|${fileName}|${logList ? logList.files.length + (logList.recording ?? '') : ''}`;
     if (key === paneKey) return;
     paneKey = key;
@@ -470,19 +473,14 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
       renderRows();
     } else if (tab === 'cal') {
       const off = armed ? ' disabled' : '';
-      pane.innerHTML = `<div class="airspace-note">${armed ? '시동이 걸려 있어 보정·시험을 할 수 없습니다.' : '기체를 평평한 곳에 가만히 두고 누릅니다. 결과는 기체가 보내는 메시지(메시지 창)로 확인합니다.'}</div>
-        <div class="setup-group-title">센서 보정</div>
+      pane.innerHTML = `${armed ? '<div class="airspace-note">시동이 걸려 있어 보정·시험을 할 수 없습니다.</div>' : ''}
+        <div class="setup-group-title">따라 하기</div>
+        <div class="cal-slot"></div>
+        <div class="setup-group-title">평평한 곳에 두고</div>
         <div class="setup-bar">
           <button class="tool-button" data-act="cal" data-what="gyro"${off}>자이로 보정</button>
           <button class="tool-button" data-act="cal" data-what="baro"${off}>기압계 보정</button>
           <button class="tool-button" data-act="cal" data-what="level"${off} data-confirm="지금 자세를 수평으로 기억합니다. 기체가 평평한 곳에 있습니까?">수평 보정</button>
-        </div>
-        <div class="setup-group-title">나침반 보정 (기체 내장 방식)</div>
-        <div class="airspace-note">시작을 누른 뒤 기체를 들고 모든 방향으로 천천히 돌립니다. 끝나면 기체가 알려 주고, 저장을 누르면 적용됩니다.</div>
-        <div class="setup-bar">
-          <button class="tool-button" data-act="cal" data-what="compass-start"${off}>나침반 보정 시작</button>
-          <button class="tool-button" data-act="cal" data-what="compass-accept"${off}>저장</button>
-          <button class="tool-button" data-act="cal" data-what="compass-cancel"${off}>취소</button>
         </div>
         <div class="setup-group-title">모터 시험</div>
         <div class="airspace-note">프로펠러를 반드시 뗀 뒤에 합니다. 출력은 30 % 까지, 시간은 10초까지만 보냅니다.</div>
@@ -493,8 +491,8 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
           <button class="tool-button warn" data-act="motor"${off}>모터 돌리기</button>
         </div>
         <div class="setup-group-title">기체</div>
-        <div class="setup-bar"><button class="tool-button warn" data-act="reboot"${off}>기체 재시작</button></div>
-        <div class="airspace-note">조종기 스틱 보정, 가속도계 6면 보정, ESC 보정, 펌웨어 설치는 아직 없습니다.</div>`;
+        <div class="setup-bar"><button class="tool-button warn" data-act="reboot"${off}>기체 재시작</button></div>`;
+      pane.querySelector('.cal-slot')?.append(calibration.el);
     } else if (tab === 'logs') {
       const mb = (n: number): string => (n < 1e6 ? `${Math.max(1, Math.round(n / 1e3))} KB` : `${(n / 1e6).toFixed(1)} MB`);
       pane.innerHTML = `<div class="airspace-note">기체와 주고받은 MAVLink 를 서버가 그대로 남긴 파일(.tlog)입니다. Mission Planner · QGroundControl · MAVExplorer 에서도 열립니다. 내장 시뮬레이션만 돌릴 때는 남기지 않습니다 (서버를 GCS_TLOG=1 로 켜면 남깁니다).</div>

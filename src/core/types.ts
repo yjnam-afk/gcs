@@ -253,5 +253,7 @@ export type SimInjection =
   | { type: 'radioBlocked'; blocked: boolean }
   | { type: 'altOffset'; offsetM: number }
   | { type: 'groundAlt'; altMslM: number }
+  /** 조종기 채널 값 (µs) */
+  | { type: 'rc'; channels: number[] }
   /** 가상의 주변 비행체를 띄운다 (ADS-B 수신 흉내) */
   | { type: 'traffic'; on: boolean };

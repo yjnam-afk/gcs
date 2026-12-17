@@ -516,7 +516,7 @@ export class VehicleLink extends EventEmitter {
     for (const [msgId, fast] of INTERVALS) {
       // 모뎀(57600)은 초당 2~4 KB 뿐이다: 자세·위치 4 Hz, 나머지 1 Hz, 여러 대면 그만큼 나눈다
       // 위치·자세는 0.6초보다 늦추지 않는다 (1초가 넘으면 화면이 "수신 지연" 으로 본다)
-      const us = !sharing ? fast : fast <= 50_000 ? Math.min(600_000, 250_000 * sharing) : Math.min(2_000_000, 1_000_000 * sharing);
+      const us = !sharing ? fast : fast <= 50_000 ? Math.min(600_000, 250_000 * sharing) : msgId === 65 ? Math.min(1_000_000, fast * sharing) : Math.min(2_000_000, 1_000_000 * sharing);
       this.sendTo(v, 'COMMAND_LONG', {
         target_system: v.sysId, target_component: v.compId,
         command: MAV.CMD.SET_MESSAGE_INTERVAL, param1: msgId, param2: us,
