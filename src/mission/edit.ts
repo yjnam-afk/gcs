@@ -116,3 +116,30 @@ export async function settleAlt(mission: Mission, index: number, home: HomePosit
   });
   return renewed(mission, mission.items.map((x) => (raise.has(x) ? { ...x, altRelM: raise.get(x)! } : x)));
 }
+
+/** 이륙과 모든 경유점의 높이를 함께 올리거나 내린다. 가장 낮은 점이 5 m 아래로 내려가지 않는 만큼만 */
+export function shiftAlt(mission: Mission, byM: number): Mission {
+  const flown = mission.items.filter((it) => it.kind === 'WAYPOINT' || it.kind === 'TAKEOFF');
+  if (!flown.length || !Number.isFinite(byM)) return mission;
+  const by = Math.max(Math.round(byM), 5 - Math.min(...flown.map((it) => it.altRelM)));
+  return by === 0 ? mission : renewed(mission, mission.items.map((it) => (it.kind === 'WAYPOINT' || it.kind === 'TAKEOFF' ? { ...it, altRelM: it.altRelM + by } : it)));
+}
+
+/** 마지막 경유점 다음에 할 일: 이륙 지점으로 복귀 · 그 자리에 착륙 · 그 자리에서 대기 */
+export type Finish = 'RTL' | 'LAND' | 'HOLD';
+/** 끝없이 되도는 임무면 끝이 없다 (null) */
+export function finishOf(mission: Mission): Finish | null {
+  const last = mission.items[mission.items.length - 1];
+  if (!last || (last.kind === 'JUMP' && last.repeat === -1)) return null;
+  return last.kind === 'RTL' || last.kind === 'LAND' ? last.kind : 'HOLD';
+}
+export function setFinish(mission: Mission, finish: Finish): Mission {
+  const now = finishOf(mission);
+  if (now === null || now === finish) return mission;
+  const items = now === 'HOLD' ? [...mission.items] : mission.items.slice(0, -1);
+  const at = [...items].reverse().find((it) => it.kind === 'WAYPOINT');
+  if (!at) return mission;
+  if (finish === 'RTL') items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
+  if (finish === 'LAND') items.push({ kind: 'LAND', latDeg: at.latDeg, lonDeg: at.lonDeg, altRelM: 0 });
+  return renewed(mission, items);
+}

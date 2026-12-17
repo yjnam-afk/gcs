@@ -17,6 +17,7 @@ import { roofRevision, roofsUnknown } from '../core/roofs';
 import { nationalUnknown } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { reconSvg } from './icons';
+import { createPathTable } from './PathTable';
 import { detectMissionFile, fromKml, fromQgcPlan, fromWaypoints, toQgcPlan, toWaypoints } from '../mission/files';
 import { emit, escapeHtml, fleetColor, formatDistance, h, on, setHtml, setText, type PanelContext } from './Panel';
 
@@ -58,7 +59,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const footer = h('div', 'mission-footer hide-on-pick');
   const more = h('details', 'mission-more hide-on-pick');
   more.append(h('summary', '', '⋯'));
-  el.append(header, who, form, report, footer, more);
+  const table = createPathTable(ctx);
+  el.append(header, who, form, report, table.el, footer, more);
   more.append(onVehicle);
 
   /** 순서 번호가 붙은 소제목 */
@@ -681,6 +683,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     const fleet = state.fleetDraft;
     setText(title, list.length > 1 ? `임무 · ${list.length}대` : list.length ? `임무 · ${vehicleName(list[0].info.sysId)}` : '임무');
     renderTargets();
+    table.render();
 
     el.classList.toggle('picking', state.pickingRecon !== null || !!state.pickingPath);
     pathButton.classList.toggle('active', !!state.pickingPath);

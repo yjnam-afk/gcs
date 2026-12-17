@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { GeoPoint, HomePosition, Mission, MissionItem } from '../core/types';
-import { canRemove, gaps, holdOf, insertAfter, moveItem, removeItem, setItemAlt, setItemHold, settleAlt } from './edit';
+import { canRemove, finishOf, gaps, holdOf, insertAfter, moveItem, removeItem, setItemAlt, setFinish, setItemHold, settleAlt, shiftAlt } from './edit';
 
 const home = { latDeg: 37.5, lonDeg: 127, altMslM: 20 } as HomePosition;
 const at = (north: number, east = 0): GeoPoint => ({ latDeg: 37.5 + north / 111_195, lonDeg: 127 + east / 88_215 });
@@ -74,5 +74,24 @@ describe('경유점 편집', () => {
     expect(g).toHaveLength(3);
     expect(g[0].a.latDeg).toBeLessThan(37.5);
     expect(g[0].after).toBe(0);
+  });
+
+  it('전체 높이는 함께 움직이고 바닥 아래로는 내려가지 않는다', () => {
+    const m = base();
+    expect(shiftAlt(m, 5).items.map((it) => it.altRelM)).toEqual([45, 45, 45, 45, 0]);
+    expect(shiftAlt(m, -100).items[1].altRelM).toBe(5);
+    expect(shiftAlt(shiftAlt(m, -100), -5).items[1].altRelM).toBe(5);
+  });
+
+  it('끝난 뒤 할 일을 바꾼다. 끝없이 도는 임무에는 끝이 없다', () => {
+    const loop = base();
+    expect(finishOf(loop)).toBeNull();
+    expect(setFinish(loop, 'RTL')).toBe(loop);
+    const m = { ...loop, items: loop.items.slice(0, -1) };
+    expect(finishOf(m)).toBe('HOLD');
+    const land = setFinish(m, 'LAND');
+    expect(land.items.at(-1)).toMatchObject({ kind: 'LAND', latDeg: m.items[3].latDeg });
+    expect(setFinish(land, 'RTL').items.map((it) => it.kind)).toEqual(['TAKEOFF', 'WAYPOINT', 'WAYPOINT', 'WAYPOINT', 'RTL']);
+    expect(setFinish(land, 'HOLD').items).toHaveLength(4);
   });
 });

@@ -6,11 +6,12 @@
  * 옮긴 점의 높이는 그 자리의 땅·건물에 맞추고(mission/edit.ts), 올리기 전 점검은 똑같이 거친다.
  */
 import { Cartesian2, Cartesian3, Cartographic, Color, Ellipsoid, IntersectionTests, Math as CesiumMath, PointPrimitiveCollection, PolylineCollection, Material, Ray, type Viewer } from 'cesium';
-import type { GeoPoint, HomePosition, Mission, MissionItem } from '../core/types';
+import type { GeoPoint, Mission, MissionItem } from '../core/types';
 import { distanceM } from '../core/geo';
 import { canMove, canRemove, gaps, holdOf, insertAfter, moveItem, removeItem, setItemAlt, setItemHold, settleAlt } from '../mission/edit';
 import { svg } from './icons';
-import { emit, formatDistance, h, isTyping, setText, type PanelContext } from './Panel';
+import { emit, formatDistance, h, isTyping, on, setText, type PanelContext } from './Panel';
+import { pathSubject, type PathSubject } from './pathSubject';
 
 export interface PathEditor {
   /** 방금 누른 것을 경로 편집이 가져갔는가 (지도의 다른 누르기를 막는다) */
@@ -19,7 +20,7 @@ export interface PathEditor {
   close(): void;
 }
 
-interface Subject { sysId: number; mission: Mission; home: HomePosition; offset: number; from: 'draft' | 'fleet' | 'onboard' }
+type Subject = PathSubject;
 interface Grip { index: number; insert: boolean; x: number; y: number }
 
 const GRAB_PX = 13;
@@ -29,19 +30,7 @@ const HOLD_STEP_S = 5;
 export function createPathEditor(ctx: PanelContext, viewer: Viewer, host: HTMLElement, canvasHost: HTMLElement, opts: { blocked: () => boolean; vehicleNear: (x: number, y: number, withinPx: number) => number | null }): PathEditor {
   const scene = viewer.scene;
   // ----- 고칠 대상 -----
-  function subject(): Subject | null {
-    const s = ctx.store.state;
-    const pack = (sysId: number | null | undefined, mission: Mission | null | undefined, from: Subject['from']): Subject | null => {
-      const v = s.vehicles[sysId ?? -1];
-      return v?.info.home && mission?.items.length ? { sysId: v.info.sysId, mission, home: v.info.home, offset: v.datumOffsetM, from } : null;
-    };
-    if (s.draftMission) return pack(s.draftSysId, s.draftMission, 'draft');
-    if (s.fleetDraft) return pack(s.selectedSysId, s.fleetDraft.find((it) => it.sysId === s.selectedSysId)?.mission, 'fleet');
-    if (s.groupAll) return null;
-    const v = ctx.store.selected;
-    if (!v || (v.frame?.armed && v.frame.mode === 'AUTO')) return null; // 그 임무를 날고 있다
-    return pack(v.info.sysId, v.mission, 'onboard');
-  }
+  const subject = (): Subject | null => pathSubject(ctx);
   const heightOf = (s: Subject, it: MissionItem): number => s.home.altMslM + s.offset + it.altRelM;
   const worldOf = (s: Subject, it: MissionItem): Cartesian3 => Cartesian3.fromDegrees(it.lonDeg, it.latDeg, heightOf(s, it));
   const between = (s: Subject, a: MissionItem, b: MissionItem): Cartesian3 => Cartesian3.midpoint(worldOf(s, a), worldOf(s, b), new Cartesian3());
@@ -308,6 +297,7 @@ export function createPathEditor(ctx: PanelContext, viewer: Viewer, host: HTMLEl
     const s = opts.blocked() ? null : subject();
     const it = s && picked !== null ? s.mission.items[picked] : undefined;
     if (!s || !it || (it.kind !== 'TAKEOFF' && !canMove(it))) picked = null;
+    emit(ctx.bus, 'path-picked', picked);
     chip.classList.toggle('open', picked !== null);
     if (it && picked !== null) {
       setText(no, it.kind === 'TAKEOFF' ? '이륙' : it.kind === 'LAND' ? '착륙' : String(picked + 1));
@@ -336,6 +326,28 @@ export function createPathEditor(ctx: PanelContext, viewer: Viewer, host: HTMLEl
     const s = subject();
     const key = s ? `${s.sysId}` : '';
     if (key !== whose) { whose = key; picked = null; undo.length = 0; }
+    refresh();
+  });
+  // 임무 창의 표에서 고친 것도 같은 길로 간다 (되돌리기 · 높이 맞추기)
+  on<number>(ctx.bus, 'path-pick', (i) => {
+    const s = subject();
+    const it = s?.mission.items[i];
+    if (!s || !it || opts.blocked()) return;
+    open(i);
+    const p = screen(worldOf(s, it));
+    if (!p || p.x < 0 || p.y < 0 || p.x > host.clientWidth || p.y > host.clientHeight) emit<GeoPoint>(ctx.bus, 'map-focus', it.kind === 'TAKEOFF' ? s.home : { latDeg: it.latDeg, lonDeg: it.lonDeg });
+  });
+  on<{ make: (m: Mission) => Mission; removed?: number }>(ctx.bus, 'path-edit', ({ make, removed }) => {
+    const s = subject();
+    if (!s || document.body.dataset.uploading === '1') return;
+    const next = make(s.mission);
+    if (next === s.mission) return;
+    if (removed === undefined) apply(s, next);
+    else {
+      picked = null;
+      const after = next.items[removed]?.kind === 'WAYPOINT' ? removed : removed - 1;
+      apply(s, next, { index: after, was: next.items[after] });
+    }
     refresh();
   });
   scene.postRender.addEventListener(place);
