@@ -2,6 +2,9 @@
 import {
   BoundingSphere,
   Intersect,
+  Ellipsoid,
+  IntersectionTests,
+  Ray,
   type Plane,
   Cesium3DTileset,
   KeyboardEventModifier,
@@ -28,11 +31,11 @@ import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
 import { createTrails, type Trail } from '../cesium/trails';
 import { handsOn } from '../cesium/hands';
-import { preloadAhead } from '../cesium/preload';
+import { preloadAhead, type View } from '../cesium/preload';
 import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
 import { createPathEditor } from './PathEditor';
 import { createDroneMenu } from './DroneMenu';
-import { emit, fleetColor, formatDistance, h, isTyping, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
+import { closeOnPressOutside, emit, fleetColor, formatDistance, h, isTyping, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
 
 interface VehicleVisual {
   entity: Entity;
@@ -560,13 +563,27 @@ export function createMapView(ctx: PanelContext): Panel {
    * 화면 가운데의 땅을 축으로, 거리와 방향은 그대로 두고 기울기만 부드럽게 바꾼다.
    * (날아가듯 옮기면 멀어졌다 다가오며 화면이 출렁인다. 보던 자리가 가운데에 그대로 있어야 자연스럽다)
    */
+  /**
+   * 화면의 한 점이 가리키는 땅. 그 자리의 땅 조각이 아직 안 왔으면 이륙 지점 높이의 평면으로 구한다:
+   * 엔진은 그려진 땅만 찾으므로, 지도를 받는 중에 누른 경유점이 아무 말 없이 버려지고 지도도 세워지지 않았다
+   */
+  function groundAt(position: Cartesian2): Cartesian3 | undefined {
+    const ray = viewer.camera.getPickRay(position);
+    if (!ray) return undefined;
+    const drawn = viewer.scene.globe.pick(ray, viewer.scene);
+    if (drawn) return drawn;
+    const entry = ctx.store.selected;
+    const level = (entry?.info.home?.altMslM ?? 0) + (entry?.datumOffsetM ?? 0);
+    const r = Ellipsoid.WGS84.radii;
+    const hit = IntersectionTests.rayEllipsoid(ray, new Ellipsoid(r.x + level, r.y + level, r.z + level));
+    return hit && hit.start > 0 && hit.start < 100_000 ? Ray.getPoint(ray, hit.start) : undefined;
+  }
   function tiltTo(pitch: number, ms: number, done?: () => void): void {
     const cam = viewer.camera;
     const token = (tiltToken += 1);
     cam.cancelFlight();
     const canvas = viewer.scene.canvas;
-    const ray = cam.getPickRay(new Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
-    const hit = ray ? viewer.scene.globe.pick(ray, viewer.scene) : undefined;
+    const hit = groundAt(new Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
     if (!hit) { done?.(); return; }
     const centre = Cartesian3.clone(hit);
     const range = Math.min(20_000, Math.max(80, Cartesian3.distance(cam.positionWC, centre)));
@@ -625,7 +642,51 @@ export function createMapView(ctx: PanelContext): Panel {
 
   // ----- 앞길의 건물 미리 받기 -----
   // 따라가는 기체가 6~60초 뒤에 있을 자리에서 지금과 같은 각도로 볼 화면들. 임무를 만들어 두었으면 이륙하기 전에 그 길 전체를 받는다
+  /**
+   * 지금 화면의 둘레. 전에는 기체를 따라갈 때만 미리 받아서, 지도를 손으로 조금만 옮겨도 건물 70~100조각이 비었고 다 차는 데 5~14초가 걸렸다.
+   * 보던 자리와 카메라 둘레를 먼저, 그다음 옮겨 가던 쪽부터 사방을 받는다. 임무 창이 열려 있으면 곧 지도를 세우므로 똑바로 내려다본 모습도 받는다
+   */
+  let lastFocus: Cartesian3 | null = null;
+  const heading2 = new Cartesian3();
+  const aroundView = (): View[] => {
+    const cam = viewer.camera;
+    const focus = groundAt(new Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2));
+    const eye = Cartesian3.clone(cam.positionWC);
+    const up = Ellipsoid.WGS84.geodeticSurfaceNormal(eye, new Cartesian3());
+    const flat = (v: Cartesian3): Cartesian3 => Cartesian3.subtract(v, Cartesian3.multiplyByScalar(up, Cartesian3.dot(v, up), new Cartesian3()), new Cartesian3());
+    const right = Cartesian3.normalize(flat(cam.rightWC), new Cartesian3());
+    const ahead = Cartesian3.cross(up, right, new Cartesian3());
+    const height = Math.max(50, cam.positionCartographic.height);
+    if (height > 6000) return []; // 건물이 거의 보이지 않는 높이
+    // 낮게 기울여 보면 화면 가운데가 아주 멀다: 그때는 앞쪽 1.5 km 를 본다
+    const far = focus ? Cartesian3.distance(eye, focus) : Number.POSITIVE_INFINITY;
+    const centre = focus && far < 5000 ? focus : Cartesian3.add(eye, Cartesian3.multiplyByScalar(ahead, 1500, new Cartesian3()), new Cartesian3());
+    const range = Math.min(far, 5000);
+    const reach = Math.min(1800, Math.max(350, range * 0.9));
+    const dir = Cartesian3.clone(cam.directionWC);
+    const camUp = Cartesian3.clone(cam.upWC);
+    if (lastFocus && Cartesian3.distance(lastFocus, centre) > reach * 0.05) { Cartesian3.subtract(centre, lastFocus, heading2); lastFocus = centre; }
+    lastFocus ??= centre;
+    // 화면 맨 위가 닿는 곳까지가 둘레다. 화면 가운데까지의 거리로 잡으면, 지도를 돌렸을 때 위쪽 블록이 통째로 빈다
+    const fovY = (cam.frustum as PerspectiveFrustum).fovy ?? 0.6;
+    const ground = Math.min(height, range);
+    const dip = -(cam.pitch + fovY / 2);
+    const edge = Math.min(2600, Math.max(reach, (dip > 0.05 ? ground / Math.tan(Math.min(dip, 1.5)) : 2600) * 1.15));
+    const views: View[] = [{ position: eye, direction: dir, up: camUp, center: eye, radiusM: edge }];
+    const s = ctx.store.state;
+    if (cam.pitch > CesiumMath.toRadians(-75) && (document.body.classList.contains('mission-open') || s.pickingGoto || s.pickingPath || s.pickingRecon)) {
+      views.unshift({ position: Cartesian3.add(centre, Cartesian3.multiplyByScalar(up, range, new Cartesian3()), new Cartesian3()), direction: Cartesian3.negate(up, new Cartesian3()), up: ahead, center: centre, radiusM: reach });
+    }
+    const ways = [ahead, right, Cartesian3.negate(right, new Cartesian3()), Cartesian3.negate(ahead, new Cartesian3())];
+    ways.sort((a, b) => Cartesian3.dot(b, heading2) - Cartesian3.dot(a, heading2));
+    for (const w of ways) {
+      const move = Cartesian3.multiplyByScalar(w, reach * 0.8, new Cartesian3());
+      views.push({ position: Cartesian3.add(eye, move, new Cartesian3()), direction: dir, up: camUp, center: Cartesian3.add(eye, move, new Cartesian3()), radiusM: edge });
+    }
+    return views;
+  };
   preloadAhead(viewer, () => {
+    if (document.body.dataset.mapReady === '1' && (!follow || ctx.store.selected?.frame === undefined)) return aroundView();
     const entry = ctx.store.selected;
     const f = entry?.frame;
     if (!entry || !f || document.body.dataset.mapReady !== '1') return [];
@@ -641,11 +702,14 @@ export function createMapView(ctx: PanelContext): Panel {
     // 따라가는 중이 아니면 카메라가 기체와 함께 움직이지 않는다: 다시 따라갈 때를 위해 기체 둘레만 본다
     const base = follow ? cam.positionWC : null;
     if (!base) return [];
-    return [here, ...pointsAlong(route, step)].map((p, i) => {
+    const ahead = [here, ...pointsAlong(route, step)].map((p, i) => {
       const center = Cartesian3.fromDegrees(p.lonDeg, p.latDeg, p.altRelM);
       const move = Cartesian3.subtract(center, from, new Cartesian3());
       return { position: Cartesian3.add(base, move, move), direction: Cartesian3.clone(cam.directionWC), up: Cartesian3.clone(cam.upWC), center, radiusM: i === 0 ? 750 : 600 };
     });
+    // 나는 중에는 앞길이 먼저, 땅에 있으면 화면 둘레가 먼저 (지도를 돌려 보고 임무를 짜는 때다)
+    const ring = aroundView();
+    return flying ? [...ahead, ...ring.slice(0, 2)] : [...ring, ...ahead];
   }, (pending) => { aheadPending = pending; });
 
   // ----- 임무 경로·이륙 지점 -----
@@ -1079,10 +1143,7 @@ export function createMapView(ctx: PanelContext): Panel {
   /** 화면의 한 점이 가리키는 땅 위 지점. 실사 3D 타일 위에서는 화면 깊이로, 아니면 지형과의 교차로 찾는다 */
   function pointAt(position: Cartesian2): GeoPoint | null {
     let hit = scene.pickPositionSupported ? scene.pickPosition(position) : undefined;
-    if (!hit || !Number.isFinite(hit.x)) {
-      const ray = viewer.camera.getPickRay(position);
-      hit = ray ? scene.globe.pick(ray, scene) : undefined;
-    }
+    if (!hit || !Number.isFinite(hit.x)) hit = groundAt(position);
     if (!hit) return null;
     const carto = Cartographic.fromCartesian(hit);
     return { latDeg: CesiumMath.toDegrees(carto.latitude), lonDeg: CesiumMath.toDegrees(carto.longitude) };
@@ -1094,6 +1155,7 @@ export function createMapView(ctx: PanelContext): Panel {
   function closeMenu(): void {
     menu.classList.remove('visible');
   }
+  closeOnPressOutside(menu, () => menu.classList.contains('visible'), closeMenu);
   canvasHost.addEventListener('contextmenu', (e) => e.preventDefault());
   /** 그 지점에서 할 수 있는 일 목록을 화면 (x, y) 에 연다. 지도와 디지털 트윈 화면이 같이 쓴다 */
   function openMenu(point: GeoPoint, at: { x: number; y: number }): void {
@@ -1179,9 +1241,18 @@ export function createMapView(ctx: PanelContext): Panel {
       return;
     }
     const id = vehicleAt(event.position);
-    if (id === null) { droneMenu.close(); return; }
+    if (id === null) {
+      droneMenu.close();
+      // 임무 창을 열어 두고 빈 땅을 누르면 바로 경유점이 찍힌다 (「직접 찍기」를 먼저 누르지 않아도). 이미 만든 경로가 있으면 그것을 고치는 중이다
+      const s = ctx.store.state;
+      if (!document.body.classList.contains('mission-open') || s.draftMission || s.fleetDraft || document.body.dataset.uploading === '1') return;
+      const point = pointAt(event.position);
+      if (point) ctx.store.update((st) => { st.pickingPath = [point]; });
+      return;
+    }
+    const again = droneMenu.justClosed(id);
     ctx.session.select(id);
-    droneMenu.open(id);
+    if (!again) droneMenu.open(id);
   }, ScreenSpaceEventType.LEFT_CLICK);
   /** 누른 기체: 점 가까이를 눌렀거나, 이름표를 눌렀거나 */
   function vehicleAt(position: Cartesian2): number | null {

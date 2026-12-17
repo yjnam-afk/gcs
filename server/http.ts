@@ -16,6 +16,7 @@ import { isIP } from 'node:net';
 import { join } from 'node:path';
 import { once } from 'node:events';
 import { createGzip } from 'node:zlib';
+import { offsetM } from '../src/core/geo.ts';
 import type { CommandResult, LinkEvent } from '../src/core/types.ts';
 import type { ServerConfig } from './config.ts';
 import { followDetector, relayWhep } from './video.ts';
@@ -104,11 +105,15 @@ export async function createLinkServer(config: ServerConfig, serial: SerialDrive
 
   const sims = new Map<number, SimVehicle>();
   if (config.sim) {
-    // 기체마다 System ID 를 다르게 주고, 이륙 지점을 동쪽으로 12 m 씩 떨어뜨려 놓는다
-    const mPerDegLon = 111_320 * Math.cos((config.simHome.latDeg * Math.PI) / 180);
+    // 기체마다 System ID 를 다르게 주고, 활주로 방향으로 세 줄(옆 10 m · 앞뒤 12 m)로 늘어놓는다. 첫 기체가 한가운데.
+    // (전에는 동쪽으로 한 줄이라 30대면 350 m 밖까지 나가 나무와 도로 위에 놓였다)
+    const along = (config.simHeadingDeg * Math.PI) / 180;
     for (let i = 0; i < config.simCount; i++) {
       const sysId = i + 1;
-      const home = { ...config.simHome, lonDeg: config.simHome.lonDeg + (i * 12) / mPerDegLon };
+      const row = Math.floor(i / 3);
+      const ahead = 12 * Math.ceil(row / 2) * (row % 2 ? 1 : -1);
+      const side = [0, 10, -10][i % 3];
+      const home = { ...config.simHome, ...offsetM(config.simHome, ahead * Math.cos(along) - side * Math.sin(along), ahead * Math.sin(along) + side * Math.cos(along)) };
       const kind = config.simTypes[i % config.simTypes.length];
       const sim = new SimVehicle({ sysId, home, gcsHost: '127.0.0.1', gcsPort: config.udpPort, kind });
       await sim.start();

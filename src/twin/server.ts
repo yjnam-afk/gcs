@@ -14,7 +14,7 @@
  *   /twin/names?lon=&lat=&r=                     도로명·지명 (웹 지도 이름표)
  *   /twin/height?lon=&lat=                      그 지점의 지면 높이 (트윈 지형과 같은 DEM). 드론 높이 맞추기용
  *
- * lon·lat 를 빼면 시뮬레이션 기체 시작 위치(GCS_SIM_LAT/LON), 그것도 없으면 다산동. r 기본 3000 m.
+ * lon·lat 를 빼면 시뮬레이션 기체 시작 위치(GCS_SIM_LAT/LON), 그것도 없으면 광나루 모형 비행장. r 기본 3000 m.
  * Unreal·Unity 의 Cesium 플러그인에는 tileset.json 주소를 그대로 넣는다.
  */
 import { searchPlaces } from './search';
@@ -105,7 +105,7 @@ function pointOf(url: URL): [number, number] {
 }
 
 function areaOf(url: URL): Area {
-  const [lonDeg, latDeg] = url.searchParams.has('lon') || url.searchParams.has('lat') ? pointOf(url) : [Number(process.env.GCS_SIM_LON) || 127.156, Number(process.env.GCS_SIM_LAT) || 37.6185];
+  const [lonDeg, latDeg] = url.searchParams.has('lon') || url.searchParams.has('lat') ? pointOf(url) : [Number(process.env.GCS_SIM_LON) || 127.1192, Number(process.env.GCS_SIM_LAT) || 37.5474];
   return { lonDeg, latDeg, radiusM: Math.min(20_000, Math.max(300, Number(url.searchParams.get('r')) || 3000)) };
 }
 

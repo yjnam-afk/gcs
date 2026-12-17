@@ -8,13 +8,15 @@ import { groupMembers, vehicleName, type VehicleEntry } from '../core/store';
 import { RECON_LABEL } from '../mission/recon';
 import { commandButton, pressCommand } from './commandButtons';
 import { reconSvg, svg } from './icons';
-import { h, setText, type PanelContext } from './Panel';
+import { closeOnPressOutside, h, setText, type PanelContext } from './Panel';
 
 export interface DroneMenu {
   /** 그 기체 옆에 연다. 무엇이 선택돼 있는지(한 대·묶음)는 부르는 쪽이 먼저 정한다 */
   open(sysId: number): void;
   close(): void;
   isOpen(): boolean;
+  /** 방금 누르면서 닫힌 기체인가: 열려 있던 기체를 다시 누르면 닫히기만 한다 */
+  justClosed(sysId: number): boolean;
   /** 화면을 그릴 때마다 기체 옆자리로 옮긴다 */
   follow(): void;
 }
@@ -123,5 +125,7 @@ export function createDroneMenu(ctx: PanelContext, host: HTMLElement, screenOf: 
   }
   // 명령 창이 제 버튼을 켜고 끈 다음에 따라 한다
   ctx.store.subscribe(() => { if (anchor !== null) queueMicrotask(render); });
-  return { open, close, isOpen: () => anchor !== null, follow };
+  let pressed = { id: -1, at: Number.NEGATIVE_INFINITY };
+  closeOnPressOutside(el, () => anchor !== null, () => { pressed = { id: anchor!, at: performance.now() }; close(); });
+  return { open, close, isOpen: () => anchor !== null, justClosed: (id) => pressed.id === id && performance.now() - pressed.at < 600, follow };
 }

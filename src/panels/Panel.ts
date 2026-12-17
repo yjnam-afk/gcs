@@ -75,6 +75,14 @@ export function isTyping(target: EventTarget | null): boolean {
   return t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable;
 }
 
+/**
+ * 떠 있는 작은 창: 바깥 아무 데나 누르면 닫힌다.
+ * 지도 엔진이 pointerdown 의 기본 동작을 막아 지도 위에서는 mousedown 이 생기지 않는다 → pointerdown 을 잡는 단계에서 본다
+ */
+export function closeOnPressOutside(inside: HTMLElement, isOpen: () => boolean, close: () => void): void {
+  window.addEventListener('pointerdown', (e) => { if (isOpen() && !inside.contains(e.target as Node)) close(); }, true);
+}
+
 export function emit<T>(bus: EventTarget, type: string, detail?: T): void {
   bus.dispatchEvent(new CustomEvent(type, { detail }));
 }

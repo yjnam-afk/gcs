@@ -67,7 +67,7 @@ sim_vehicle.py -v ArduCopter --out=udp:<이 PC 주소>:14550
 | `GCS_LINKS_FILE` | `links.json` | 화면에서 고른 시리얼 포트와 RTK 보정 서비스를 기억하는 파일 (보정 서비스 비밀번호가 들어 있어 깃에 올리지 않는다). 빈 값이면 기억하지 않는다 |
 | `GCS_TLOG_DIR` / `GCS_TLOG` | `flightlogs` / (자동) | 비행 기록(.tlog) 폴더. 실기체·SITL 은 늘 남기고, 내장 시뮬레이션만 돌릴 때는 `GCS_TLOG=1` 이어야 남긴다. `0` 이면 끈다 |
 | `GCS_SIM` | (없음) | `1` 이면 시뮬레이션 기체를 함께 띄움 |
-| `GCS_SIM_LAT` / `GCS_SIM_LON` / `GCS_SIM_ALT` | 37.6418 / 126.9935 / 0 | 시뮬레이션 기체 시작 위치 |
+| `GCS_SIM_LAT` / `GCS_SIM_LON` / `GCS_SIM_ALT` | 37.5474 / 127.1192 / 0 | 시뮬레이션 기체 시작 위치 (광나루 한강공원 모형 비행장). `GCS_SIM_HEADING`(16) 은 늘어놓는 방향 |
 | `PORT` / `HOST` | 5173 / 127.0.0.1 | `npm run start` 의 화면 주소. `PORT`+20(건물)·`PORT`+21(바닥 그림)도 함께 연다: 브라우저가 주소마다 6개씩만 받기 때문이다. 막혀 있으면 원래 포트로 받는다 (느려질 뿐 동작은 같다) |
 | `GCS_HOSTS` | (없음) | 화면 주소로 쓸 다른 이름 (쉼표로 여러 개). 이 PC 이름·localhost·IP 주소는 늘 된다. 그 밖의 이름으로 온 요청은 거절한다 |
 
@@ -170,7 +170,7 @@ src/
 
 | 이름 | 뜻 |
 | --- | --- |
-| `GCS_SIM_LAT` / `GCS_SIM_LON` | 시뮬레이션 출발 지점 (기본: 남양주 다산동 부근) |
+| `GCS_SIM_LAT` / `GCS_SIM_LON` | 시뮬레이션 출발 지점 (기본: 광나루 한강공원 모형 비행장) |
 | `GCS_SIM_COUNT`, `GCS_SIM_TYPES` | 시뮬레이션 대수와 기종 (`quad,hexa,vtol`). `npm run dev:swarm` 은 3대 |
 | `GCS_TERRAIN_ENGINE_URL`, `GCS_TERRAIN_REGION` | 공간분석 서버 주소와 지역 이름 |
 | `GCS_VIDEO_WHEP_URL`, `GCS_VIDEO_STREAM`, `GCS_VIDEO_USER`, `GCS_VIDEO_PASS` | mediamtx WebRTC 주소·스트림·읽기 계정 |

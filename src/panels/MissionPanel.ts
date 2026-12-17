@@ -6,7 +6,7 @@
  */
 import { voltText } from '../core/battery';
 import { vehicleName, type FleetDraftItem, type VehicleEntry, groupMembers } from '../core/store';
-import { buildGridSearch, buildOrbit, buildPerimeter, buildRoadRecon, buildWaypointRoute, buildSpiral, isLoopKind, RECON_LABEL, type ReconKind } from '../mission/recon';
+import { buildGridSearch, buildOrbit, buildPerimeter, buildRoadRecon, buildWaypointRoute, buildSpiral, isLoopKind, RECON_LABEL, type ReconKind, type RouteLimits } from '../mission/recon';
 import { saveTargets } from '../core/store';
 import { buildSwarmMission, planSwarmGrid, planSwarmOrbit, planSwarmPerimeter, planSwarmSpiral, SWARM_ALT_STEP_M, SWARM_LAYERS, withLaps, type SwarmMember } from '../mission/swarm';
 import { distanceM } from '../core/geo';
@@ -202,13 +202,23 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     const on = !!ctx.store.state.pickingPath;
     ctx.store.update((s) => { s.pickingPath = on ? null : []; s.pickingRecon = null; s.pickingGoto = false; s.pickingPoint = null; });
   });
+  /** 지오펜스의 높이·반경과 금지 구역 안에서 길을 낸다 */
+  let limits: RouteLimits | null = null;
+  const limitsFrom = (home: GeoPoint): RouteLimits => {
+    const { fence, zones } = ctx.store.state.airspace;
+    return limits = {
+      capM: fence.enabled ? fence.maxAltM : Number.POSITIVE_INFINITY,
+      closed: (p) => (fence.enabled && distanceM(home, p) > fence.radiusM - 10) || zones.some((z) => z.kind === 'prohibited' && distanceM(z.center, p) < z.radiusM + 10),
+    };
+  };
   const finishPath = (): void => {
     const pts = ctx.store.state.pickingPath ?? [];
     if (pts.length < 2) return;
     ctx.store.update((s) => { s.pickingPath = null; });
     const list = targets();
-    if (list.length !== 1) return fail('직접 찍은 경로는 한 대씩 · 아래 줄에서 한 대를 고르세요');
-    const entry = list[0];
+    // 여러 대를 골라 두었으면 지금 보고 있는 기체의 경로다 (다 찍은 뒤에 거절하지 않는다)
+    const entry = list.find((v) => v === ctx.store.selected) ?? list[0];
+    if (!entry) return fail('대상 기체가 없습니다');
     const home = entry.info.home;
     if (!home) return fail('이륙 지점을 아직 못 받음 · GPS 고정 후 다시');
     const bad = heightProblem(1);
@@ -217,7 +227,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     workingSince = Date.now();
     message = '경로 계산 중';
     render();
-    void buildWaypointRoute(home, pts, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId))
+    void buildWaypointRoute(home, pts, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home))
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   };
   pathDone.addEventListener('click', finishPath);
@@ -395,7 +405,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   /** 만든 임무를 작성 중인 임무로 놓는다: 한 대면 한 대짜리, 여러 대면 군집 */
   function place(items: FleetDraftItem[]): void {
     working = false;
-    message = '';
+    message = limits?.detoured ? `높은 건물은 돌아감${limits.detoured.dropped ? ` · ${limits.detoured.dropped}점 뺌` : ''}` : '';
+    limits = null;
     check = null;
     fleetChecks = new Map();
     uploaded = [];
@@ -451,10 +462,10 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         const home = entry.info.home!;
         const cruise = profileOf(entry).cruiseMs;
         const sample = sampleOf(entry);
-        const mission = kind === 'grid' ? await buildGridSearch(home, point, { widthM: w, lengthM: l, heightM: hgt }, cruise, sample)
+        const mission = kind === 'grid' ? await buildGridSearch(home, point, { widthM: w, lengthM: l, heightM: hgt }, cruise, sample, limitsFrom(home))
           : kind === 'orbit' ? await buildOrbit(home, point, { radiusM: r, heightM: hgt, laps }, cruise, sample)
             : kind === 'perimeter' ? await buildPerimeter(home, point, { widthM: w, lengthM: l, heightM: hgt, laps }, cruise, sample)
-              : await buildSpiral(home, point, { sizeM: size, heightM: hgt }, cruise, sample);
+              : await buildSpiral(home, point, { sizeM: size, heightM: hgt }, cruise, sample, limitsFrom(home));
         return [{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }];
       }
       const members: SwarmMember[] = list.map((v) => ({
@@ -498,7 +509,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         if (road.line.length < 4) throw new Error('고른 지점 60 m 안에 도로명 도로가 없습니다. 도로 위를 눌러 주세요');
         const points: GeoPoint[] = [];
         for (let i = 0; i + 1 < road.line.length; i += 2) points.push({ lonDeg: road.line[i], latDeg: road.line[i + 1] });
-        return buildRoadRecon(home, { name: road.name, points }, { heightM: hgt, roundTrip: true }, cruise, ctx.session.samplerFor(entry.info.sysId));
+        return buildRoadRecon(home, { name: road.name, points }, { heightM: hgt, roundTrip: true }, cruise, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home));
       })
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`도로 정찰 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   });

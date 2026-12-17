@@ -13,7 +13,7 @@ import type { FlightMode, VehicleCommand } from '../core/types';
 import { THRESHOLDS } from '../core/alerts';
 import { commandButton, pressCommand, type CommandKey } from './commandButtons';
 import { svg } from './icons';
-import { formatDistance, h, setHtml, setText, type PanelContext } from './Panel';
+import { closeOnPressOutside, formatDistance, h, setHtml, setText, type PanelContext } from './Panel';
 
 
 interface Action {
@@ -251,7 +251,7 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
   modeButton.addEventListener('click', () => openPop('mode', modeButton));
   who.after(modeButton);
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape' && popFor) closePop(); });
-  window.addEventListener('mousedown', (e) => { if (popFor && !status.contains(e.target as Node)) closePop(); });
+  closeOnPressOutside(status, () => popFor !== '', closePop);
 
   const list: Action[] = [
     { key: 'takeoff', tip: '이륙', tone: 'go' },
@@ -396,7 +396,7 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
     closePop();
     if (fleet.classList.toggle('open')) drawFleet();
   });
-  window.addEventListener('mousedown', (e) => { if (!status.contains(e.target as Node)) fleet.classList.remove('open'); });
+  closeOnPressOutside(status, () => fleet.classList.contains('open'), () => fleet.classList.remove('open'));
   window.addEventListener('keydown', (e) => { if (e.key === 'Escape') fleet.classList.remove('open'); });
 
   function render(): void {

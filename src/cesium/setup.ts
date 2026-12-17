@@ -302,7 +302,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     if (viewer.isDestroyed()) return;
     scene.globe.loadingDescendantLimit = usualLimit;
     // 넓게 볼 때 쓸 거친 단계는 조금 있다가 채운다 (열리자마자 채우면 그동안 조작이 끊긴다)
-    window.setTimeout(() => { if (!viewer.isDestroyed()) { scene.globe.preloadAncestors = true; scene.requestRender(); } }, 4000);
+    window.setTimeout(() => { if (!viewer.isDestroyed()) { scene.globe.preloadAncestors = true; scene.globe.preloadSiblings = true; scene.requestRender(); } }, 4000);
     // 한 번 받은 바닥을 오래 쥐고 있는다 (기본 100조각이면 조금만 움직여도 버리고 다시 받는다)
     scene.globe.tileCacheSize = 600;
   }, { once: true });

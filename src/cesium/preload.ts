@@ -33,8 +33,9 @@ interface PassStats { numberOfPendingRequests: number; numberOfTilesProcessing: 
 const PRELOAD_FLIGHT = 4;
 /** 한 화면을 이만큼 기다려도 다 안 오면 다음 화면으로 넘어간다 */
 const GIVE_UP_MS = 6000;
-/** 앞길을 다 받은 뒤 다시 살피기까지 쉬는 시간 */
+/** 앞길을 다 받은 뒤 다시 살피기까지 쉬는 시간. 볼 화면이 그대로면 더 오래 쉰다 (가만히 있는데 그래픽 카드를 돌리지 않는다) */
 const REST_MS = 2500;
+const REST_STILL_MS = 30_000;
 /**
  * 건물이 쓰는 메모리가 한도의 이만큼을 넘으면 지금 있는 곳과 바로 앞만 받는다.
  * 넘치게 받으면 미리 받은 것을 버리고 다시 받기를 되풀이한다 (재 보니 이동 한 번에 800조각을 다시 받아, 가까운 건물이 절반 넘는 시간 동안 비었다)
@@ -75,6 +76,9 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
   /** 앞길을 다 받았으면 이때까지 쉰다 (보이지 않는 화면을 훑는 일도 장면마다 10 ms 가 든다) */
   let restUntil = 0;
   let missed = false;
+  /** 이번에 훑기 시작한 화면과, 그 뒤로 그대로인 채 끝까지 훑은 횟수 */
+  let sweptFrom: View | null = null;
+  let stillSweeps = 0;
   camera.canPreloadFlight = () => active || engineOwn();
 
   /** 이 장면의 건물 묶음들 (장면마다 한 번만 훑는다) */
@@ -108,6 +112,12 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     if (now - lastAsk > 700) {
       lastAsk = now;
       views = engineOwn() ? [] : nextViews();
+      // 볼 자리가 옮겨 갔으면 먼 화면을 마저 받지 말고 새 자리부터 받는다
+      const at = views[0];
+      if (at && (!sweptFrom || Cartesian3.distance(sweptFrom.position, at.position) > at.radiusM * 0.2 || Cartesian3.dot(sweptFrom.direction, at.direction) < 0.97)) {
+        sweptFrom = at;
+        index = 0; since = now; frames = 0; restUntil = 0; missed = false; stillSweeps = 0;
+      }
       if (city.some((t) => t.totalMemoryUsageInBytes > t.cacheBytes * FULL_RATIO)) views = views.slice(0, NEAREST);
       if (index >= views.length) { index = 0; since = now; frames = 0; }
     }
@@ -129,6 +139,10 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
     frames += 1;
     let waiting = 0;
     for (const t of city) {
+      // 엔진은 장면마다 '지금 화면에 없는 조각'의 요청을 취소한다. 앞길은 장면마다 훑지 않으므로, 그대로 두면
+      // 청하자마자 다음 장면에서 취소돼 거의 아무것도 미리 받지 못했다 (먼 회선일수록 더) → 나간 요청을 취소 명단에서 뺀다
+      const flight = (t as unknown as { _requestedTilesInFlight?: unknown[] })._requestedTilesInFlight;
+      if (flight) flight.length = 0;
       const st = (t as unknown as { _statisticsPerPass?: PassStats[] })._statisticsPerPass?.[PRELOAD_FLIGHT];
       if (st) waiting += st.numberOfPendingRequests + st.numberOfTilesProcessing;
     }
@@ -140,7 +154,8 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
       index += 1;
       if (index >= views.length) {
         index = 0;
-        if (!missed) restUntil = now + REST_MS;
+        stillSweeps += 1;
+        if (!missed) restUntil = now + (stillSweeps > 1 ? REST_STILL_MS : REST_MS);
         missed = false;
       }
       since = now;

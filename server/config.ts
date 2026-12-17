@@ -11,6 +11,7 @@ export interface ServerConfig {
   /** 내장 시뮬레이션 기체 대수 (System ID 1부터) */
   simCount: number;
   simHome: HomePosition;
+  simHeadingDeg: number;
   /** 시뮬레이션 기체 종류 (대수보다 적으면 돌아가며 쓴다) */
   simTypes: SimKind[];
   /** 공간분석 서버(terrain_engine) 주소. 비어 있으면 연동하지 않는다 */
@@ -31,10 +32,13 @@ export interface ServerConfig {
 export type SimKind = 'quad' | 'hexa' | 'vtol';
 
 /**
- * 내장 시뮬레이터 출발 지점: 경기 남양주시 다산동 부근 (고도는 화면 쪽에서 지면에 맞춘다).
+ * 내장 시뮬레이터 출발 지점: 광나루 한강공원 모형 비행장의 활주로 가운데 (고도는 화면 쪽에서 지면에 맞춘다).
+ * 강가라 트여 있다. 도심 한가운데(영등포)에서 시작하면 높은 건물에 둘러싸여 뜨자마자 멈추고, 임무마다 높이 상한에 걸렸다.
  * 다른 곳에서 시작하려면 GCS_SIM_LAT / GCS_SIM_LON 환경 변수로 바꾼다. (예: 여의도 한강공원 37.5283, 126.9327)
+ * simHeadingDeg 는 여러 대를 늘어놓는 방향 (활주로 방향)
  */
-const SIM_HOME: HomePosition = { latDeg: 37.6185, lonDeg: 127.156, altMslM: 0 };
+const SIM_HOME: HomePosition = { latDeg: 37.5474, lonDeg: 127.1192, altMslM: 0 };
+const SIM_HEADING_DEG = 16;
 
 export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): ServerConfig {
   const numberOr = (value: string | undefined, fallback: number): number => {
@@ -63,6 +67,7 @@ export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): 
     linksFile: env.GCS_LINKS_FILE ?? 'links.json',
     // 실기체·SITL 은 늘 기록한다. 내장 시뮬레이션만 돌릴 때는 디스크를 채우지 않게 끈다 (GCS_TLOG=1 로 켠다)
     tlogDir: env.GCS_TLOG === '0' || ((sim || env.GCS_SIM === '1') && env.GCS_TLOG !== '1') ? '' : (env.GCS_TLOG_DIR || 'flightlogs'),
+    simHeadingDeg: numberOr(env.GCS_SIM_HEADING, SIM_HEADING_DEG),
     simHome: {
       latDeg: numberOr(env.GCS_SIM_LAT, SIM_HOME.latDeg),
       lonDeg: numberOr(env.GCS_SIM_LON, SIM_HOME.lonDeg),

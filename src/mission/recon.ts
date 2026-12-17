@@ -9,6 +9,7 @@
  */
 import { distanceM, offsetM } from '../core/geo';
 import type { GeoPoint, HomePosition, Mission, MissionItem } from '../core/types';
+import { detour } from './detour';
 import { MIN_CLEARANCE_M, type TerrainSampler } from './plan';
 
 /** 정찰 방식 */
@@ -109,6 +110,14 @@ export function routeLengthM(home: GeoPoint, points: readonly GeoPoint[]): numbe
   return total + distanceM(prev, home);
 }
 
+/** 이 안에서 길을 낸다: 이륙 지점 기준 높이 상한과 들어가면 안 되는 곳. 상한보다 높은 건물은 옆으로 돌아간다 */
+export interface RouteLimits {
+  capM: number;
+  closed?: (p: GeoPoint) => boolean;
+  /** 경로를 만들고 나면 적힌다: 돌아가게 바꾸었는지, 넘을 수 없는 건물 위라 뺀 점이 몇 개인지 */
+  detoured?: { dropped: number };
+}
+
 /** 구간 사이의 지형·건물을 넘을 때 두는 여유 (점검 기준 15 m 보다 조금 넉넉하게) */
 export const RECON_CLEARANCE_M = MIN_CLEARANCE_M + 5;
 const LEG_STEP_M = 10;
@@ -127,8 +136,13 @@ const LEG_STEP_M = 10;
  */
 export async function withTerrainAlt(
   home: HomePosition, points: GeoPoint[], heightM: number, sampleTerrain: TerrainSampler,
-  extraM = 0, overshootM = 0, end: { returns?: boolean; repeatFrom?: number } = {},
+  extraM = 0, overshootM = 0, end: { returns?: boolean; repeatFrom?: number; limits?: RouteLimits } = {},
 ): Promise<MissionItem[]> {
+  const capM = end.limits?.capM ?? Number.POSITIVE_INFINITY;
+  if (end.limits && end.returns) {
+    const r = await detour([home, ...points, home], sampleTerrain, { topMslM: home.altMslM + capM - RECON_CLEARANCE_M, marginM: Math.max(15, overshootM + 5), closed: end.limits.closed });
+    if (r.changed) { points = r.route.slice(1, -1); end.limits.detoured = { dropped: r.dropped }; }
+  }
   const route: GeoPoint[] = end.returns ? [home, ...points, home] : [home, ...points];
   const samples: GeoPoint[] = [];
   const legRange: Array<[number, number]> = [];
@@ -188,7 +202,7 @@ export async function withTerrainAlt(
     const own = ground[legRange[i][1] - 1]; // 이 지점의 지면 (구간의 마지막 표본)
     const follow = own === null ? heightM : Math.round(own + heightM - home.altMslM);
     const again = i === end.repeatFrom ? over(legMax[1]) : 0;
-    items.push({ kind: 'WAYPOINT', ...p, altRelM: Math.max(heightM, follow, over(legMax[i]), over(legMax[i + 1]), again) + extraM });
+    items.push({ kind: 'WAYPOINT', ...p, altRelM: Math.max(Math.min(capM, Math.max(heightM, follow)), over(legMax[i]), over(legMax[i + 1]), again) + extraM });
   });
   return items;
 }
@@ -205,10 +219,11 @@ export async function buildGridSearch(
   options: GridSearchOptions,
   cruiseMs: number,
   sampleTerrain: TerrainSampler,
+  limits?: RouteLimits,
 ): Promise<Mission> {
   const spacing = options.spacingM ?? swathSpacingM(options.heightM);
   const points = gridSearchPoints(center, { ...options, spacingM: spacing });
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true, limits });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -279,10 +294,11 @@ export async function buildSpiral(
   options: { sizeM: number; heightM: number; spacingM?: number },
   cruiseMs: number,
   sampleTerrain: TerrainSampler,
+  limits?: RouteLimits,
 ): Promise<Mission> {
   const { rings, stepM } = spiralRings(options.sizeM, options.spacingM ?? swathSpacingM(options.heightM));
   const points = ringsPath(center, stepM, 0, rings);
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true, limits });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -322,10 +338,11 @@ export async function buildWaypointRoute(
   options: { heightM: number },
   cruiseMs: number,
   sampleTerrain: TerrainSampler,
+  limits?: RouteLimits,
 ): Promise<Mission> {
   if (picked.length < 2) throw new Error('점을 두 개 이상 찍으세요');
   const points = resamplePath(picked, 60);
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true, limits });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
@@ -344,12 +361,13 @@ export async function buildRoadRecon(
   options: { heightM: number; roundTrip: boolean },
   cruiseMs: number,
   sampleTerrain: TerrainSampler,
+  limits?: RouteLimits,
 ): Promise<Mission> {
   let points = resamplePath(road.points, 60);
   if (points.length < 2) throw new Error('도로 선형이 너무 짧습니다');
   if (distanceM(home, points[points.length - 1]) < distanceM(home, points[0])) points = points.reverse();
   if (options.roundTrip) points = [...points, ...points.slice(0, -1).reverse()];
-  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true });
+  const items = await withTerrainAlt(home, points, options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true, limits });
   items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
   return {
     createdAtMs: Date.now(),
