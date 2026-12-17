@@ -1481,3 +1481,24 @@ body.lean:has(.mission-panel.open) .slot-right > .command-panel:not(.confirming)
   body.drawer-closed .slot-right:has(> .command-panel.confirming), body.drawer-closed .slot-right:has(> .command-panel .command-result.visible.fail) { transform: none; }
   body.drawer-closed:has(.command-panel.confirming) .drawer-toggle, body.drawer-closed:has(.command-panel .command-result.visible.fail) .drawer-toggle { visibility: hidden; }
 }
+
+/* 경로 편집: 고른 경유점 옆의 값 */
+.cesium-host.on-grip canvas { cursor: grab; }
+.path-line { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 28; pointer-events: none; display: none; }
+.path-line.on { display: block; }
+.path-line polyline { fill: none; stroke: #c8f751; stroke-width: 3; stroke-dasharray: 9 7; stroke-linecap: round; }
+.path-line circle { fill: rgba(200, 247, 81, 0.4); stroke: #fff; stroke-width: 2; }
+.wp-chip { position: absolute; left: 0; top: 0; z-index: 29; display: none; align-items: center; gap: 8px; padding: 6px 8px 6px 14px; border-radius: 999px; background: rgba(16, 18, 22, 0.86); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: 0 14px 40px rgba(0, 0, 0, 0.45); color: #fff; white-space: nowrap; }
+.wp-chip.open { display: flex; }
+.wp-chip.away, .wp-chip.drag { visibility: hidden; }
+.wp-no { font-size: 15px; min-width: 14px; text-align: center; }
+.wp-step { display: inline-flex; align-items: center; height: 40px; padding: 0 2px 0 10px; border-radius: 999px; background: rgba(255, 255, 255, 0.1); }
+.wp-step[hidden], .wp-chip button[hidden] { display: none; }
+.wp-step i { display: inline-flex; opacity: 0.7; }
+.wp-step input { width: 44px; border: 0; background: transparent; color: #fff; font-size: 15px; font-weight: 700; text-align: right; appearance: textfield; -moz-appearance: textfield; }
+.wp-step input::-webkit-inner-spin-button { appearance: none; }
+.wp-step input:focus { outline: 2px solid #c8f751; outline-offset: 2px; border-radius: 6px; }
+.wp-unit { font-size: 12px; opacity: 0.7; margin-left: 2px; }
+.wp-chip button { display: inline-flex; align-items: center; justify-content: center; width: 36px; height: 36px; border: 0; border-radius: 50%; background: transparent; color: #fff; font-size: 20px; line-height: 1; cursor: pointer; }
+.wp-chip button:hover { background: rgba(255, 255, 255, 0.18); }
+.wp-chip .wp-del { color: #ff7a86; }

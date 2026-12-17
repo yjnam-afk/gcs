@@ -546,22 +546,6 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
     viewer.terrainShadows = terrainShadowsWere;
     console.info(`[화면] 그리기 준비 ${((performance.now() - t0) / 1000).toFixed(1)}초`);
   };
-  // 높이 재기용 프로그램은 경로 점검 때에야 쓰인다: 화면을 먼저 보여 주고, 손이 쉬는 틈에 하나씩 만든다
-  const warmPicking = (): void => {
-    const picked = ((city as unknown as { _selectedTiles?: { boundingSphere: { center: Cartesian3 } }[] } | null)?._selectedTiles ?? []).slice(0, 4);
-    const points = picked.map((p) => Cartographic.fromCartesian(p.boundingSphere.center));
-    let touched = performance.now();
-    const touch = (): void => { touched = performance.now(); };
-    for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const) window.addEventListener(ev, touch, { passive: true });
-    const step = (): void => {
-      if (viewer.isDestroyed()) return;
-      const at = performance.now() - touched > 1500 && viewer.scene.globe.tilesLoaded ? points.shift() : undefined;
-      if (at) { try { viewer.scene.sampleHeight(at); } catch { /* 쓰는 순간에 만들어진다 */ } }
-      if (points.length) window.setTimeout(step, 400);
-      else for (const ev of ['pointerdown', 'pointermove', 'wheel', 'keydown'] as const) window.removeEventListener(ev, touch);
-    };
-    window.setTimeout(step, 3000);
-  };
   const timer = window.setInterval(() => {
     const t = performance.now() - started;
     if (viewer.isDestroyed()) { window.clearInterval(timer); el.remove(); return; }
@@ -585,7 +569,6 @@ function curtain(viewer: Viewer, container: HTMLElement): { buildings: (t: Cesiu
       document.body.dataset.mapReady = '1';
       window.dispatchEvent(new Event('gcs-map-ready'));
       window.setTimeout(() => el.remove(), 450);
-      warmPicking();
     }
   }, 100);
   return {

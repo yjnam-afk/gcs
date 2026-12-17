@@ -8,6 +8,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { saveLater } from './cacheFile';
 
 const DATA_DIR = process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data';
 const SRC_DIR = join(DATA_DIR, 'cache', 'vworld3d');
@@ -22,7 +23,7 @@ const FULL_M = 1500;
 const CHECK_MS = 60 * 60_000;
 const RAD = Math.PI / 180;
 
-interface Tile {
+export interface Tile {
   boundingVolume: { region?: number[]; [k: string]: unknown };
   geometricError: number;
   refine?: string;
@@ -58,6 +59,31 @@ async function source(rel: string): Promise<string | null> {
   const text = await download(rel);
   if (text) await save(rel, text).catch(() => undefined);
   return text;
+}
+
+/** 풀어 둔 목록 (같은 목록을 칸마다 다시 풀지 않게) */
+const lists = new Map<string, Promise<{ root: Tile } | null>>();
+export function cityList(rel: string): Promise<{ root: Tile } | null> {
+  let job = lists.get(rel);
+  if (!job) {
+    job = source(rel).then((text) => (text ? JSON.parse(text) as { root: Tile } : null)).catch(() => null);
+    void job.then((doc) => { if (!doc) lists.delete(rel); });
+    lists.set(rel, job);
+    if (lists.size > 200) lists.delete(lists.keys().next().value as string);
+  }
+  return job;
+}
+
+/** 건물 조각 하나. 받은 것은 화면이 쓰는 것과 같은 자리에 둔다 */
+export async function cityTile(rel: string): Promise<Buffer> {
+  const file = fileOf(rel);
+  const had = await readFile(file).catch(() => null);
+  if (had?.length) return had;
+  const r = await fetch(CDN + rel.replace(/\$/g, '%24'), { headers: { Referer: 'https://map.vworld.kr/' }, signal: AbortSignal.timeout(30_000) });
+  const body = Buffer.from(await r.arrayBuffer());
+  if (!r.ok || !body.length) throw new Error(`건물 조각 응답 ${r.status}`);
+  saveLater(file, body);
+  return body;
 }
 
 async function build(lon: number, lat: number): Promise<Pack> {

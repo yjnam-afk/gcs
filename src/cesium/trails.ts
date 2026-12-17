@@ -13,9 +13,6 @@ const MERGE = 16;
 const MAX_BIG = 8;
 const STEP_M = 2;
 
-/** 궤적선에 붙이는 이름표: 건물 높이를 잴 때 이 이름이 붙은 것은 뺀다 (안 빼면 기체 아래로 내린 선을 높은 장애물로 잰다) */
-export const TRAIL_MARK = { trail: true };
-
 export interface Trail {
   /** 장면마다: 지금 자리와 그 아래 땅 */
   move: (at: Cartesian3, ground: Cartesian3) => void;
@@ -33,7 +30,7 @@ export function createTrails(viewer: Viewer): () => Trail {
   const owners = new WeakMap<Polyline, object>();
   const bundle = (parts: { line: Cartesian3[]; owner: object }[]): PolylineCollection => {
     const c = collect();
-    for (const p of parts) owners.set(c.add({ positions: p.line, width: 2, material: color(0.7), id: TRAIL_MARK }), p.owner);
+    for (const p of parts) owners.set(c.add({ positions: p.line, width: 2, material: color(0.7) }), p.owner);
     return c;
   };
   const partsOf = (c: PolylineCollection): { line: Cartesian3[]; owner: object }[] =>
@@ -88,14 +85,14 @@ export function createTrails(viewer: Viewer): () => Trail {
         Cartesian3.multiplyByScalar(ground, 1 - 1 / Cartesian3.magnitude(ground), down);
         const line = [Cartesian3.clone(at), Cartesian3.clone(down)];
         if (drop) drop.positions = line;
-        else drop = drops.add({ positions: line, width: 1, material: color(0.45), id: TRAIL_MARK });
+        else drop = drops.add({ positions: line, width: 1, material: color(0.45) });
         const last = points[points.length - 1];
         if (!last || Cartesian3.distance(last, at) > STEP_M) {
           points.push(Cartesian3.clone(at));
           if (points.length >= CHUNK) freeze();
         }
         if (tail) tail.positions = padded(at);
-        else tail = tails.add({ positions: padded(at), width: 2, material: color(0.7), id: TRAIL_MARK });
+        else tail = tails.add({ positions: padded(at), width: 2, material: color(0.7) });
       },
       remove() {
         if (tail) tails.remove(tail);

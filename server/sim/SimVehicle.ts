@@ -101,6 +101,8 @@ export class SimVehicle {
   private batteryPct = 100;
 
   private holdAlt = 0;
+  /** 경유점에 머무는 중: 그 항목과 끝나는 때 */
+  private waiting: { seq: number; until: number } | null = null;
   /** 관심 지점·짐벌·촬영 수: 명령을 받았는지만 기억한다 (화면에 그리지는 않는다) */
   private roi: { latDeg: number; lonDeg: number } | null = null;
   private gimbal = { pitch: 0, yaw: 0 };
@@ -753,9 +755,15 @@ export class SimVehicle {
         const local = toLocalM(this.home, { latDeg: n(item, 'x') / 1e7, lonDeg: n(item, 'y') / 1e7 });
         const nextItem = this.mission[this.missionIndex + 1];
         const nextCommand = nextItem ? n(nextItem, 'command') : -1;
-        const passThrough = nextCommand === MAV.CMD.NAV_WAYPOINT || nextCommand === MAV.CMD.DO_JUMP;
+        const waitS = n(item, 'param1'); // 이 자리에 머무는 시간
+        const passThrough = waitS <= 0 && (nextCommand === MAV.CMD.NAV_WAYPOINT || nextCommand === MAV.CMD.DO_JUMP);
         const cmd = this.flyTo(local.northM, local.eastM, n(item, 'z'), this.p.cruiseMs, !passThrough);
         if (cmd.dist < (passThrough ? 12 : 1.5)) {
+          if (waitS > 0) {
+            if (this.waiting?.seq !== this.missionIndex) this.waiting = { seq: this.missionIndex, until: Date.now() + waitS * 1000 };
+            if (Date.now() < this.waiting.until) return cmd;
+          }
+          this.waiting = null;
           this.send('MISSION_ITEM_REACHED', { seq: this.missionIndex });
           this.advance();
           continue;

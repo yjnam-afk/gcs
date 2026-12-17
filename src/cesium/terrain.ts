@@ -1,13 +1,12 @@
 import { Cartographic, type TerrainProvider } from 'cesium';
+import { roofHeights } from '../core/roofs';
 import { groundObstacles } from '../core/forest';
 import type { GeoPoint } from '../core/types';
 import { distanceM } from '../core/geo';
 import { getWorldTerrain, sampleTerrainHeights, terrainSourceLabel } from './setup';
 
-/** 지점들의 표면(건물 윗면 포함) 타원체 높이. 모르는 지점은 null */
-export type SurfaceSampler = (points: GeoPoint[]) => Promise<Array<number | null>>;
-
-const SURFACE_TIMEOUT_MS = 350; // 8초였을 때는 임무 점검이 16초 넘게 걸렸다
+/** 건물 윗면 높이표를 기다리는 시간. 한 번 만든 자리는 수십 ms, 처음 보는 자리는 모형을 받느라 1~3초 걸린다. 넘으면 건물 자료 높이로 보고, 늦게 오면 다시 점검한다 */
+const ROOF_WAIT_MS = 6000;
 
 interface Tracked {
   point: GeoPoint;
@@ -25,8 +24,6 @@ export class TerrainService {
   readonly ready: Promise<'world' | 'none'>;
   /** 지형을 어디서 받는지 (화면 표기용) */
   readonly sourceLabel = terrainSourceLabel;
-  /** 건물·구조물까지 포함한 표면 높이 조회 (3D 화면이 있는 창에서 등록한다) */
-  private surface: SurfaceSampler | null = null;
 
   constructor() {
     this.ready = getWorldTerrain().then((provider) => {
@@ -64,53 +61,26 @@ export class TerrainService {
     return t.topM !== null && altM >= t.topM ? t.topM : t.heightM;
   }
 
-  /** 화면에서 잰 윗면 높이 (자리별로 적어 둔다) */
-  private tops = new Map<string, number>();
-
-  setSurfaceSampler(sampler: SurfaceSampler | null): void {
-    this.surface = sampler;
-  }
-
-  /** 건물 높이까지 검사에 들어가는지 */
-  get includesBuildings(): boolean {
-    return this.surface !== null;
-  }
-
   /**
-   * 여러 지점의 지형 높이와, 3D 화면에 올라온 건물·구조물 윗면 높이를 따로 돌려준다.
-   * 지형 조회가 실패한 지점은 ground 가 null. 윗면은 못 읽었으면(화면이 아직 안 올라옴·시간 초과) null.
+   * 여러 지점의 지형 높이와, 실사 건물 모형의 윗면 높이(core/roofs.ts)를 따로 돌려준다.
+   * 지형 조회가 실패한 지점은 ground 가 null. 윗면은 건물이 없거나 아직 모르면 null.
+   * wait 가 거짓이면 이미 받아 둔 높이표만 본다 (비행 중 되풀이하는 조회)
    */
-  async sampleParts(points: GeoPoint[], measure = true): Promise<Array<{ ground: number | null; top: number | null }>> {
+  async sampleParts(points: GeoPoint[], wait = true): Promise<Array<{ ground: number | null; top: number | null }>> {
     await this.ready;
     if (!this.provider) return points.map(() => ({ ground: 0, top: null }));
-    let ground: Array<number | null>;
-    try {
-      const cartos = points.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg));
-      ground = await sampleTerrainHeights(this.provider, cartos);
-    } catch {
-      return points.map(() => ({ ground: null, top: null }));
-    }
-    let tops: Array<number | null> | null = null;
-    if (this.surface) {
-      // 화면에서 윗면을 재는 일은 느리다 (그 자리의 가장 고운 조각이 올 때까지 기다린다). 점검을 그동안 세워 두지 않는다:
-      // 잠깐만 기다리고, 늦게 온 값은 적어 두었다가 다음 점검부터 쓴다. 그 사이에는 건물 자료·임상도 높이로 본다
-      const key = (p: GeoPoint): string => `${p.lonDeg.toFixed(5)},${p.latDeg.toFixed(5)}`;
-      const missing = points.filter((p) => !this.tops.has(key(p)));
-      if (missing.length && measure) {
-        const job = this.surface(missing).then((got) => {
-          missing.forEach((p, i) => { if (got[i] !== null) this.tops.set(key(p), got[i] as number); });
-          if (this.tops.size > 50_000) for (const k of [...this.tops.keys()].slice(0, 10_000)) this.tops.delete(k);
-        }).catch(() => undefined);
-        await Promise.race([job, new Promise<void>((resolve) => setTimeout(resolve, SURFACE_TIMEOUT_MS))]);
-      }
-      tops = points.map((p) => this.tops.get(key(p)) ?? null);
-    }
-    return ground.map((g, i) => ({ ground: g, top: tops?.[i] ?? null }));
+    const cartos = points.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg));
+    const [ground, tops] = await Promise.all([
+      sampleTerrainHeights(this.provider, cartos).catch(() => null),
+      roofHeights(points, wait ? ROOF_WAIT_MS : 0),
+    ]);
+    if (!ground) return points.map(() => ({ ground: null, top: null }));
+    return ground.map((g, i) => ({ ground: g, top: tops[i] }));
   }
 
   /**
    * 여러 지점의 표면 높이 (임무 계획·전방 검사용). 조회 실패 지점은 null.
-   * 지형 높이와, 3D 화면에 올라온 건물·구조물 윗면 높이 중 높은 쪽을 돌려준다.
+   * 지형 높이와, 실사 건물 윗면 높이 중 높은 쪽을 돌려준다.
    */
   async sample(points: GeoPoint[]): Promise<Array<number | null>> {
     const parts = await this.sampleParts(points);

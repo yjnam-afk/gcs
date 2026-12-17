@@ -25,6 +25,7 @@ import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtr
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
 import { tileBounds } from './geo';
 import { mapTile } from './mapTile';
+import { roofTile } from './roofs';
 import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdmap } from './hdmapAuto';
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
@@ -246,6 +247,14 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
           return;
         }
         res.writeHead(200, paint.keep ? head : noStore).end(paint.png ?? Buffer.from(encodePng(new Uint8Array(4), 1, 1)));
+        return;
+      }
+      // 실사 건물의 윗면 높이표 (임무·이동 점검이 쓴다)
+      const rf = /^roofs\/(\d+)\/(\d+)\.bin$/.exec(path);
+      if (rf) {
+        const body = await roofTile(Number(rf[1]), Number(rf[2]));
+        if (!body) { res.writeHead(503, { ...CORS, 'Cache-Control': 'no-store' }).end(); return; }
+        res.writeHead(200, { ...CORS, 'Content-Type': 'application/octet-stream', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=604800' }).end(body);
         return;
       }
       // 웹 지도 바닥: 사진·바닥 그림·계절 숲 색을 한 장으로 합친 것

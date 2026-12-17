@@ -13,6 +13,7 @@ import { distanceM } from '../core/geo';
 import { profileOf } from '../core/profiles';
 import type { GeoPoint, Mission } from '../core/types';
 import { buildFigureEight, checkMission, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
+import { roofRevision, roofsUnknown } from '../core/roofs';
 import { nationalUnknown } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { reconSvg } from './icons';
@@ -218,6 +219,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   };
   pathDone.addEventListener('click', finishPath);
+  on(ctx.bus, 'draft-edited', () => { uploaded = []; message = ''; if (!open) toggle(); });
   on(ctx.bus, 'path-done', () => { if (!open) toggle(); finishPath(); });
   const pickNote = h('div', 'muted mission-hint');
   const reconRoadLen = numberInput(reconGrid, '═|m|도로 정찰 길이 (지도 오른쪽 클릭 → 도로 정찰)', 600, 100, 6000);
@@ -314,7 +316,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   let startArmed = false;
   let startTimer: number | undefined;
 
-  const fleetKey = (fleet: FleetDraftItem[] | null): string => (fleet ? `${fleet.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${homeKey(ctx.store.state.vehicles[it.sysId])}`).join(';')}|${airKey()}|${ctx.store.state.terrain}` : '');
+  const fleetKey = (fleet: FleetDraftItem[] | null): string => (fleet ? `${fleet.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${homeKey(ctx.store.state.vehicles[it.sysId])}`).join(';')}|${airKey()}|${ctx.store.state.terrain}|${roofRevision()}` : '');
 
   function clearDrafts(): void {
     check = null;
@@ -350,11 +352,12 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   let airSeen: unknown = null;
   let airNo = 0;
   const airKey = (): number => { if (airSeen !== ctx.store.state.airspace) { airSeen = ctx.store.state.airspace; airNo += 1; } return airNo; };
-  const draftKey = (): string => { const s = ctx.store.state; return s.draftMission ? `${s.draftMission.createdAtMs}|${s.draftSysId}|${homeKey(draftOwner())}|${airKey()}|${s.terrain}` : ''; };
+  const draftKey = (): string => { const s = ctx.store.state; return s.draftMission ? `${s.draftMission.createdAtMs}|${s.draftSysId}|${homeKey(draftOwner())}|${airKey()}|${s.terrain}|${roofRevision()}` : ''; };
   async function checkOne(mission: Mission, entry: VehicleEntry | undefined): Promise<MissionCheck> {
     const s = ctx.store.state;
     const rtl = entry?.tuned?.RTL_ALT; // cm
     const result = await checkMission(mission, entry?.info.home ?? null, ctx.session.samplerFor(entry?.info.sysId ?? null), s.terrain === 'world', s.airspace, s.national, typeof rtl === 'number' ? rtl / 100 : null);
+    if (roofsUnknown(missionPath(mission))) result.notes.push('실사 건물 모형을 받지 못한 구간이 있음. 건물 대장 높이로 계산함 (옥탑·난간은 빠질 수 있음)');
     if (nationalUnknown(missionPath(mission), ctx.store.state.nationalCells)) result.notes.push('국가 공역 자료를 받지 못한 구간이 있음. 비행금지·관제권인지 직접 확인');
     return result;
   }
@@ -578,6 +581,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       jobs = [{ sysId: entry.info.sysId, mission: draft }];
     }
     if (!jobs.length) return;
+    document.body.dataset.uploading = '1'; // 올리는 동안에는 지도에서 경로를 고치지 못한다 (올린 것과 화면이 달라진다)
     working = true;
     workingSince = Date.now();
     void (async () => {
@@ -592,6 +596,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         else failed.push(`${name}: ${result.message ?? '사유 없음'}`);
       }
       working = false;
+      delete document.body.dataset.uploading;
       uploaded = done;
       if (!failed.length) {
         message = `${done.length}대 올림 ✓`;

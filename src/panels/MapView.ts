@@ -26,10 +26,11 @@ import { poseOrientation, posePosition } from '../cesium/pose';
 import { createViewer, placeKnown } from '../cesium/setup';
 import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
-import { createTrails, TRAIL_MARK, type Trail } from '../cesium/trails';
+import { createTrails, type Trail } from '../cesium/trails';
 import { handsOn } from '../cesium/hands';
 import { preloadAhead } from '../cesium/preload';
 import { missionRoute, pointsAlong, type RoutePoint } from '../core/route';
+import { createPathEditor } from './PathEditor';
 import { createDroneMenu } from './DroneMenu';
 import { emit, fleetColor, formatDistance, h, isTyping, on, setText, type MapPose, type Panel, type PanelContext } from './Panel';
 
@@ -66,27 +67,6 @@ export function createMapView(ctx: PanelContext): Panel {
     if (f) { placeKnown(f); window.setTimeout(() => stopAsking(), 0); }
   });
   watchMap(viewer, canvasHost, ctx.store, ctx.session);
-  let measuring: Promise<unknown> = Promise.resolve();
-  // 건물·구조물 윗면 높이를 충돌 검사에 넣는다 (기체 모형·경로선 같은 표시물은 뺀다)
-  ctx.session.terrain.setSurfaceSampler(async (points) => {
-    // 지도가 다 뜨기 전에는 재지 않는다: 이 측정은 장면을 따로 그려서 하므로, 받는 도중에 하면 화면이 그만큼 늦게 뜬다 (그동안은 건물 자료의 높이를 쓴다)
-    if (viewer.isDestroyed() || !viewer.scene.sampleHeightSupported || document.body.dataset.mapReady !== '1') return points.map(() => null);
-    const job = measuring.then(async () => {
-      const out: Array<number | null> = [];
-      // 한 점에 20~40 ms 가 든다: 30대가 한꺼번에 뜰 때 한 장면에 다 재면 화면이 1초 넘게 멈춘다 → 장면마다 몇 점씩 나눠 잰다
-      for (let i = 0; i < points.length;) {
-        if (viewer.isDestroyed()) return points.map(() => null);
-        const few = points.slice(i, i + (handsOn() ? 1 : document.body.dataset.flying === '1' ? 2 : 6));
-        const asked = viewer.scene.sampleHeightMostDetailed(few.map((p) => Cartographic.fromDegrees(p.lonDeg, p.latDeg)), [...viewer.entities.values, TRAIL_MARK], 1.0);
-        viewer.scene.requestRender();
-        for (const c of await asked) out.push(c && Number.isFinite(c.height) ? c.height : null);
-        i += few.length;
-      }
-      return out;
-    });
-    measuring = job.catch(() => undefined);
-    return job;
-  });
   // 개발 중 화면 검증용 (배포 빌드에는 들어가지 않는다)
   if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsViewer?: unknown }).__gcsViewer = viewer;
   if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsSession?: unknown }).__gcsSession = ctx.session;
@@ -366,6 +346,7 @@ export function createMapView(ctx: PanelContext): Panel {
   }
   const droneMenu = createDroneMenu(ctx, el, screenOf);
   viewer.scene.postRender.addEventListener(() => droneMenu.follow());
+  const pathEditor = createPathEditor(ctx, viewer, el, canvasHost, { blocked: () => compact || pickingNow(), vehicleNear });
 
   // 날고 있는 기체를 끌어다 놓으면 그 자리로 보낸다. 놓은 뒤에는 「지점 이동」과 똑같이 지형·공역을 점검하고 확인을 받는다
   const sendLine = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
@@ -1189,6 +1170,7 @@ export function createMapView(ctx: PanelContext): Panel {
     if (compact) return;
     const pickingPoint = ctx.store.state.pickingPoint;
     closeMenu();
+    if (pathEditor.took()) { droneMenu.close(); return; }
     if (ctx.store.state.pickingGoto || pickingPoint || ctx.store.state.pickingRecon || ctx.store.state.pickingPath) {
       const point = pointAt(event.position);
       if (point) pickPoint(point);
@@ -1199,12 +1181,16 @@ export function createMapView(ctx: PanelContext): Panel {
     ctx.session.select(id);
     droneMenu.open(id);
   }, ScreenSpaceEventType.LEFT_CLICK);
-  /** 누른 기체: 점 가까이를 눌렀거나, 이름표·모형을 눌렀거나 */
+  /** 누른 기체: 점 가까이를 눌렀거나, 이름표를 눌렀거나 */
   function vehicleAt(position: Cartesian2): number | null {
     const near = vehicleNear(position.x, position.y, 22);
     if (near !== null) return near;
-    const id = (scene.pick(position) as { id?: Entity } | undefined)?.id?.id;
-    return typeof id === 'string' && id.startsWith('vehicle-') ? Number(id.slice(8)) : null;
+    // 이름표는 기체 바로 위에 있다. 그래픽 카드에 무엇이 그려졌는지 되묻지 않고 자리로 본다 (되묻는 데 처음에는 1~2초가 걸렸다)
+    for (const id of visuals.keys()) {
+      const p = screenOf(id);
+      if (p && p.y - position.y > 0 && p.y - position.y < 56 && Math.abs(p.x - position.x) < (chosen.has(id) ? 90 : 20)) return id;
+    }
+    return null;
   }
   // Ctrl + 누르기: 묶음에 넣고 뺀다
   handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {

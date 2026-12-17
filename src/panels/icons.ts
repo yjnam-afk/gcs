@@ -23,6 +23,8 @@ const ICON: Record<string, string> = {
   pop: '<rect x="3" y="5" width="13" height="10" rx="2"/><path d="M19 9v10H8"/>',
   twin: '<path d="M12 3l8 4.500v9L12 21l-8-4.500v-9z"/><path d="M4 7.500l8 4.500 8-4.500M12 12v9"/>',
   search: '<circle cx="11" cy="11" r="6.500"/><path d="M16 16l5 5"/>',
+  trash: '<path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v5M14 11v5"/>',
+  undo: '<path d="M9 7L4 12l5 5M4 12h10a5 5 0 0 1 0 10h-2"/>',
   all: '<circle cx="7" cy="8" r="2.500"/><circle cx="17" cy="8" r="2.500"/><circle cx="12" cy="16" r="2.500"/>',
 };
 
