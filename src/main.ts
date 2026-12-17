@@ -87,7 +87,7 @@ if (layout.main.panel === 'MapView' && layout.right?.some((ref) => ref.panel ===
 
 if (replay) {
   replay.onSeek = () => { session.resetHistory(); emit(ctx.bus, 'trails-clear'); };
-  mountReplayBar(replay, document.body);
+  mountReplayBar(ctx, replay, document.body);
 }
 unlockSoundOnFirstGesture();
 session.start();

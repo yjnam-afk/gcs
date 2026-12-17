@@ -105,6 +105,8 @@ export class ReplayTelemetrySource implements TelemetrySource {
     return lo - 1;
   }
   private frameAt(i: number): TelemetryFrame { return (this.events[i].e as Extract<LinkEvent, { type: 'frame' }>).frame; }
+  /** 그 기체의 모든 상태 (그래프) */
+  history(sysId: number): TelemetryFrame[] { return (this.frames.get(sysId) ?? []).map((i) => this.frameAt(i)); }
   /** 멈춰 있는 동안: 그때 받고 있던 기체만 다시 알린다 (그때 이미 끊겨 있던 기체는 끊긴 채로 둔다) */
   private repeat(): void {
     for (const list of this.frames.values()) {

@@ -1,12 +1,14 @@
 /** 비행 기록 재생 줄: 멈춤 · 시간 막대 · 빠르기 · 닫기. 명령 줄(도크)이 있던 자리에 놓인다 */
 import type { ReplayTelemetrySource } from '../telemetry/ReplayTelemetrySource';
 import { svg } from './icons';
-import { h, isTyping, setText } from './Panel';
+import { h, isTyping, setText, type PanelContext } from './Panel';
+import { createReplayCharts } from './ReplayCharts';
 
 const SPEEDS = [1, 2, 4, 8];
 const clock = (ms: number): string => new Date(ms).toLocaleTimeString('en-GB');
 
-export function mountReplayBar(source: ReplayTelemetrySource, root: HTMLElement): void {
+export function mountReplayBar(ctx: PanelContext, source: ReplayTelemetrySource, root: HTMLElement): void {
+  const charts = createReplayCharts(ctx, source, root);
   document.body.classList.add('replay');
   const el = h('div', 'replay-bar loading');
   const play = h('button', 'dock-act go replay-play');
@@ -21,10 +23,12 @@ export function mountReplayBar(source: ReplayTelemetrySource, root: HTMLElement)
   const end = h('span', 'replay-time end');
   const speed = h('button', 'replay-speed', '1×');
   speed.title = '빠르기';
+  const graph = h('button', 'replay-speed replay-graph', '그래프');
+  graph.addEventListener('click', () => graph.classList.toggle('on', charts.toggle()));
   const close = h('button', 'dock-act', '✕');
   close.title = '재생 닫기';
   const note = h('div', 'replay-note');
-  el.append(play, now, bar, end, speed, close, note);
+  el.append(play, now, bar, end, graph, speed, close, note);
   root.append(el);
 
   play.addEventListener('click', () => source.play(!source.playing));
@@ -58,6 +62,7 @@ export function mountReplayBar(source: ReplayTelemetrySource, root: HTMLElement)
     setText(now, clock(source.startMs + (Number(bar.value) / 1000) * span));
     setText(end, clock(source.endMs));
     setText(speed, `${source.speed}×`);
+    charts.tick();
   }
   source.onChange = render;
   render();
