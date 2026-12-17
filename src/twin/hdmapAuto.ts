@@ -17,7 +17,7 @@ const GATEWAY = (process.env.TWIN_GATEWAY_URL ?? 'http://10.0.120.204').replace(
 const OFF = process.env.TWIN_HDMAP_AUTO === '0';
 const STATE_FILE = join(DATA_DIR, 'hdmap_auto.json');
 /** 바닥 그림과 지형·건물 조각의 저장 자리. 그리는 규칙이 바뀌면 번호를 올린다 */
-export const PAINT_DIR = join(DATA_DIR, 'cache', 'paint13');
+export const PAINT_DIR = join(DATA_DIR, 'cache', 'paint14');
 export const GLB_DIR = join(DATA_DIR, 'cache', 'v5');
 const CELL = 0.04; // 한 번에 묻는 영역 (약 3.5 × 4.4 km)
 const GAP_MS = 150;

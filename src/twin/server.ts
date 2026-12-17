@@ -3,7 +3,7 @@
  *
  *   /twin/terrain/tileset.json?lon=&lat=&r=     지형 (사내 DEM)
  *   /twin/terrain/{z}/{x}/{y}.glb
- *   /twin/buildings/tileset.json?lon=&lat=&r=   건물 (사내 building_3d → 절차적 생성)
+ *   /twin/buildings/tileset.json?lon=&lat=&r=   건물 (사내 building_3d 외곽선·높이, 무늬 없는 벽)
  *   /twin/buildings/{cx}/{cy}.glb
  *   /twin/ground/{z}/{x}/{y}.png                바닥 = 실제 항공사진 (브이월드 Satellite, 국토지리정보원). 지어낸 재질 없음
  *   /twin/pointcloud/{이름}/tileset.json        실측 점군 3D Tiles (scripts/pointcloud_to_tiles.py 결과, TWIN_DATA_DIR/tiles/{이름})
@@ -366,7 +366,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
       m = /^buildings\/(-?\d+)\/(-?\d+)\.glb$/.exec(path);
       if (m) {
         const [cx, cy] = m.slice(1).map(Number);
-        return sendGlb(res, await cached(`b3/${cx}/${cy}`, async () => ({ glb: (await buildingCellGlb(cx, cy, BUILDINGS_URL))?.glb ?? null, keep: true })));
+        return sendGlb(res, await cached(`b4/${cx}/${cy}`, async () => ({ glb: (await buildingCellGlb(cx, cy, BUILDINGS_URL))?.glb ?? null, keep: true })));
       }
       res.writeHead(404, CORS).end();
     } catch (err) {
@@ -403,8 +403,8 @@ async function paintFor(z: number, x: number, y: number): Promise<{ png: Uint8Ar
   }
   return paintTile(z, x, y);
 }
-/** 지난 규칙(paint12)으로 그려 둔 그림. 새 그림이 만들어질 때까지 대신 보여 준다 */
-const oldPaint = (z: number, x: number, y: number): Promise<Buffer | null> => readFile(join(DATA_DIR, 'cache', 'paint12', `${z}_${x}_${y}.png`)).catch(() => null);
+/** 지난 규칙(paint13)으로 그려 둔 그림. 새 그림이 만들어질 때까지 대신 보여 준다 */
+const oldPaint = (z: number, x: number, y: number): Promise<Buffer | null> => readFile(join(DATA_DIR, 'cache', 'paint13', `${z}_${x}_${y}.png`)).catch(() => null);
 /** 새 규칙으로 다시 그릴 것들: 뒤에서 한 장씩 */
 const repainting = new Set<string>();
 function repaint(z: number, x: number, y: number): void {

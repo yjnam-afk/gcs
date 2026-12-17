@@ -158,8 +158,8 @@ async function layer(name: string, bbox: string): Promise<Feature[]> {
   throw last instanceof Error ? last : new Error(`${name} 자료를 받지 못함`);
 }
 
-/** 도로 중심선 자료(road_line)의 차로 수·폭. 실측 차선이 없는 도로에 차로 나눔 선을 긋는 데 쓴다 */
-interface LaneHint { path: number[][]; widthM: number; lanes: number; oneWay: boolean; bbox: [number, number, number, number] }
+/** 도로 중심선 자료(road_line)의 도로 폭. 도로 면 자료가 없는 골목을 실제 폭만큼 차도로 칠하는 데 쓴다 */
+interface LaneHint { path: number[][]; widthM: number; bbox: [number, number, number, number] }
 const laneHintCache = new Map<string, Promise<LaneHint[]>>();
 function laneHints15(x15: number, y15: number): Promise<LaneHint[]> {
   const key = `${x15}/${y15}`;
@@ -171,8 +171,6 @@ function laneHints15(x15: number, y15: number): Promise<LaneHint[]> {
       for (const f of lines) {
         const p = (f.properties ?? {}) as Record<string, unknown>;
         const widthM = Number(p['도로폭']);
-        const lanesRaw = Number(p['차로수']);
-        const lanes = lanesRaw >= 1 ? lanesRaw : 1; // 골목(1차로·차로 수 없음)도 남긴다: 차도 면을 칠하는 데 쓴다
         const g = f.geometry;
         if (!(widthM > 0) || !g) continue;
         const paths = g.type === 'LineString' ? [g.coordinates as number[][]] : g.type === 'MultiLineString' ? (g.coordinates as number[][][]) : [];
@@ -180,7 +178,7 @@ function laneHints15(x15: number, y15: number): Promise<LaneHint[]> {
           if (path.length < 2) continue;
           let w = 180, s = 90, e = -180, n = -90;
           for (const [lon, lat] of path) { w = Math.min(w, lon); e = Math.max(e, lon); s = Math.min(s, lat); n = Math.max(n, lat); }
-          out.push({ path, widthM, lanes, oneWay: p['일방통행'] === '일방통행', bbox: [w, s, e, n] });
+          out.push({ path, widthM, bbox: [w, s, e, n] });
         }
       }
       return out;
@@ -317,7 +315,31 @@ function shade(out: Uint8Array, i: number, s: Surface, worldX: number, worldY: n
  */
 const PLANE: Surface[] = [CONCRETE, ASPHALT, PAVERS, GRASS, FOREST, SOIL, FIELD, TRACK, RAIL, GREENHOUSE, WATER, BIKE];
 const PLANE_ID = new Map(PLANE.map((v, i) => [v, i]));
-const SEE_THROUGH = new Set([GRASS, FOREST, FIELD, SOIL, WATER]);
+const SEE_THROUGH = new Set([GRASS, FOREST, FIELD, SOIL, WATER, RAIL]);
+const RAIL_ID = PLANE.indexOf(RAIL);
+/** 철도 부지의 구분 색 */
+const RAIL_LINE: Rgb = [214, 150, 255];
+/** 이보다 거친 그림에서는 사진의 선로가 보이지 않는다 → 부지에 옅은 색을 입힌다 (m/픽셀) */
+const RAIL_TINT_M = 2;
+/**
+ * 철도 부지 (구분 색 지도). 선로의 선형 자료가 없으므로 선로를 지어내 긋지 않는다:
+ * 안쪽은 비워 항공사진에 찍힌 실제 선로가 보이게 하고, 토지피복 자료의 부지 경계에만 선을 두른다.
+ */
+function paintRail(out: Uint8Array, plane: Uint8Array, SIZE: number): void {
+  const tint = pixelM > RAIL_TINT_M ? 120 : 0;
+  const w = Math.max(1, Math.round(1 / pixelM));
+  for (let py = 0, p = 0; py < SIZE; py += 1) for (let pxl = 0; pxl < SIZE; pxl += 1, p += 1) {
+    if (plane[p] !== RAIL_ID) continue;
+    let edge = false;
+    for (let d = 1; d <= w && !edge; d += 1) {
+      edge = (pxl >= d && plane[p - d] !== RAIL_ID) || (pxl + d < SIZE && plane[p + d] !== RAIL_ID) || (py >= d && plane[p - d * SIZE] !== RAIL_ID) || (py + d < SIZE && plane[p + d * SIZE] !== RAIL_ID);
+    }
+    const a = edge ? 230 : tint;
+    if (!a) continue;
+    const k = p * 4;
+    out[k] = RAIL_LINE[0]; out[k + 1] = RAIL_LINE[1]; out[k + 2] = RAIL_LINE[2]; out[k + 3] = a;
+  }
+}
 function paintPlane(out: Uint8Array, plane: Uint8Array, SIZE: number, world: (x: number, y: number) => [number, number]): void {
   if (!mapColors) {
     for (let py = 0; py < SIZE; py += 1) for (let pxl = 0; pxl < SIZE; pxl += 1) {
@@ -660,6 +682,7 @@ export async function groundTile(z: number, x: number, y: number, style: 'real' 
   pixelM = myPixelM;
   mapColors = style === 'map';
   paintPlane(out, plane, SIZE, world);
+  if (mapColors) paintRail(out, plane, SIZE);
   // 구분 색 지도: 차도와 차도 아닌 곳이 맞닿는 자리에 밝은 선을 두른다 → 어디부터 어디까지가 도로인지 보인다.
   // 도로 면 자료는 조각조각 나뉘어 오므로 조각의 테두리를 그리면 도로를 가로지르는 금이 생긴다. 그래서 칠해진 결과에서 경계를 찾는다
   if (roadMask && edgeLines) {
@@ -695,46 +718,6 @@ export async function groundTile(z: number, x: number, y: number, style: 'real' 
         await new Promise<void>((r) => setImmediate(r));
         if (gate) await gate(); // 미리 만들기는 화면이 요청한 장이 나갈 때까지 비켜 선다
         sliceStart = performance.now();
-      }
-    }
-  }
-  // 실측 차선이 없는 도로: 도로 중심선 자료의 차로 수와 폭으로 차로 나눔 선을 긋는다 (구분 색 지도에서만).
-  // 차로 수·폭은 자료 값이고, 선의 자리는 폭을 차로 수로 고르게 나눈 것이다 (측량된 차선 위치가 아니다)
-  if (style === 'map' && myPixelM <= 1.3) {
-    const shift = Math.max(0, z - GROUND_MIN_ZOOM);
-    const hints = z >= GROUND_MIN_ZOOM ? await laneHints15(x >> shift, y >> shift).catch(() => { incomplete = true; return [] as LaneHint[]; }) : [];
-    if (hints.length) {
-      const cellM = 12;
-      const kx = 111_320 * scale, ky = 110_540;
-      const cellOf = (lon: number, lat: number) => `${Math.round((lon * kx) / cellM)}/${Math.round((lat * ky) / cellM)}`;
-      const surveyed = new Set<string>();
-      for (const line of hdMarksIn(b.west - 0.0003, b.south - 0.0003, b.east + 0.0003, b.north + 0.0003).lines) {
-        if (line.kind !== 501 && line.kind !== 503) continue;
-        for (let i = 1; i < line.path.length; i += 1) {
-          const [x0, y0] = line.path[i - 1], [x1, y1] = line.path[i];
-          const steps = Math.max(1, Math.ceil(Math.hypot((x1 - x0) * kx, (y1 - y0) * ky) / 6));
-          for (let t = 0; t <= steps; t += 1) surveyed.add(cellOf(x0 + ((x1 - x0) * t) / steps, y0 + ((y1 - y0) * t) / steps));
-        }
-      }
-      for (const hint of hints) {
-        if (hint.bbox[2] < b.west || hint.bbox[0] > b.east || hint.bbox[3] < b.south || hint.bbox[1] > b.north) continue;
-        const laneM = Math.min(3.5, hint.widthM / hint.lanes);
-        if (laneM < 2.5) continue; // 폭과 차로 수가 맞지 않는 자료
-        let near = 0;
-        for (const [lon, lat] of hint.path) if (surveyed.has(cellOf(lon, lat))) near += 1;
-        if (near / hint.path.length > 0.25) continue; // 실측 차선이 이미 그려진 도로
-        const pts = hint.path.map(([lon, lat]) => px(lon, lat));
-        const wPx = Math.max(0.15 / myPixelM, 0.9);
-        for (let i = 1; i < hint.lanes; i += 1) {
-          const off = (i - hint.lanes / 2) * laneM;
-          const centre = !hint.oneWay && hint.lanes % 2 === 0 && i === hint.lanes / 2;
-          stroke(out, SIZE, null, pts, off / myPixelM, centre ? wPx * 1.3 : wPx, centre ? YELLOW : WHITE, 0.75, centre ? null : [3 / myPixelM, 5 / myPixelM]);
-        }
-        if (performance.now() - sliceStart > 12) {
-          await new Promise<void>((r) => setImmediate(r));
-        if (gate) await gate(); // 미리 만들기는 화면이 요청한 장이 나갈 때까지 비켜 선다
-          sliceStart = performance.now();
-        }
       }
     }
   }

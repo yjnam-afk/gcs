@@ -12,8 +12,6 @@ import { DEM_MAX_ZOOM, demTileStrict, heightAt, heightsAt } from './dem';
 import { aerialTile, type AerialImage } from './aerial';
 import { groundTile } from './ground';
 import { covered, vworldBoxes } from './vworldCoverage';
-import { BAY_M, FLOOR_M, facadePng } from './facade';
-import type { BuildingUse } from '../core/buildings';
 
 /** 바닥 그림: 사내 토지피복·도로·하천 경계에 표준 재질을 칠한 타일 (항공사진 안 씀). 줌 15 미만은 단색 */
 async function groundImage(z: number, x: number, y: number): Promise<AerialImage | null> {
@@ -402,7 +400,7 @@ export async function buildingCellGlb(cx: number, cy: number, baseUrl: string): 
   });
   const ordered = [...free].sort((a, b) => buildingHeightM(b) - buildingHeightM(a));
   // 실제 형상만: 사내 building_3d 외곽선을 실제 높이로 세운다. 외벽 무늬·색은 지어내지 않는다 (단색)
-  const walls = new Map<BuildingUse, { pos: number[]; nrm: number[]; uv: number[]; ix: number[] }>();
+  const wall = { pos: [] as number[], nrm: [] as number[], ix: [] as number[] };
   const roofPos: number[] = [];
   const roofIx: number[] = [];
   let count = 0;
@@ -424,26 +422,16 @@ export async function buildingCellGlb(cx: number, cy: number, baseUrl: string): 
     if (area < 0) poly = [...poly].reverse();
     const tri = triangulate(poly);
     if (!tri.length) continue;
-    let w = walls.get(fp.use);
-    if (!w) walls.set(fp.use, (w = { pos: [], nrm: [], uv: [], ix: [] }));
-    let run = 0;
-    // 층 줄눈이 지면 기준으로 맞도록 v 는 (높이 − 바닥) / 층고
-    const vb = 0;
-    const vt = (top - bottom) / FLOOR_M;
     for (let i = 0; i < poly.length; i += 1) {
       const [x0, y0] = poly[i];
       const [x1, y1] = poly[(i + 1) % poly.length];
       const len = Math.hypot(x1 - x0, y1 - y0) || 1;
       const nx = (y1 - y0) / len;
       const ny = -(x1 - x0) / len;
-      const v = w.pos.length / 3;
-      w.pos.push(x0, y0, bottom, x1, y1, bottom, x1, y1, top, x0, y0, top);
-      for (let k = 0; k < 4; k += 1) w.nrm.push(nx, ny, 0);
-      const u0 = run / BAY_M;
-      const u1 = (run + len) / BAY_M;
-      w.uv.push(u0, vt, u1, vt, u1, vb, u0, vb);
-      w.ix.push(v, v + 1, v + 2, v, v + 2, v + 3);
-      run += len;
+      const v = wall.pos.length / 3;
+      wall.pos.push(x0, y0, bottom, x1, y1, bottom, x1, y1, top, x0, y0, top);
+      for (let k = 0; k < 4; k += 1) wall.nrm.push(nx, ny, 0);
+      wall.ix.push(v, v + 1, v + 2, v, v + 2, v + 3);
     }
     // 지붕: 단색 콘크리트
     const r0 = roofPos.length / 3;
@@ -455,12 +443,7 @@ export async function buildingCellGlb(cx: number, cy: number, baseUrl: string): 
   const up = new Float32Array(roofPos.length);
   for (let i = 2; i < up.length; i += 3) up[i] = 1;
   const prims: Prim[] = [{ positions: toYUp(new Float32Array(roofPos)), normals: toYUp(up), uvs: new Float32Array((roofPos.length / 3) * 2), indices: new Uint32Array(roofIx), image: null }];
-  for (const [use, w] of walls) {
-    prims.push({
-      positions: toYUp(new Float32Array(w.pos)), normals: toYUp(new Float32Array(w.nrm)), uvs: new Float32Array(w.uv), indices: new Uint32Array(w.ix),
-      image: { type: 'image/png', body: facadePng(use) }, repeat: true,
-    });
-  }
+  prims.push({ positions: toYUp(new Float32Array(wall.pos)), normals: toYUp(new Float32Array(wall.nrm)), uvs: new Float32Array((wall.pos.length / 3) * 2), indices: new Uint32Array(wall.ix), image: null });
   const glb = texturedGlb(prims, [0.74, 0.73, 0.7]);
   return { glb, count };
 }
