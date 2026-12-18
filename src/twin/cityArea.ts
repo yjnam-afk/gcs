@@ -45,8 +45,29 @@ const fileOf = (rel: string): string => join(SRC_DIR, rel.replace(/[^A-Za-z0-9.]
 const hashOf = (text: string): string => createHash('sha1').update(text).digest('hex').slice(0, 8);
 const strip = (text: string): string => text.replace(/^\uFEFF/, '');
 
+/**
+ * 브이월드 건물 서버에서 받기. 그 서버가 점검 중이면 답이 아예 오지 않아 요청마다 30초씩 매달렸고,
+ * 브라우저는 한 서버에 6개까지만 동시에 청하므로 매달린 건물 요청이 바닥·지형 요청까지 막았다.
+ * → 8초만 기다리고, 연달아 4번 실패하면 30초 동안은 청하지 않고 바로 실패로 답한다 (30초마다 한 번 다시 살핀다)
+ */
+let cdnFails = 0;
+let cdnDownUntil = 0;
+export async function cdnFetch(url: string): Promise<Response> {
+  if (Date.now() < cdnDownUntil) throw new Error('브이월드 건물 서버가 답하지 않음 (점검 중)');
+  try {
+    const r = await fetch(url, { headers: { Referer: 'https://map.vworld.kr/' }, signal: AbortSignal.timeout(cdnFails ? 8000 : 30_000), redirect: 'manual' });
+    if (r.status >= 300 && r.status < 400) throw new Error('브이월드 건물 서버가 점검 중');
+    cdnFails = 0;
+    return r;
+  } catch (err) {
+    cdnFails += 1;
+    if (cdnFails >= 4) { cdnFails = 3; cdnDownUntil = Date.now() + 30_000; }
+    throw err;
+  }
+}
+
 async function download(rel: string): Promise<string | null> {
-  const r = await fetch(CDN + rel.replace(/\$/g, '%24'), { headers: { Referer: 'https://map.vworld.kr/' }, signal: AbortSignal.timeout(30_000) }).catch(() => null);
+  const r = await cdnFetch(CDN + rel.replace(/\$/g, '%24')).catch(() => null);
   if (!r?.ok) return null;
   const text = strip(await r.text());
   try { JSON.parse(text); } catch { return null; }
@@ -86,7 +107,7 @@ export async function cityTile(rel: string): Promise<Buffer> {
   const file = fileOf(rel);
   const had = await readFile(file).catch(() => null);
   if (had?.length) return had;
-  const r = await fetch(CDN + rel.replace(/\$/g, '%24'), { headers: { Referer: 'https://map.vworld.kr/' }, signal: AbortSignal.timeout(30_000) });
+  const r = await cdnFetch(CDN + rel.replace(/\$/g, '%24'));
   const body = Buffer.from(await r.arrayBuffer());
   if (!r.ok || !body.length) throw new Error(`건물 조각 응답 ${r.status}`);
   saveLater(file, body);

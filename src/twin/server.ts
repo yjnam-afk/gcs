@@ -32,7 +32,7 @@ import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
 import { obstaclesNear } from './obstacles';
 import { weatherAt } from './weather';
-import { areaSub, areaTileset, bakeArea } from './cityArea';
+import { areaSub, areaTileset, bakeArea, cdnFetch } from './cityArea';
 import { forestHeights, forestLabels, forestTile } from './forest';
 import { appendFile, readFile, stat } from 'node:fs/promises';
 import { constants, setPriority } from 'node:os';
@@ -359,7 +359,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
           res.writeHead(200, head).end(cached);
           return;
         }
-        const r = await fetch(`https://cdn.vworld.kr/TDServer/services/map4/${rest}`, { headers: { Referer: 'https://map.vworld.kr/' }, signal: AbortSignal.timeout(30_000) });
+        const r = await cdnFetch(`https://cdn.vworld.kr/TDServer/services/map4/${rest}`);
         let body = new Uint8Array(await r.arrayBuffer());
         if (body[0] === 0xef && body[1] === 0xbb && body[2] === 0xbf) body = body.subarray(3);
         const out = Buffer.from(body.buffer, body.byteOffset, body.byteLength);

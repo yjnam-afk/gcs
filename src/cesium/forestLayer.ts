@@ -7,6 +7,7 @@
 import {
   Cartesian2,
   Cartesian3,
+  Cartographic,
   Color,
   DistanceDisplayCondition,
   HeightReference,
@@ -22,6 +23,7 @@ import {
 } from 'cesium';
 
 import { channel } from './channel';
+import { sampleTerrainHeights } from './setup';
 
 interface StandLabel { at: [number, number]; h: number; kind: 'c' | 'd' | 'm' | 'b' | 'n'; sp: string; dn: string; areaM2: number }
 const KIND: Record<StandLabel['kind'], string> = { c: '침엽', d: '활엽', m: '혼효', b: '대나무', n: '숲' };
@@ -72,19 +74,25 @@ export function attachForest(viewer: Viewer): { setVisible: (on: boolean) => voi
     busy = true;
     fetch(`/twin/forest-stands?lon=${lon.toFixed(5)}&lat=${lat.toFixed(5)}&r=1800`)
       .then((r) => (r.ok ? (r.json() as Promise<{ stands: StandLabel[] }>) : Promise.reject(new Error(`응답 ${r.status}`))))
-      .then(({ stands }) => {
+      .then(async ({ stands }) => {
         if (viewer.isDestroyed()) return;
         at = { lon, lat };
-        labels.removeAll();
         // 넓은 숲부터 놓고, 가까이 겹치는 것은 뺀다 (높이가 다르면 더 촘촘히 둔다)
         const placed: StandLabel[] = [];
         for (const s of stands) {
           if (placed.length >= 40) break;
           if (placed.some((p) => metres({ lon: p.at[0], lat: p.at[1] }, s.at[0], s.at[1]) < (p.h === s.h ? 500 : 220))) continue;
           placed.push(s);
+        }
+        // 땅 높이는 한 번만 재어 그 높이에 둔다. '땅에 붙이기'로 두면 바닥 조각이 올 때마다 글자 하나하나의 높이를 다시 재서, 지도를 끄는 동안 장면이 느려졌다
+        const ground = await sampleTerrainHeights(viewer.terrainProvider, placed.map((s) => Cartographic.fromDegrees(s.at[0], s.at[1]))).catch(() => null);
+        if (viewer.isDestroyed()) return;
+        labels.removeAll();
+        for (const [i, s] of placed.entries()) {
+          const h = ground?.[i] ?? null;
           labels.add({
-            position: Cartesian3.fromDegrees(s.at[0], s.at[1], 0),
-            heightReference: HeightReference.CLAMP_TO_GROUND,
+            position: Cartesian3.fromDegrees(s.at[0], s.at[1], h ?? 0),
+            heightReference: h === null ? HeightReference.CLAMP_TO_GROUND : HeightReference.NONE,
             text: `${KIND[s.kind]} ${Math.round(s.h)} m`,
             font: `700 26px ${FONT}`,
             scale: 0.5,

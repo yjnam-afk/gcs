@@ -12,6 +12,43 @@ const CACHE_LIMIT = 320;
 /** 바닥 조각을 이 단계보다 잘게 나누지 않는다 */
 const FINEST_LEVEL = 18;
 
+/** 높이 그림을 화면 밖에서 푸는 작업자 (못 만들면 화면 쪽에서 푼다) */
+const WORKER_SRC = `self.onmessage = async (e) => {
+  const { id, blob } = e.data;
+  try {
+    const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const size = bitmap.width;
+    const g = new OffscreenCanvas(size, bitmap.height).getContext('2d', { willReadFrequently: true });
+    g.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    const rgba = g.getImageData(0, 0, size, size).data;
+    const heights = new Float32Array(size * size);
+    for (let i = 0; i < heights.length; i += 1) heights[i] = rgba[i * 4] * 256 + rgba[i * 4 + 1] + rgba[i * 4 + 2] / 256 - 32768;
+    self.postMessage({ id, size, heights }, [heights.buffer]);
+  } catch (err) { self.postMessage({ id, error: String(err) }); }
+};`;
+let worker: Worker | null | undefined;
+let nextId = 1;
+const asked = new Map<number, { done: (t: DemTile) => void; fail: (e: Error) => void }>();
+function decodeOff(blob: Blob): Promise<DemTile> {
+  if (worker === undefined) {
+    try {
+      worker = new Worker(URL.createObjectURL(new Blob([WORKER_SRC], { type: 'text/javascript' })));
+      worker.onmessage = (e: MessageEvent<{ id: number; size?: number; heights?: Float32Array; error?: string }>) => {
+        const w = asked.get(e.data.id);
+        asked.delete(e.data.id);
+        if (!w) return;
+        if (e.data.heights && e.data.size) w.done({ size: e.data.size, heights: e.data.heights });
+        else w.fail(new Error(e.data.error ?? 'DEM 타일을 풀 수 없습니다'));
+      };
+      worker.onerror = () => { worker = null; for (const w of asked.values()) w.fail(new Error('작업자 오류')); asked.clear(); };
+    } catch { worker = null; }
+  }
+  const w = worker;
+  if (!w) return Promise.reject(new Error('작업자 없음'));
+  return new Promise((done, fail) => { const id = nextId++; asked.set(id, { done, fail }); w.postMessage({ id, blob }); });
+}
+
 /**
  * 사내 타일 서버의 DEM (Terrarium PNG, {z}/{x}/{y}) 을 읽는다.
  * 3D 지형 표시와 지면 높이 조회가 같은 타일을 함께 쓴다.
@@ -72,8 +109,16 @@ export class DemSource {
   private localOff = false;
 
   private async decode(res: Response): Promise<DemTile> {
+    // 그림을 풀어 높이로 바꾸는 일은 화면 밖에서 한다: 화면 쪽에서 하면 지도를 끄는 동안 장면마다 몇 ms 씩 밀렸다
+    const blob = await res.blob();
+    const off = await decodeOff(blob).catch(() => null);
+    if (off) return off;
+    return this.decodeHere(blob);
+  }
+
+  private async decodeHere(blob: Blob): Promise<DemTile> {
     // 색 보정·알파 곱이 들어가면 높이 값이 틀어진다
-    const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
+    const bitmap = await createImageBitmap(blob, { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const size = bitmap.width;
     const canvas = new OffscreenCanvas(size, bitmap.height);
     const g = canvas.getContext('2d', { willReadFrequently: true });

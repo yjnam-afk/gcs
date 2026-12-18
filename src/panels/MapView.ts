@@ -27,7 +27,7 @@ import { droneModelUri } from '../cesium/droneModel';
 import { profileFor } from '../core/profiles';
 import { contactName, identify, IDENTITY_LABEL, type Identity } from '../core/traffic';
 import { poseOrientation, posePosition } from '../cesium/pose';
-import { createViewer, placeKnown } from '../cesium/setup';
+import { createViewer, placeKnown, sampleTerrainHeights } from '../cesium/setup';
 import { missionPath } from '../mission/plan';
 import { watchMap } from '../cesium/recover';
 import { createTrails, type Trail } from '../cesium/trails';
@@ -127,13 +127,19 @@ export function createMapView(ctx: PanelContext): Panel {
     const MIN_ABOVE_M = 4;
     const MAX_PITCH = CesiumMath.toRadians(-6);
     const scratchUp = new Cartesian3();
+    let groundWas = Number.POSITIVE_INFINITY;
+    let groundAtMs = 0;
     viewer.scene.preRender.addEventListener(() => {
       const camera = viewer.camera;
       // 자유 시점: 지평선 위(하늘)로는 고개를 들지 못한다. 넘어가면 지도가 화면 아래로 사라진다
       if (Matrix4.equals(camera.transform, Matrix4.IDENTITY) && camera.pitch > MAX_PITCH) camera.setView({ orientation: { heading: camera.heading, pitch: MAX_PITCH, roll: 0 } });
       const carto = camera.positionCartographic;
+      // 땅 높이 재기는 비싸다(장면마다 재면 끄는 동안 장면의 5~10%가 여기에 든다): 땅에서 150 m 넘게 떠 있으면 0.25초에 한 번만 잰다
+      const tNow = performance.now();
+      if (carto.height > groundWas + 150 && tNow - groundAtMs < 250) return;
       const ground = viewer.scene.globe.getHeight(carto);
       if (ground === undefined) return;
+      groundWas = ground; groundAtMs = tNow;
       const lack = ground + MIN_ABOVE_M - carto.height;
       if (lack <= 0) return;
       if (Matrix4.equals(camera.transform, Matrix4.IDENTITY)) {
@@ -998,7 +1004,10 @@ export function createMapView(ctx: PanelContext): Panel {
     if (key === obstacleKey) return;
     obstacleKey = key;
     if (!home) return;
-    void obstaclesAround(home).then((o) => {
+    void obstaclesAround(home).then(async (o) => {
+      if (key !== obstacleKey || viewer.isDestroyed()) return;
+      // 땅 높이는 한 번만 재어 둔다 ('땅에 붙이기'는 바닥 조각이 올 때마다 점·글자마다 높이를 다시 잰다)
+      const ground = await sampleTerrainHeights(viewer.terrainProvider, o.points.map((p) => Cartographic.fromDegrees(p.x, p.y))).catch(() => null);
       if (key !== obstacleKey || viewer.isDestroyed()) return;
       for (const e of obstacleEntities) viewer.entities.remove(e);
       obstacleEntities = [];
@@ -1007,13 +1016,15 @@ export function createMapView(ctx: PanelContext): Panel {
           polyline: { positions: Cartesian3.fromDegreesArray(l.p), clampToGround: true, width: 3, material: new PolylineDashMaterialProperty({ color: HAZARD, dashLength: 12 }) },
         }));
       }
-      for (const p of o.points) {
+      for (const [i, p] of o.points.entries()) {
+        const gh = ground?.[i] ?? null;
+        const ref = gh === null ? HeightReference.CLAMP_TO_GROUND : HeightReference.NONE;
         obstacleEntities.push(viewer.entities.add({
-          position: Cartesian3.fromDegrees(p.x, p.y),
-          point: { pixelSize: 8, color: HAZARD, outlineColor: Color.BLACK, outlineWidth: 1, heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY, scaleByDistance: new NearFarScalar(500, 1, 6000, 0.4) },
+          position: Cartesian3.fromDegrees(p.x, p.y, gh ?? 0),
+          point: { pixelSize: 8, color: HAZARD, outlineColor: Color.BLACK, outlineWidth: 1, heightReference: ref, disableDepthTestDistance: Number.POSITIVE_INFINITY, scaleByDistance: new NearFarScalar(500, 1, 6000, 0.4) },
           label: {
             text: pointName(p), font: '11px "Segoe UI", "Malgun Gothic", sans-serif', fillColor: HAZARD, outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE,
-            pixelOffset: new Cartesian2(0, -12), heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            pixelOffset: new Cartesian2(0, -12), heightReference: ref, disableDepthTestDistance: Number.POSITIVE_INFINITY,
             translucencyByDistance: new NearFarScalar(900, 1, 1400, 0),
           },
         }));
