@@ -150,6 +150,31 @@ describe('링크 ↔ 시뮬레이션 기체 (실제 UDP·MAVLink)', () => {
     expect(r.ok).toBe(false);
   }, 15000);
 
+  it('수송: 목적지에서 내려가 짐을 놓고 다시 올라와 복귀한다', async () => {
+    const dest = offsetM(HOME, 25, 0);
+    const delivery: Mission = {
+      name: 'delivery', createdAtMs: Date.now(),
+      items: [
+        { kind: 'TAKEOFF', ...HOME, altRelM: 12 },
+        { kind: 'WAYPOINT', ...dest, altRelM: 12 },
+        { kind: 'WAYPOINT', ...dest, altRelM: 12, raw: { command: 94, frame: 3, params: [10, 0, 0, 0], x: 0, y: 0, z: 12 } },
+        { kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 },
+      ],
+    };
+    expect(await link.uploadMission(1, delivery)).toEqual({ ok: true });
+    // 기체에서 되읽은 임무에도 내려놓기 항목이 그대로 있다
+    expect(events.some((e) => e.type === 'mission' && e.mission.items.length === 4 && e.mission.items[2].raw?.command === 94 && Math.abs(e.mission.items[2].latDeg - dest.latDeg) < 1e-6)).toBe(true);
+    expect(await link.command(1, { type: 'START_MISSION' })).toEqual({ ok: true });
+    let lowest = 99;
+    expect(await until(() => {
+      if (last!.missionSeq >= 2) lowest = Math.min(lowest, last!.altRelM);
+      return events.some((e) => e.type === 'statustext' && e.status.text === 'Payload released');
+    }, 40000)).toBe(true);
+    expect(lowest).toBeLessThan(6.5); // 12 m 에서 5 m 까지 내려가서 놓는다
+    expect(await until(() => last!.mode === 'RTL', 15000)).toBe(true);
+    expect(last!.altRelM).toBeGreaterThan(10); // 다시 올라온 뒤에 돌아온다
+  }, 60000);
+
   it('비상정지: 공중에서도 시동이 꺼진다', async () => {
     expect(last!.armed).toBe(true);
     expect(await link.command(1, { type: 'EMERGENCY_STOP' })).toEqual({ ok: true });

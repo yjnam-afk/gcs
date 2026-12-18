@@ -6,7 +6,7 @@
  */
 import { voltText } from '../core/battery';
 import { vehicleName, type FleetDraftItem, type VehicleEntry, groupMembers } from '../core/store';
-import { buildGridSearch, buildOrbit, buildPerimeter, buildRoadRecon, buildWaypointRoute, buildSpiral, isLoopKind, RECON_LABEL, type ReconKind, type RouteLimits } from '../mission/recon';
+import { buildGridSearch, buildOrbit, buildPerimeter, buildRoadRecon, buildDelivery, buildWaypointRoute, buildSpiral, isLoopKind, RECON_LABEL, type ReconKind, type RouteLimits } from '../mission/recon';
 import { saveTargets } from '../core/store';
 import { buildSwarmMission, planSwarmGrid, planSwarmOrbit, planSwarmPerimeter, planSwarmSpiral, SWARM_ALT_STEP_M, SWARM_LAYERS, withLaps, type SwarmMember } from '../mission/swarm';
 import { distanceM } from '../core/geo';
@@ -512,6 +512,24 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         return buildRoadRecon(home, { name: road.name, points }, { heightM: hgt, roundTrip: true }, cruise, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home));
       })
       .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`도로 정찰 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
+  });
+
+  // 수송: 목적지만 고르면 안전한 길 → 내려놓기 → 복귀
+  on<{ point: GeoPoint }>(ctx.bus, 'delivery-picked', ({ point }) => {
+    if (!open) toggle();
+    const list = targets();
+    if (list.length !== 1) return fail('수송은 한 대씩 만듭니다. 위에서 기체를 한 대만 고르세요.');
+    const entry = list[0];
+    const home = entry.info.home;
+    if (!home) return fail('이륙 지점을 아직 못 받음 · GPS 고정 후 다시');
+    const bad = heightProblem(1);
+    if (bad) return fail(bad);
+    working = true;
+    workingSince = Date.now();
+    message = '수송: 안전한 길을 찾는 중';
+    render();
+    void buildDelivery(home, point, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home))
+      .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`수송 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
   });
 
   build.addEventListener('click', () => {

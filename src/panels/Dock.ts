@@ -428,7 +428,8 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
       if (entry.link !== 'lost') askName(entry.info.sysId, here);
       const mine = named?.id === entry.info.sysId ? named : null;
       // 시·도는 빼고 시군구부터 (전체 이름은 올려 두면 보인다)
-      setText(whereName, mine ? (mine.full.split(' ').slice(1).join(' ') || mine.name) : '');
+      // 지도가 아니라 고른 기체가 있는 곳이라, 기체 이름을 앞에 붙인다
+      setText(whereName, mine ? `${vehicleName(entry.info.sysId)} · ${mine.full.split(' ').slice(1).join(' ') || mine.name}` : '');
       setText(whereAt, whereText(here, whereAs));
       where.title = `${mine?.full ? `${mine.full} · ` : ''}고른 기체의 현재 위치 · 누르면 좌표 복사`;
     }

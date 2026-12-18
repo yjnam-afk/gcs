@@ -104,6 +104,7 @@ export class SimVehicle {
   private holdAlt = 0;
   /** 경유점에 머무는 중: 그 항목과 끝나는 때 */
   private waiting: { seq: number; until: number } | null = null;
+  private placing: { seq: number; phase: 'go' | 'down' | 'drop' | 'up'; until: number } | null = null;
   /** 관심 지점·짐벌·촬영 수: 명령을 받았는지만 기억한다 (화면에 그리지는 않는다) */
   private roi: { latDeg: number; lonDeg: number } | null = null;
   private gimbal = { pitch: 0, yaw: 0 };
@@ -592,7 +593,7 @@ export class SimVehicle {
     const seq = n(f, 'seq');
     if (seq !== this.rxMission.length) return; // 중복·순서 어긋난 항목은 무시하고 재요청 타이머에 맡긴다
     const command = n(f, 'command');
-    const supported: number[] = [MAV.CMD.NAV_WAYPOINT, MAV.CMD.NAV_TAKEOFF, MAV.CMD.NAV_RETURN_TO_LAUNCH, MAV.CMD.NAV_LAND, MAV.CMD.DO_JUMP];
+    const supported: number[] = [MAV.CMD.NAV_WAYPOINT, MAV.CMD.NAV_PAYLOAD_PLACE, MAV.CMD.NAV_TAKEOFF, MAV.CMD.NAV_RETURN_TO_LAUNCH, MAV.CMD.NAV_LAND, MAV.CMD.DO_JUMP];
     let error = -1;
     if (!supported.includes(command)) error = 3;
     else if (seq > 0 && command !== MAV.CMD.DO_JUMP && (n(f, 'z') > 1000 || n(f, 'z') < 0)) error = 12; // 고도 범위 밖
@@ -791,6 +792,35 @@ export class SimVehicle {
           continue;
         }
         return cmd;
+      }
+      if (command === MAV.CMD.NAV_PAYLOAD_PLACE) {
+        // 짐 내려놓기: 그 자리로 가서 내려가 놓고 다시 올라온다 (param1 = 내려갈 수 있는 최대 거리)
+        const local = toLocalM(this.home, { latDeg: n(item, 'x') / 1e7, lonDeg: n(item, 'y') / 1e7 });
+        const top = n(item, 'z');
+        const low = Math.max(1, top - Math.max(0, n(item, 'param1') - 3));
+        if (this.placing?.seq !== this.missionIndex) this.placing = { seq: this.missionIndex, phase: 'go', until: 0 };
+        const pl = this.placing;
+        if (pl.phase === 'go') {
+          const cmd = this.flyTo(local.northM, local.eastM, top, this.p.cruiseMs, true);
+          if (cmd.dist >= 1.5) return cmd;
+          pl.phase = 'down';
+        }
+        if (pl.phase === 'down') {
+          const cmd = this.flyTo(local.northM, local.eastM, low, 2, true);
+          if (this.alt > low + 0.5) return { vn: cmd.vn, ve: cmd.ve, vz: clamp((low - this.alt) * 0.9, -1.5, -0.3) };
+          pl.phase = 'drop';
+          pl.until = Date.now() + 3000;
+          this.text(6, 'Payload released');
+        }
+        if (pl.phase === 'drop') {
+          if (Date.now() < pl.until) return { vn: 0, ve: 0, vz: 0 };
+          pl.phase = 'up';
+        }
+        if (this.alt < top - 0.5) return { vn: 0, ve: 0, vz: clamp((top - this.alt) * 0.9, 0.3, 3) };
+        this.placing = null;
+        this.send('MISSION_ITEM_REACHED', { seq: this.missionIndex });
+        this.advance();
+        continue;
       }
       if (command === MAV.CMD.DO_JUMP) {
         const repeat = n(item, 'param2');

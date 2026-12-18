@@ -351,6 +351,50 @@ export async function buildWaypointRoute(
   };
 }
 
+/** 짐 내려놓기 (MAV_CMD_NAV_PAYLOAD_PLACE): 그 자리에서 내려가 짐을 놓고 다시 올라온다 */
+export const PAYLOAD_PLACE = 94;
+
+/**
+ * 수송: 목적지만 받는다. 높은 건물·금지 구역을 돌아가는 길을 내고, 목적지에서 짐을 내려놓고, 같은 길로 돌아온다.
+ */
+export async function buildDelivery(
+  home: HomePosition,
+  dest: GeoPoint,
+  options: { heightM: number },
+  cruiseMs: number,
+  sampleTerrain: TerrainSampler,
+  limits?: RouteLimits,
+): Promise<Mission> {
+  if (distanceM(home, dest) < 30) throw new Error('목적지가 이륙 지점과 너무 가깝습니다');
+  if (limits?.closed?.(dest)) throw new Error('목적지가 비행 금지 구역 안이거나 지오펜스 밖입니다');
+  const out = resamplePath([home, dest], 60).slice(1);
+  const back = out.slice(0, -1).reverse();
+  const items = await withTerrainAlt(home, [...out, ...back], options.heightM, sampleTerrain, 0, overshootForM(cruiseMs), { returns: true, limits });
+  let at = -1;
+  let best = 8;
+  items.forEach((it, i) => {
+    if (it.kind !== 'WAYPOINT') return;
+    const d = distanceM(it, dest);
+    if (d < best) { best = d; at = i; }
+  });
+  if (at < 0) throw new Error('목적지 위로 갈 수 없습니다 (비행 높이보다 높은 건물 위)');
+  const [ground] = await sampleTerrain([dest]);
+  const top = items[at].altRelM;
+  // 내려갈 수 있는 최대 거리: 목적지 지면(건물이면 옥상)까지 + 여유 3 m. 지면을 모르면 제한 없이 닿을 때까지
+  const down = ground === null || ground === undefined ? 0 : Math.max(3, Math.round(home.altMslM + top - ground + 3));
+  items.splice(at + 1, 0, {
+    kind: 'WAYPOINT', latDeg: dest.latDeg, lonDeg: dest.lonDeg, altRelM: top,
+    raw: { command: PAYLOAD_PLACE, frame: 3, params: [down, 0, 0, 0], x: Math.round(dest.latDeg * 1e7), y: Math.round(dest.lonDeg * 1e7), z: top },
+  });
+  items.push({ kind: 'RTL', latDeg: 0, lonDeg: 0, altRelM: 0 });
+  const oneWayM = routeLengthM(home, items.slice(1, at + 1));
+  return {
+    createdAtMs: Date.now(),
+    name: `수송 · 편도 ${Math.round(oneWayM)} m (높이 ${options.heightM} m, ${summary(oneWayM * 2, cruiseMs)})`,
+    items,
+  };
+}
+
 /**
  * 도로 정찰: 실제 도로 선형(points)을 따라 난다. 이륙 지점에서 가까운 끝부터 들어간다.
  * 왕복이면 끝까지 갔다가 같은 길로 돌아온 뒤 복귀한다.

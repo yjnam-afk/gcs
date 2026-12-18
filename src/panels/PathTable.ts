@@ -81,6 +81,7 @@ export function createPathTable(ctx: PanelContext): { el: HTMLDetailsElement; re
       const flown = it.kind === 'WAYPOINT' || it.kind === 'TAKEOFF';
       row.append(flown ? number(Math.round(it.altRelM), 'm', '높이', 5, 500, (m, v) => setItemAlt(m, i, v)) : h('span', 'path-name', name));
       if (it.kind === 'WAYPOINT' && (it.raw?.command ?? 16) === 16) row.append(number(holdOf(it), '초', '머무는 시간', 0, 600, (m, v) => setItemHold(m, i, v)));
+      else if (it.kind === 'WAYPOINT' && it.raw?.command === 94) row.append(h('span', 'path-name', '짐 내려놓기'));
       else if (flown) row.append(h('span', 'path-name', name));
       if (canRemove(mission, i)) {
         const del = h('button', 'path-del');

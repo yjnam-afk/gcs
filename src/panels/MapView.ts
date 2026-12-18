@@ -1193,6 +1193,7 @@ export function createMapView(ctx: PanelContext): Panel {
     item('여기를 정찰 · 경계 순찰', hasHome ? '이 지점을 중심으로 구역 둘레를 도는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'perimeter', point }));
     item('여기를 정찰 · 확대 수색', hasHome ? '이 지점부터 바깥으로 넓혀 가며 찾는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-picked', { kind: 'spiral', point }));
     item('여기를 정찰 · 도로 따라', hasHome ? '가장 가까운 실제 도로를 따라갔다 돌아오는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'recon-road-picked', { point }));
+    item('여기로 수송', hasHome ? '안전한 길로 가서 짐을 내려놓고 돌아오는 경로' : '이륙 지점을 아직 모름', hasHome, () => emit(ctx.bus, 'delivery-picked', { point }));
     item('표적으로 표시', '표적 목록에 남기고 지도에 찍는다', true, () => ctx.store.update((st) => {
       const id = st.targets.reduce((m, t) => Math.max(m, t.id), 0) + 1;
       st.targets = [...st.targets, { id, latDeg: point.latDeg, lonDeg: point.lonDeg, atMs: Date.now(), note: '' }];

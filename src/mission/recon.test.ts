@@ -3,7 +3,7 @@ import { distanceM, toLocalM } from '../core/geo';
 import type { HomePosition } from '../core/types';
 import { checkMission } from './plan';
 import { buildSwarmMission } from './swarm';
-import { buildGridSearch, buildOrbit, buildPerimeter, buildSpiral, buildWaypointRoute, gridSearchPoints, orbitPoints, RECON_CLEARANCE_M, swathSpacingM } from './recon';
+import { buildDelivery, PAYLOAD_PLACE, buildGridSearch, buildOrbit, buildPerimeter, buildSpiral, buildWaypointRoute, gridSearchPoints, orbitPoints, RECON_CLEARANCE_M, swathSpacingM } from './recon';
 
 const home: HomePosition = { latDeg: 37.6185, lonDeg: 127.156, altMslM: 40 };
 const center = { latDeg: 37.622, lonDeg: 127.158 };
@@ -118,5 +118,30 @@ describe('도로 정찰', () => {
     expect(way.some((it) => dist(it, a) < 1)).toBe(true);
     expect(mission.items[mission.items.length - 1].kind).toBe('RTL');
     expect(mission.name).toContain('시험로');
+  });
+});
+
+describe('수송 임무', () => {
+  const dest = { latDeg: 37.626, lonDeg: 127.162 };
+  it('목적지만 주면 가서 내려놓고 같은 길로 돌아온다', async () => {
+    const m = await buildDelivery(home, dest, { heightM: 60 }, 10, flat);
+    const at = m.items.findIndex((it) => it.raw?.command === PAYLOAD_PLACE);
+    expect(at).toBeGreaterThan(1);
+    expect(distanceM(m.items[at], dest)).toBeLessThan(1);
+    expect(m.items[at].raw?.params[0]).toBe(63); // 60 m 위에서 지면까지 + 여유 3 m
+    expect(m.items[0].kind).toBe('TAKEOFF');
+    expect(m.items.at(-1)?.kind).toBe('RTL');
+    expect(m.items.length - 1 - at).toBeGreaterThan(5); // 돌아오는 길도 있다
+    expect((await checkMission(m, home, flat, true, undefined, undefined, 30)).problems).toEqual([]);
+  });
+
+  it('길 위의 높은 건물과 금지 구역은 돌아간다', async () => {
+    const mid = { latDeg: (home.latDeg + dest.latDeg) / 2, lonDeg: (home.lonDeg + dest.lonDeg) / 2 };
+    const tower = async (points: Array<{ latDeg: number; lonDeg: number }>) => points.map((p) => (distanceM(p, mid) < 40 ? 400 : 40));
+    const limits = { capM: 120 };
+    const m = await buildDelivery(home, dest, { heightM: 60 }, 10, tower, limits);
+    for (const it of m.items) if (it.kind === 'WAYPOINT') expect(distanceM(it, mid)).toBeGreaterThan(40);
+    expect(m.items.some((it) => it.raw?.command === PAYLOAD_PLACE)).toBe(true);
+    await expect(buildDelivery(home, dest, { heightM: 60 }, 10, flat, { capM: 120, closed: (p) => distanceM(p, dest) < 50 })).rejects.toThrow('금지');
   });
 });

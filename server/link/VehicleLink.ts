@@ -147,7 +147,7 @@ const NUMERIC: Partial<Record<VehicleCommand['type'], string[]>> = {
 };
 
 /** 자리(좌표)가 있는 이동 항목: 경유점, 대기(계속·횟수·시간), 곡선 경유점 */
-const PLACED = new Set([16, 17, 18, 19, 82]);
+const PLACED = new Set([16, 17, 18, 19, 82, 94]);
 
 const GPS_FIX: GpsFix[] = ['NO_GPS', 'NO_FIX', '2D', '3D', 'DGPS', 'RTK_FLOAT', 'RTK_FIXED'];
 const RAD = 180 / Math.PI;
