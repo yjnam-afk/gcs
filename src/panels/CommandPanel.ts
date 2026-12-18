@@ -14,7 +14,9 @@ import { checkPath, nationalBlocking, NATIONAL_LABEL, nationalUnknown, sampleLeg
 import { isFlying } from '../core/flight';
 import { distanceM } from '../core/geo';
 import type { CommandKey } from './commandButtons';
-import { emit, formatDistance, h, isTyping, on, setText, type Panel, type PanelContext } from './Panel';
+import { emit, escapeHtml, formatDistance, h, isTyping, on, setText, type Panel, type PanelContext } from './Panel';
+import { svg } from './icons';
+import { voltText } from '../core/battery';
 import { createMissionPanel } from './MissionPanel';
 
 /** 전체 이륙 때 기체마다 벌리는 높이 (같은 높이로 날면 경로가 겹칠 때 부딪힌다) */
@@ -129,22 +131,83 @@ export function createCommandPanel(ctx: PanelContext): Panel {
   function ask(next: Pending, input?: NumberInput): void {
     pending = next;
     confirm.textContent = '';
-    confirm.append(h('div', 'confirm-title', next.title));
-    if (next.note) confirm.append(h('div', 'confirm-note', next.note));
+    // 머리: 무엇을(그림 + 이름) 누구에게. 글만 늘어놓지 않는다
+    const [who, ...rest] = next.title.split(' · ');
+    const what = rest.join(' · ') || who;
+    const look = /이륙/.test(what) ? ['takeoff', 'go'] : /착륙/.test(what) ? ['land', 'warn'] : /임무/.test(what) ? ['start', 'go']
+      : /시동 끄기/.test(what) ? ['disarm', 'danger'] : /복귀/.test(what) ? ['rtl', 'warn'] : ['goto', 'go'];
+    const head = h('div', 'confirm-head');
+    const badge = h('span', `confirm-icon ${look[1]}`);
+    badge.innerHTML = svg(look[0], 22);
+    const names = h('div', 'confirm-names');
+    names.append(h('div', 'confirm-title', what));
+    if (rest.length) names.append(h('div', 'confirm-who', who));
+    head.append(badge, names);
+    confirm.append(head);
+    // 지금 상태: 보낼 기체들의 가장 낮은 전압 · 가장 적은 위성 수
+    const list = targets().filter((v) => v.frame);
+    if (list.length) {
+      const facts = h('div', 'confirm-facts');
+      const fact = (icon: string, label: string, value: string, bad = false): void => {
+        const box = h('div', `confirm-fact${bad ? ' bad' : ''}`);
+        box.innerHTML = svg(icon, 16);
+        const text = h('div', 'confirm-fact-text');
+        text.append(h('b', '', value), h('span', '', label));
+        box.append(text);
+        facts.append(box);
+      };
+      const volts = Math.min(...list.map((v) => v.frame!.batteryV));
+      const sats = Math.min(...list.map((v) => v.frame!.gpsSats));
+      fact('all', '대상', `${list.length}대`);
+      fact('batt', list.length > 1 ? '가장 낮은 전압' : '전압', voltText(volts));
+      fact('gps', list.length > 1 ? '가장 적은 위성' : 'GPS 위성', `${sats}개`, sats < 6);
+      confirm.append(facts);
+    }
+    if (next.note) {
+      const note = h('div', 'confirm-note');
+      note.innerHTML = '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4l9 16H3z"/><path d="M12 10v4M12 17v.5"/></svg>';
+      note.append(h('span', '', next.note));
+      confirm.append(note);
+    }
     let field: HTMLInputElement | null = null;
     if (input) {
-      const label = h('label', 'confirm-input', input.label);
+      const box = h('div', 'confirm-input');
+      box.append(h('span', 'confirm-input-label', input.label.replace(/\s*\(m\)$/, '')));
+      const stepper = h('div', 'confirm-stepper');
+      const down = h('button', 'confirm-step', '−');
+      const up = h('button', 'confirm-step', '+');
       field = h('input');
       field.type = 'number';
       field.min = String(input.min);
       field.max = String(input.max);
       field.value = String(input.value);
-      label.append(field);
-      confirm.append(label);
+      const f = field;
+      const set = (v: number): void => { f.value = String(Math.min(input.max, Math.max(input.min, Math.round(v)))); paintPresets(); };
+      down.type = 'button'; up.type = 'button';
+      down.addEventListener('click', () => set(Number(f.value) - 5));
+      up.addEventListener('click', () => set(Number(f.value) + 5));
+      const wrap = h('label', 'confirm-number');
+      wrap.append(field, h('span', '', 'm'));
+      stepper.append(down, wrap, up);
+      const presets = h('div', 'confirm-presets');
+      const chips = [10, 30, 50, 80, 100].filter((v) => v >= input.min && v <= input.max).map((v) => {
+        const c = h('button', 'confirm-preset', `${v} m`);
+        c.type = 'button';
+        c.addEventListener('click', () => set(v));
+        presets.append(c);
+        return { c, v };
+      });
+      function paintPresets(): void { for (const { c, v } of chips) c.classList.toggle('on', Number(f.value) === v); }
+      field.addEventListener('input', paintPresets);
+      paintPresets();
+      box.append(stepper);
+      confirm.append(box, presets);
     }
     const row = h('div', 'confirm-buttons');
-    const yes = h('button', 'command confirm-yes', '실행 ↵');
-    const no = h('button', 'command', '취소 Esc');
+    const yes = h('button', `command confirm-yes ${look[1]}`);
+    yes.innerHTML = `${svg(look[0], 18)}<span>${escapeHtml(what.replace(/^지금 위치에 /, ''))}</span><kbd>Enter</kbd>`;
+    const no = h('button', 'command confirm-no');
+    no.innerHTML = '<span>취소</span><kbd>Esc</kbd>';
     yes.title = 'Enter 로 실행';
     no.title = 'Esc 로 취소';
     row.append(yes, no);

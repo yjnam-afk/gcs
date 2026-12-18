@@ -74,9 +74,10 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
   const checkList = h('div', 'safety-checks');
   const status = h('div', 'safety-status');
   const reload = h('button', 'tool-button', '기체 설정 다시 읽기');
-  const pushFence = h('button', 'tool-button', '공역 창의 지오펜스를 기체에 올리기');
+  const pushFence = h('button', 'tool-button', '지오펜스를 기체에 올리기');
+  pushFence.title = '공역 창에서 정한 지오펜스(반경 · 높이)를 기체에 올린다';
   const table = h('div', 'safety-params');
-  const actions = h('div', 'airspace-row');
+  const actions = h('div', 'airspace-row safety-actions');
   actions.append(reload, pushFence);
   const section = (title: string, ...children: HTMLElement[]): HTMLElement => {
     const s = h('section', 'airspace-section');
@@ -227,7 +228,7 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
     }
     const profile = profileOf(entry);
     setHtml(profileBox, `<div class="safety-profile-name">${escapeHtml(vehicleName(id))} · ${escapeHtml(profile.label)} <span>${escapeHtml(entry.info.autopilot)}</span></div>
-      <div class="safety-profile-grid"><span>순항 ${profile.cruiseMs} m/s</span><span>복귀 ${profile.returnSpeedMs} m/s</span><span>체공 약 ${profile.enduranceMin}분</span><span>일시 정지 = ${escapeHtml(profile.holdText)}</span></div>
+      <div class="safety-profile-grid"><span><b>${profile.cruiseMs} m/s</b>순항</span><span><b>${profile.returnSpeedMs} m/s</b>복귀</span><span><b>약 ${profile.enduranceMin}분</b>체공</span><span><b>${escapeHtml(profile.holdText)}</b>일시 정지</span></div>
       <div class="airspace-note">${escapeHtml(profile.note)}</div>`);
     // 문제만 크게 (왜 문제인지 + 그 자리에서 할 일), 통과한 것은 값만 작은 타일로.
     // 누르는 사이에 다시 그려 단추가 바뀌지 않게, 내용이 달라질 때만 그린다
@@ -261,7 +262,7 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
     const key = JSON.stringify([id, values]);
     if (key === tableKey) return;
     tableKey = key;
-    table.innerHTML = !values ? '' : SPECS.map((group) => `<div class="safety-group">${escapeHtml(group.title)}</div>${group.params.map((p) => {
+    table.innerHTML = !values ? '' : SPECS.map((group) => `<div class="safety-card"><div class="safety-group">${escapeHtml(group.title)}</div>${group.params.map((p) => {
       const raw = values[p.name];
       if (raw === null || raw === undefined) return `<div class="safety-param"><span>${escapeHtml(p.label)}</span><span class="safety-missing">기체에 없음</span></div>`;
       const shown = Math.round(raw * (p.scale ?? 1) * 100) / 100;
@@ -270,7 +271,7 @@ export function mountSafetyPanel(ctx: PanelContext, parent: HTMLElement): void {
         : `<span><input type="number" data-param="${p.name}" value="${shown}" step="${p.step ?? 1}"> ${p.unit ?? ''}</span>`;
       const off = p.dangerous?.includes(raw) ? ' off' : '';
       return `<div class="safety-param${off}"><span>${escapeHtml(p.label)}</span>${control}</div>`;
-    }).join('')}`).join('');
+    }).join('')}</div>`).join('');
   }
   ctx.store.subscribe(render);
   render();

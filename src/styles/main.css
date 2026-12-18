@@ -1302,6 +1302,9 @@ body.outdoor .dock { height: 60px; }
 .setup-group summary { min-height: 22px; }
 .safety-param { display: grid; grid-template-columns: minmax(0, 1fr) 150px; }
 .safety-param select, .safety-param input { width: 100%; box-sizing: border-box; height: 30px; }
+/* 단위(V · m)는 입력 칸 옆에 둔다: 칸이 줄 전체를 차지해 단위가 아랫줄로 떨어졌다 */
+.safety-param > span:last-child:has(input) { display: flex; align-items: center; gap: 6px; white-space: nowrap; color: var(--muted); font-weight: 600; }
+.safety-param > span:last-child:has(input) input { flex: 1 1 0; min-width: 0; width: auto; text-align: right; }
 /* 설정 메뉴: 이름 | 설명 두 줄 고정 높이 */
 @media (min-width: 1px) { body.lean .airspace-body, body.lean .safety-body { position: fixed; left: 12px; top: 12px; } }
 .airspace-field { grid-template-columns: 54px minmax(0, 1fr) 14px; }
@@ -1719,3 +1722,64 @@ body.lean .safety-panel, body.lean .safety-body { top: calc(var(--status-bottom,
 body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.grouped { display: block !important; }
 .alert-group .alert-detail { display: block; white-space: normal; font-size: 12px; opacity: 0.8; }
 .alert-list[data-more=""]::after { display: none !important; }
+
+/* ----- 확인 팝업: 무엇을 · 누구에게 · 지금 상태 · 값 · 실행. 글만 늘어놓지 않는다 ----- */
+.command-panel.confirming .command-confirm { gap: 12px; min-width: 320px; }
+.confirm-head { display: flex; align-items: center; gap: 12px; }
+.confirm-icon { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.92); color: #0b0e13; }
+.confirm-icon.go { background: var(--ok); color: #04170c; box-shadow: 0 0 0 5px rgba(61, 220, 132, 0.16); }
+.confirm-icon.warn { background: var(--warn); color: #1a1205; box-shadow: 0 0 0 5px rgba(255, 173, 31, 0.16); }
+.confirm-icon.danger { background: var(--bad); color: #fff; box-shadow: 0 0 0 5px rgba(255, 69, 58, 0.18); }
+.confirm-names { min-width: 0; }
+.confirm-title { font-weight: 800; font-size: 17px; line-height: 1.2; letter-spacing: -0.01em; }
+.confirm-who { font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 2px; }
+.confirm-facts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.confirm-fact { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.07); color: var(--muted); }
+.confirm-fact svg { flex: none; opacity: 0.8; }
+.confirm-fact-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.15; }
+.confirm-fact-text b { color: var(--text); font-size: 14px; font-weight: 750; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.confirm-fact-text span { font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.confirm-fact.bad { background: rgba(255, 69, 58, 0.16); color: #ffb3ba; }
+.confirm-fact.bad b { color: #ffb3ba; }
+.confirm-note { display: flex; align-items: flex-start; gap: 8px; font-size: 12.5px; line-height: 1.4; color: #ffd591; background: rgba(255, 173, 31, 0.1); border: 0; border-left: 3px solid var(--warn); border-radius: 10px; padding: 9px 11px; }
+.confirm-note svg { flex: none; margin-top: 1px; color: var(--warn); }
+.confirm-input { display: flex; align-items: center; justify-content: space-between; gap: 10px; color: var(--muted); font-size: 12.5px; font-weight: 600; }
+.confirm-stepper { display: flex; align-items: center; gap: 6px; }
+.confirm-step { width: 36px; height: 36px; border-radius: 50%; border: 0; background: rgba(255, 255, 255, 0.1); color: var(--text); font-size: 20px; font-weight: 500; line-height: 1; cursor: pointer; transition: background 0.15s ease, transform 0.15s ease; }
+.confirm-step:hover { background: rgba(255, 255, 255, 0.18); }
+.confirm-step:active { transform: scale(0.92); }
+.confirm-number { display: flex; align-items: baseline; justify-content: center; gap: 3px; width: 92px; height: 40px; padding: 0 10px; box-sizing: border-box; border-radius: 12px; background: rgba(0, 0, 0, 0.28); border: 1px solid var(--stroke-strong); color: var(--muted); font-weight: 700; line-height: 38px; }
+.confirm-number:focus-within { border-color: rgba(255, 255, 255, 0.55); }
+.confirm-number input { width: 48px; background: none; border: 0; outline: 0; color: var(--text); font: inherit; font-size: 20px; font-weight: 800; text-align: right; font-variant-numeric: tabular-nums; padding: 0; -moz-appearance: textfield; appearance: textfield; }
+.confirm-number input::-webkit-outer-spin-button, .confirm-number input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.confirm-presets { display: flex; gap: 6px; margin-top: -4px; }
+.confirm-preset { flex: 1; padding: 6px 0; border-radius: 999px; border: 1px solid var(--stroke); background: transparent; color: var(--muted); font-size: 12px; font-weight: 700; cursor: pointer; transition: background 0.15s ease, color 0.15s ease; }
+.confirm-preset:hover { background: rgba(255, 255, 255, 0.08); color: var(--text); }
+.confirm-preset.on { background: rgba(255, 255, 255, 0.9); border-color: transparent; color: #0b0e13; }
+.confirm-buttons { display: grid; grid-template-columns: 1fr auto; gap: 8px; }
+.confirm-buttons .command { display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px 16px; font-size: 14.5px; font-weight: 800; border-radius: 999px; }
+.confirm-buttons kbd { font: inherit; font-size: 10.5px; font-weight: 700; padding: 2px 6px; border-radius: 6px; background: rgba(0, 0, 0, 0.14); opacity: 0.75; }
+.confirm-buttons .confirm-no { background: rgba(255, 255, 255, 0.08); border: 0; color: var(--text); font-weight: 650; }
+.confirm-buttons .confirm-no kbd { background: rgba(255, 255, 255, 0.12); }
+.command.confirm-yes.go, .command.confirm-yes.go:hover:not(:disabled) { background: var(--ok); color: #04170c; }
+.command.confirm-yes.warn, .command.confirm-yes.warn:hover:not(:disabled) { background: var(--warn); color: #1a1205; }
+.command.confirm-yes.danger, .command.confirm-yes.danger:hover:not(:disabled) { background: var(--bad); color: #fff; }
+.command.confirm-yes:hover:not(:disabled) { filter: brightness(1.08); }
+
+/* ----- 기종 · 페일세이프 설정: 묶음마다 카드, 값은 한 줄에 (단위 · 단추 글이 아랫줄로 떨어지지 않게) ----- */
+.safety-profile-name { font-size: 14px; }
+.safety-profile-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin: 8px 0 6px; }
+.safety-profile-grid span { display: flex; flex-direction: column; gap: 1px; padding: 8px 10px; border-radius: 12px; background: rgba(255, 255, 255, 0.07); font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.safety-profile-grid span b { color: var(--text); font-size: 13.5px; font-weight: 750; overflow: hidden; text-overflow: ellipsis; }
+.safety-params { gap: 8px; }
+.safety-card { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px 12px; border-radius: 16px; background: rgba(255, 255, 255, 0.055); border: 1px solid rgba(255, 255, 255, 0.07); }
+.safety-card .safety-group { margin: 0 0 2px; font-size: 11.5px; letter-spacing: 0.02em; color: var(--muted); display: flex; align-items: center; gap: 7px; }
+.safety-card .safety-group::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+.safety-card:has(.safety-param.off) { border-color: rgba(255, 173, 31, 0.5); background: rgba(255, 173, 31, 0.07); }
+.safety-card:has(.safety-param.off) .safety-group::before { background: var(--warn); }
+.safety-card .safety-param { font-size: 13px; font-weight: 600; }
+.safety-card .safety-param select, .safety-card .safety-param input { height: 32px; border-radius: 10px; background: rgba(0, 0, 0, 0.26); font-weight: 650; }
+.safety-body .safety-actions, .safety-body .safety-buttons { display: grid; grid-template-columns: 1fr; gap: 6px; }
+.safety-body .tool-button { white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; }
+.safety-body .safety-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.safety-body .safety-actions .tool-button { padding: 10px 8px; border-radius: 999px; font-weight: 700; }
