@@ -282,6 +282,15 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 /* 초안이 있는 동안: 결과가 접힌 아래로 밀리지 않게 덜 쓰는 것을 접는다 */
 .mission-panel.has-draft .hide-on-draft { display: none; }
 .mission-report.stale > :not(.mission-message) { opacity: 0.35; }
+.mission-cands { gap: 5px; }
+.mission-cands[hidden] { display: none; }
+.mission-cands-title { font-size: 12px; color: var(--muted); }
+.mission-cand { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; width: 100%; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--stroke); background: rgba(255, 255, 255, 0.05); color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.mission-cand b { font-size: 13px; }
+.mission-cand span { font-size: 12px; opacity: 0.8; font-variant-numeric: tabular-nums; }
+.mission-cand:hover:not(:disabled) { background: rgba(255, 255, 255, 0.1); }
+.mission-cand.on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+.mission-cand.none { opacity: 0.5; cursor: default; }
 .mission-preview { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; }
 .mission-preview[hidden] { display: none; }
 .mission-preview-play { white-space: nowrap; padding: 8px 14px; text-align: center; }

@@ -114,6 +114,10 @@ export function routeLengthM(home: GeoPoint, points: readonly GeoPoint[]): numbe
 export interface RouteLimits {
   capM: number;
   closed?: (p: GeoPoint) => boolean;
+  /** 이 높이(이륙 지점 기준 m)보다 높은 것은 넘지 않고 돌아간다. 없으면 높이 상한까지는 넘어간다 */
+  avoidAboveM?: number;
+  /** 막힌 곳에서 옆으로 두는 거리 (기본 15 m) */
+  marginM?: number;
   /** 경로를 만들고 나면 적힌다: 돌아가게 바꾸었는지, 넘을 수 없는 건물 위라 뺀 점이 몇 개인지 */
   detoured?: { dropped: number };
 }
@@ -140,7 +144,7 @@ export async function withTerrainAlt(
 ): Promise<MissionItem[]> {
   const capM = end.limits?.capM ?? Number.POSITIVE_INFINITY;
   if (end.limits && end.returns) {
-    const r = await detour([home, ...points, home], sampleTerrain, { topMslM: home.altMslM + capM - RECON_CLEARANCE_M, marginM: Math.max(15, overshootM + 5), closed: end.limits.closed });
+    const r = await detour([home, ...points, home], sampleTerrain, { topMslM: home.altMslM + Math.min(capM, end.limits.avoidAboveM ?? capM) - RECON_CLEARANCE_M, marginM: Math.max(15, overshootM + 5, end.limits.marginM ?? 0), closed: end.limits.closed });
     if (r.changed) { points = r.route.slice(1, -1); end.limits.detoured = { dropped: r.dropped }; }
   }
   const route: GeoPoint[] = end.returns ? [home, ...points, home] : [home, ...points];
@@ -377,7 +381,7 @@ export async function buildDelivery(
     const d = distanceM(it, dest);
     if (d < best) { best = d; at = i; }
   });
-  if (at < 0) throw new Error('목적지 위로 갈 수 없습니다 (비행 높이보다 높은 건물 위)');
+  if (at < 0) throw new Error('목적지가 이 높이로는 갈 수 없는 곳입니다 (더 높은 땅이나 건물 위)');
   const [ground] = await sampleTerrain([dest]);
   const top = items[at].altRelM;
   // 내려갈 수 있는 최대 거리: 목적지 지면(건물이면 옥상)까지 + 여유 3 m. 지면을 모르면 제한 없이 닿을 때까지

@@ -75,10 +75,13 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const previewText = h('div', 'mission-preview-text');
   preview.append(previewPlay, previewBar, previewText);
   preview.hidden = true;
+  // 길 고르기: 후보 길을 나란히 보여 주고 운용자가 고른다
+  const candBox = h('div', 'mission-section mission-cands hide-on-pick');
+  candBox.hidden = true;
   const sendTitle = h('div', 'mission-subtitle mission-section hide-on-pick');
   sendTitle.append(h('span', 'step-no', '3'), document.createTextNode('확인하고 보내기'));
   sendTitle.hidden = true;
-  el.append(header, who, form, sendTitle, report, preview, table.el, footer, more);
+  el.append(header, who, form, sendTitle, candBox, report, preview, table.el, footer, more);
   more.append(onVehicle);
 
   /** 순서 번호가 붙은 소제목 */
@@ -272,10 +275,10 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (bad) return fail(bad);
     working = true;
     workingSince = Date.now();
-    message = '경로 계산 중';
+    message = '길 후보를 찾는 중';
     render();
-    void buildWaypointRoute(home, pts, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home))
-      .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
+    const hgt = Number(height.value);
+    void offer(entry, home, hgt, pts, (lim, heightM) => buildWaypointRoute(home, pts, { heightM }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), lim));
   };
   pathDone.addEventListener('click', finishPath);
   on(ctx.bus, 'draft-edited', () => { uploaded = []; message = ''; if (!open) toggle(); });
@@ -378,6 +381,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const fleetKey = (fleet: FleetDraftItem[] | null): string => (fleet ? `${fleet.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${homeKey(ctx.store.state.vehicles[it.sysId])}`).join(';')}|${airKey()}|${ctx.store.state.terrain}|${roofRevision()}` : '');
 
   function clearDrafts(): void {
+    candidates = [];
     check = null;
     fleetChecks = new Map();
     message = '';
@@ -450,7 +454,8 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   }
 
   /** 만든 임무를 작성 중인 임무로 놓는다: 한 대면 한 대짜리, 여러 대면 군집 */
-  function place(items: FleetDraftItem[]): void {
+  function place(items: FleetDraftItem[], keepCandidates = false): void {
+    if (!keepCandidates) candidates = [];
     working = false;
     message = limits?.detoured ? `높은 건물은 돌아감${limits.detoured.dropped ? ` · ${limits.detoured.dropped}점 뺌` : ''}` : '';
     limits = null;
@@ -464,6 +469,89 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     } else ctx.session.setFleetDraft(items);
     // 결과가 바로 보이게 그 자리로 내린다
     window.requestAnimationFrame(() => { el.scrollTop = Math.max(0, report.offsetTop - header.offsetHeight - 4); });
+  }
+
+  /** 후보 길: 같은 목적지로 가는 서로 다른 길. 운용자가 견주어 보고 고른다 */
+  interface Candidate { label: string; note: string; mission: Mission | null; why: string; lengthM: number; timeS: number; topM: number; clearM: number | null; ok: boolean }
+  let candidates: Candidate[] = [];
+  let candidateSysId = -1;
+  let candidateAt = 0;
+  const simOf = (v: VehicleEntry, mission: Mission): FlightSim | null => {
+    const home = v.info.home;
+    if (!home) return null;
+    const p = profileOf(v);
+    const rtl = v.tuned?.RTL_ALT;
+    return simulateFlight(mission, home, { cruiseMs: p.cruiseMs, returnMs: p.returnSpeedMs, climbMs: 2.5, descentMs: p.descentMs, rtlAltM: typeof rtl === 'number' ? rtl / 100 : null });
+  };
+  async function offer(entry: VehicleEntry, home: GeoPoint, hgt: number, stops: GeoPoint[], make: (limits: RouteLimits, heightM: number) => Promise<Mission>): Promise<void> {
+    // 돌아가는 길의 기준 높이: 들러야 하는 곳들에 닿는 데 어차피 필요한 높이. 그보다 높은 산·건물만 돌아간다
+    // (이륙 지점 기준 높이만 쓰면, 목적지가 조금만 높은 땅에 있어도 "갈 수 없음"이 된다)
+    const homeMsl = entry.info.home?.altMslM ?? 0;
+    const grounds = await ctx.session.samplerFor(entry.info.sysId)(stops).catch(() => [] as Array<number | null>);
+    const low = Math.max(hgt, ...grounds.map((g) => (g === null || g === undefined ? hgt : Math.ceil(g - homeMsl + hgt))));
+    const fenceNow = ctx.store.state.airspace.fence;
+    const high = Math.min(hgt + 30, MAX_HEIGHT_M, fenceNow.enabled ? fenceNow.maxAltM - 10 : MAX_HEIGHT_M);
+    const kinds: Array<{ label: string; note: string; extra: Partial<RouteLimits>; heightM?: number }> = [
+      { label: '빠른 길', note: '넘을 수 있는 건물은 넘어간다', extra: {} },
+      { label: '낮게 도는 길', note: `${low} m 넘게 올라가지 않고, 그보다 높은 산·건물은 돌아간다`, extra: { avoidAboveM: low } },
+      { label: '멀리 도는 길', note: '높은 산·건물에서 40 m 넘게 떨어져 돌아간다', extra: { avoidAboveM: low, marginM: 40 } },
+      ...(high >= hgt + 10 ? [{ label: '높게 가는 길', note: `${high} m 로 올라가 건물·나무와 여유를 더 둔다 (오르내리는 시간이 더 든다)`, extra: {}, heightM: high }] : []),
+    ];
+    const made: Candidate[] = [];
+    for (const k of kinds) {
+      const c: Candidate = { label: k.label, note: k.note, mission: null, why: '', lengthM: 0, timeS: 0, topM: 0, clearM: null, ok: false };
+      try {
+        const mission = await make({ ...limitsFrom(home), ...k.extra }, k.heightM ?? hgt);
+        const sim = simOf(entry, mission);
+        const result = await checkOne(mission, entry);
+        Object.assign(c, { mission, lengthM: sim?.lengthM ?? result.totalDistanceM, timeS: sim?.totalS ?? 0, topM: Math.max(...mission.items.map((it) => it.altRelM)), clearM: result.minClearanceM, ok: result.ok, why: result.ok ? '' : (result.problems[0] ?? '올릴 수 없음') });
+      } catch (err) {
+        c.why = err instanceof Error ? err.message : String(err);
+      }
+      // 앞의 것과 같은 길이면 보여 주지 않는다 (돌아갈 것이 없으면 세 길이 같다)
+      if (c.mission && made.some((m) => m.mission && Math.abs(m.lengthM - c.lengthM) < 5 && Math.abs(m.topM - c.topM) < 1)) continue;
+      made.push(c);
+    }
+    const first = made.findIndex((c) => c.ok);
+    const at = first >= 0 ? first : made.findIndex((c) => c.mission);
+    if (at < 0) return fail(`경로를 만들지 못했습니다: ${made[0]?.why ?? ''}`);
+    limits = null;
+    place([{ sysId: entry.info.sysId, mission: made[at].mission!, label: '', lengthM: 0, timeS: 0 }]);
+    candidates = made;
+    candidateSysId = entry.info.sysId;
+    candidateAt = at;
+    render();
+  }
+  const clockOf = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  function showCandidates(): void {
+    const s = ctx.store.state;
+    const on = candidates.length > 1 && !!s.draftMission && s.draftSysId === candidateSysId;
+    candBox.hidden = !on;
+    if (!on) return;
+    const key = candidates.map((c, i) => `${c.label}${c.lengthM.toFixed(0)}${c.ok}${i === candidateAt}`).join('|');
+    if (candBox.dataset.key === key) return;
+    candBox.dataset.key = key;
+    candBox.textContent = '';
+    candBox.append(h('div', 'mission-cands-title', '길 고르기 · 눌러서 견주어 보세요'));
+    candidates.forEach((c, i) => {
+      const b = h('button', `mission-cand${i === candidateAt ? ' on' : ''}${c.mission ? '' : ' none'}`);
+      b.disabled = !c.mission;
+      b.title = c.note;
+      const head = h('b', '', c.label);
+      const body = h('span', '', c.mission
+        ? `${formatDistance(c.lengthM)} · ${clockOf(c.timeS)} · 최고 ${Math.round(c.topM)} m${c.clearM === null ? '' : ` · 여유 ${Math.round(c.clearM)} m`}${c.ok ? '' : ' · 점검 걸림'}`
+        : `만들 수 없음 · ${c.why}`);
+      b.append(head, body);
+      b.addEventListener('click', () => {
+        if (!c.mission || i === candidateAt) return;
+        candidateAt = i;
+        check = null;
+        uploaded = [];
+        ctx.session.setDraft(c.mission, candidateSysId);
+        render();
+      });
+      candBox.append(b);
+    });
   }
 
   /** 마지막으로 만든 경로의 종류와 자리: 그 종류에 쓰는 값만 보여 주고, 값을 고치면 같은 자리에 다시 만든다 */
@@ -619,10 +707,10 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (bad) return fail(bad);
     working = true;
     workingSince = Date.now();
-    message = '수송: 안전한 길을 찾는 중';
+    message = '수송: 길 후보를 찾는 중';
     render();
-    void buildDelivery(home, point, { heightM: Number(height.value) }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), limitsFrom(home))
-      .then((mission) => place([{ sysId: entry.info.sysId, mission, label: '', lengthM: 0, timeS: 0 }]), (err: unknown) => fail(`수송 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
+    const hgt = Number(height.value);
+    void offer(entry, home, hgt, [point], (lim, heightM) => buildDelivery(home, point, { heightM }, profileOf(entry).cruiseMs, ctx.session.samplerFor(entry.info.sysId), lim));
   });
 
   build.addEventListener('click', () => {
@@ -862,6 +950,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (!open) return;
     refreshPreview();
     showFields();
+    showCandidates();
     sendTitle.hidden = !(ctx.store.state.draftMission || ctx.store.state.fleetDraft);
     const state = ctx.store.state;
     const list = targets();
