@@ -20,7 +20,7 @@
 import { searchPlaces, SEARCH_DOWN } from './search';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { demBytes, heightAt } from './dem';
-import { aerialTile } from './aerial';
+import { aerialDown, aerialHas, aerialTile } from './aerial';
 import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
 import { tileBounds } from './geo';
@@ -556,7 +556,71 @@ if (IS_BAKE) {
   // 미리 그리기는 남는 힘으로만 한다: 운용자가 지도를 보는 동안 CPU 를 빼앗지 않게 우선순위를 가장 낮춘다
   try { setPriority(constants.priority.PRIORITY_LOW); } catch { /* 못 낮춰도 일은 한다 */ }
   setTimeout(() => { void bakeLoop(); }, 1500);
+  if (process.env.TWIN_NATION !== '0') setTimeout(() => { void nationPhotos().catch((err: unknown) => console.warn('[nation] 멈춤:', err instanceof Error ? err.message : err)); }, 20_000);
 }
+/**
+ * 전국 항공사진을 미리 받아 둔다 (브이월드 → 디스크). 볼 때 받으면 처음 가는 곳마다 느리고, 바깥과 끊긴 망에서는 아예 못 쓴다.
+ * 땅이 있는 곳만: 사내 지형 자료에 줌 10 장이 있는 자리를 땅으로 본다. 넓은 단계부터 차례로 (기본 줌 17 까지. 가장 자세한 18 은 운용 구역만 따로 굽는다).
+ * 끝낸 묶음(줌 10 한 장의 아래 전체)은 적어 두어, 다시 켜면 이어서 한다. 브이월드가 답하지 않으면 기다린다.
+ */
+async function nationPhotos(): Promise<void> {
+  const maxZ = Math.min(18, Math.max(10, Number(process.env.TWIN_NATION_MAXZ) || 17));
+  const doneFile = join(DATA_DIR, 'cache', 'nation_done.json');
+  const statusFile = join(DATA_DIR, 'cache', 'nation_status.json');
+  const done = new Set<string>(await readFile(doneFile, 'utf8').then((t) => JSON.parse(t) as string[], () => []));
+  const lon2x = (lon: number, z: number): number => Math.floor(((lon + 180) / 360) * 2 ** z);
+  const lat2y = (lat: number, z: number): number => { const r = (lat * Math.PI) / 180; return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z); };
+  // 땅: 줌 10 장마다 사내 지형 자료가 있는지 (바다는 없다)
+  const land: Array<[number, number]> = [];
+  for (let x = lon2x(124.5, 10); x <= lon2x(131.95, 10); x += 1) {
+    for (let y = lat2y(38.7, 10); y <= lat2y(33.0, 10); y += 1) {
+      const has = await demBytes(10, x, y).then((b) => !!b?.length, () => false);
+      if (has) land.push([x, y]);
+    }
+  }
+  console.info(`[nation] 전국 사진 미리 받기: 땅이 있는 줌 10 장 ${land.length}개, 줌 ${maxZ} 까지`);
+  const st = { running: true, zoom: 0, block: 0, blocks: land.length, got: 0, had: 0, failed: 0, startedAt: new Date().toISOString(), updatedAt: '' };
+  const report = (): void => { st.updatedAt = new Date().toISOString(); saveLater(statusFile, JSON.stringify(st)); };
+  const LANES = 6;
+  for (let z = 7; z <= maxZ; z += 1) {
+    st.zoom = z; st.block = 0;
+    const seen = new Set<string>();
+    for (const [bx, by] of land) {
+      st.block += 1;
+      const key = `${z}:${bx}:${by}`;
+      if (done.has(key)) continue;
+      const list: Array<[number, number]> = [];
+      if (z <= 10) {
+        const k = 2 ** (10 - z);
+        const id = `${Math.floor(bx / k)}/${Math.floor(by / k)}`;
+        if (!seen.has(id)) { seen.add(id); list.push([Math.floor(bx / k), Math.floor(by / k)]); }
+      } else {
+        const k = 2 ** (z - 10);
+        for (let x = bx * k; x < (bx + 1) * k; x += 1) for (let y = by * k; y < (by + 1) * k; y += 1) list.push([x, y]);
+      }
+      let next = 0;
+      let missed = 0;
+      await Promise.all(Array.from({ length: LANES }, async () => {
+        while (next < list.length) {
+          const [x, y] = list[next];
+          next += 1;
+          if (await aerialHas(z, x, y)) { st.had += 1; continue; }
+          while (aerialDown()) await new Promise((res) => setTimeout(res, 30_000)); // 브이월드가 답하지 않는 동안은 기다린다
+          const got = await aerialTile(z, x, y).catch(() => null);
+          if (got) st.got += 1; else { st.failed += 1; missed += 1; }
+          if ((st.got + st.failed) % 2000 === 0) { report(); console.info(`[nation] 줌 ${z} · 묶음 ${st.block}/${st.blocks} · 새로 ${st.got}장 · 있던 것 ${st.had}장 · 못 받음 ${st.failed}장`); }
+        }
+      }));
+      // 못 받은 것이 조금이면(바다 쪽 빈 장) 끝난 것으로 적는다. 많으면 다음에 다시 한다
+      if (missed <= list.length * 0.5) { done.add(key); saveLater(doneFile, JSON.stringify([...done])); }
+    }
+    report();
+    console.info(`[nation] 줌 ${z} 끝 · 새로 ${st.got}장 · 못 받음 ${st.failed}장`);
+  }
+  st.running = false;
+  report();
+}
+
 async function bakeLoop(): Promise<void> {
   const month = (): number => new Date().getMonth() + 1;
   const has = async (z: number, x: number, y: number, m = month()): Promise<boolean> => {

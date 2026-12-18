@@ -5,7 +5,7 @@
  * 한 번 실패했다고 다른 회사 영상을 끼우면 색이 다른 조각이 지도에 불쑥불쑥 튀어나온다. 못 받으면 없다고 답해 윗단계 사진이 그대로 보이게 한다.
  * 키가 아예 없을 때만 Esri World Imagery.
  */
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { saveLater } from './cacheFile';
 import { vworldKey } from './vworldKey';
@@ -43,6 +43,9 @@ async function fetchImage(url: string): Promise<AerialImage | null> {
   if (!r.ok || !type.startsWith('image/')) return null; // 키 오류는 XML 로 온다
   return { type, body: new Uint8Array(await r.arrayBuffer()) };
 }
+
+/** 이 사진을 이미 받아 두었는가 (디스크) */
+export const aerialHas = (z: number, x: number, y: number): Promise<boolean> => stat(join(DISK, String(z), String(x), `${y}.jpg`)).then((s) => s.size > 0, () => false);
 
 /** 웹 메르카토르 타일 z/x/y 의 항공사진 (jpeg) */
 export function aerialTile(z: number, x: number, y: number): Promise<AerialImage | null> {
