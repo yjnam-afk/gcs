@@ -1833,3 +1833,59 @@ body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.groupe
 .log-row:has(.who-chip:nth-child(2)) { flex-wrap: wrap; row-gap: 4px; }
 .log-row:has(.who-chip:nth-child(2)) .log-who { order: 5; flex: 0 0 100%; max-width: none; padding-left: 14px; box-sizing: border-box; }
 .log-row:has(.who-chip:nth-child(2)) .log-text { font-weight: 700; }
+
+/* 알림 카드: 어느 화면에서든 위 가운데. 제목·내용·할 일을 한 장에, 단추는 오른쪽 */
+.alert-top { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); z-index: 60; width: min(560px, calc(100vw - 24px)); max-height: calc(100vh - 150px); overflow-y: auto; scrollbar-width: none; display: flex; flex-direction: column; gap: 8px; margin: 0 !important; padding: 8px; box-sizing: border-box; pointer-events: none; }
+.alert-top::-webkit-scrollbar { display: none; }
+.alert-top > * { pointer-events: auto; }
+@media (max-width: 1420px) { .alert-top { top: 62px; } }
+.alert-top .alert-card { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 14px; align-items: center; padding: 14px 16px 14px 60px !important; }
+.alert-top .alert-card > * { grid-column: 1; }
+.alert-top .alert-card > .alert-buttons { grid-column: 2; grid-row: 1 / span 4; position: static; margin: 0; flex-direction: column; align-items: stretch; gap: 6px; }
+.alert-top .alert-card::before { left: 16px !important; top: 50% !important; margin-top: -16px; width: 32px !important; height: 32px; }
+.alert-top .alert-card .alert-title { font-size: 17px; white-space: normal; padding-right: 0; }
+.alert-top .alert-card .alert-detail { font-size: 13.5px; margin-top: 3px; }
+.alert-top .alert-card .alert-action { font-size: 13.5px; margin-top: 2px; }
+.alert-top .alert-card .alert-chips { margin-top: 7px; }
+.alert-top .alert-card.acked, .alert-top .alert-card.resolved { align-self: center; display: flex; gap: 10px; padding: 7px 14px 7px 40px !important; border-radius: 999px; }
+.alert-top .alert-card.acked::before, .alert-top .alert-card.resolved::before { left: 10px !important; margin-top: -11px; width: 22px !important; height: 22px; font-size: 13px; top: 50% !important; }
+.alert-top .alert-card.acked .alert-title, .alert-top .alert-card.resolved .alert-title { font-size: 13px; white-space: nowrap; }
+.alert-top .alert-card.acked .alert-buttons { flex-direction: row; }
+.alert-top .alert-card.acked .alert-command, .alert-top .alert-card.acked .alert-ack { padding: 4px 12px; font-size: 12px; }
+
+/* 계기: 칸마다 바탕을 깔고 글자를 키운다. 이름은 읽히는 밝기로 */
+.instrument-panel .card-title, .message-panel .card-title, .attitude-panel .card-title { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.instrument-panel .instrument-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.instrument-panel .gauge { grid-column: auto; padding: 9px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); }
+.instrument-panel .gauge-label { font-size: 12px; font-weight: 600; letter-spacing: 0; color: rgba(255, 255, 255, 0.72); }
+.instrument-panel .gauge.big .gauge-value { font-size: 30px; font-weight: 800; line-height: 1.15; }
+.instrument-panel .gauge .gauge-note { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); min-height: 0; }
+.instrument-panel .gauge .gauge-note:empty { display: none; }
+.instrument-panel .gauge:not(.big) { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: baseline; column-gap: 8px; }
+.instrument-panel .gauge:not(.big) .gauge-value { font-size: 17px; font-weight: 800; text-align: right; }
+.instrument-panel .gauge:not(.big) .gauge-note:not(:empty) { display: block; grid-column: 1 / -1; text-align: right; }
+.instrument-panel .gauge.warn { background: rgba(255, 173, 31, 0.14); }
+.instrument-panel .gauge.bad { background: rgba(255, 69, 58, 0.18); }
+.instrument-panel .health-grid { margin-top: 6px; }
+.instrument-panel .health-label { font-size: 12px; color: rgba(255, 255, 255, 0.72); }
+.instrument-panel .health-value { font-size: 16px; }
+.instrument-panel .health-note { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); }
+.instrument-panel .return-block { margin-top: 6px; padding: 10px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1px solid transparent; }
+.return-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.return-volt { font-size: 20px; font-weight: 800; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.instrument-panel .return-text { margin: 0; flex: 1; min-width: 0; text-align: right; font-size: 12.5px; font-weight: 600; color: rgba(255, 255, 255, 0.85); line-height: 1.25; }
+.instrument-panel .battery-bar { height: 8px; border-radius: 4px; margin: 9px 0 6px; }
+.instrument-panel .return-legend { display: flex; font-size: 11px; color: rgba(255, 255, 255, 0.6); }
+.instrument-panel .return-block.warn { background: rgba(255, 173, 31, 0.14); border-color: rgba(255, 173, 31, 0.5); }
+.instrument-panel .return-block.bad { background: rgba(255, 69, 58, 0.18); border-color: var(--bad); }
+.instrument-panel .return-block.warn .health-icon { background: rgba(255, 173, 31, 0.2); color: var(--warn); }
+.instrument-panel .return-block.bad .health-icon { background: rgba(255, 69, 58, 0.24); color: #ff8a84; }
+.instrument-panel .health { padding: 8px 9px; gap: 8px; }
+.instrument-panel .health-label { white-space: nowrap; }
+.instrument-panel .health-value { font-size: 15px; }
+.instrument-panel .gauge-label { display: flex; align-items: center; gap: 6px; }
+.instrument-panel .gauge-label svg { flex: none; color: var(--ok); }
+.instrument-panel .gauge.warn .gauge-label svg { color: var(--warn); }
+.instrument-panel .gauge.bad .gauge-label svg { color: #ff8a84; }
+.instrument-panel .health-note:empty { display: none; }
+.instrument-panel .health-text { align-items: center; }

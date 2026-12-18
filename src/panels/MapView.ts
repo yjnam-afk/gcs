@@ -1442,9 +1442,19 @@ export function createMapView(ctx: PanelContext): Panel {
       return;
     }
     const again = droneMenu.justClosed(id);
-    ctx.session.select(id);
+    // 기체를 누르면 고른 묶음에 넣고, 이미 고른 기체를 누르면 뺀다 (Ctrl 없이 여러 대를 고른다). 한 대만 남기려면 두 번 누른다
+    const s = ctx.store.state;
+    const sole = !s.groupAll && s.selectedSysId === id;
+    if (s.selectedSysId === null || sole) ctx.session.select(id);
+    else ctx.session.toggleInGroup(id);
     if (!again) droneMenu.open(id);
   }, ScreenSpaceEventType.LEFT_CLICK);
+  // 두 번 누르기: 그 기체 한 대만 고른다
+  handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
+    if (compact || pickingNow()) return;
+    const id = vehicleAt(event.position);
+    if (id !== null) ctx.session.select(id);
+  }, ScreenSpaceEventType.LEFT_DOUBLE_CLICK);
   /** 누른 기체: 점 가까이를 눌렀거나, 이름표를 눌렀거나 */
   function vehicleAt(position: Cartesian2): number | null {
     const near = vehicleNear(position.x, position.y, 22);

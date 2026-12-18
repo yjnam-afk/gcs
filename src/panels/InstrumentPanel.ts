@@ -17,20 +17,19 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
   const grid = h('div', 'instrument-grid');
   el.append(grid);
 
-  const gauge = (label: string, big = false): { root: HTMLElement; value: HTMLElement; note: HTMLElement } => {
-    const root = h('div', `gauge${big ? ' big' : ''}`);
+  const gauge = (label: string, icon: string): { root: HTMLElement; value: HTMLElement; note: HTMLElement } => {
+    const root = h('div', 'gauge big');
     const value = h('div', 'gauge-value', '—');
     const note = h('div', 'gauge-note');
-    root.append(h('div', 'gauge-label', label), value, note);
+    const name = h('div', 'gauge-label');
+    name.innerHTML = svg(icon, 14);
+    name.append(label);
+    root.append(name, value, note);
     grid.append(root);
     return { root, value, note };
   };
-  const altitude = gauge('고도 · 이륙 지점 기준', true);
-  const agl = gauge('지면 기준 고도', true);
-  const speed = gauge('대지 속도');
-  const climb = gauge('상승률');
-  const home = gauge('홈 거리');
-  const mission = gauge('임무');
+  const altitude = gauge('고도', 'alt');
+  const agl = gauge('지면 위', 'land');
 
   // 상태 칸: 통신 · GPS · 바람 · 진동. 숫자 하나와 한 줄 설명, 나쁘면 색이 바뀐다
   const health = h('div', 'health-grid');
@@ -47,6 +46,10 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     health.append(root);
     return { root, value, note };
   };
+  const speed = tile('speed', '속도');
+  const climb = tile('takeoff', '상승');
+  const home = tile('home', '홈까지');
+  const mission = tile('plan', '임무');
   const linkTile = tile('link', '통신');
   const gpsTile = tile('gps', 'GPS');
   const windTile = tile('wind', '바람');
@@ -62,7 +65,12 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
   const legend = h('div', 'return-legend');
   legend.innerHTML = '<span class="k required"></span>복귀·착륙 <span class="k margin"></span>여유 <span class="k usable"></span>임무 가용';
   const retText = h('div', 'return-text', '—');
-  ret.append(retTitle, bar, legend, retText);
+  const retHead = h('div', 'return-head');
+  const retIcon = h('span', 'health-icon');
+  retIcon.innerHTML = svg('batt', 16);
+  const retVolt = h('b', 'return-volt', '—');
+  retHead.append(retIcon, retVolt, retText);
+  ret.append(retTitle, retHead, bar, legend);
   el.append(ret);
 
   const level = (root: HTMLElement, state: '' | 'warn' | 'bad'): void => {
@@ -81,12 +89,13 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
         setText(g.note, '');
         level(g.root, '');
       }
-      setText(retText, '—');
+      setText(retText, '');
+      setText(retVolt, '—');
       bar.style.visibility = 'hidden';
       return;
     }
     setText(altitude.value, `${f.altRelM.toFixed(1)} m`);
-    setText(altitude.note, `해발 ${f.altMslM.toFixed(0)} m`);
+    setText(altitude.note, `이륙 지점 기준 · 해발 ${f.altMslM.toFixed(0)} m`);
 
     const nearHome = entry.homeDistanceM !== null && entry.homeDistanceM < THRESHOLDS.aglIgnoreHomeRadiusM;
     const watch = isFlying(f) && !nearHome && f.mode !== 'LAND';
@@ -149,9 +158,10 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
 
     // 배터리: 전압과 "지금 돌아올 수 있는가"
     const r = entry.ret;
+    setText(retVolt, voltText(f.batteryV));
     if (f.batteryPct === null || !r) {
       bar.style.visibility = 'hidden';
-      setText(retText, f.batteryPct === null ? `${voltText(f.batteryV)} · 남은 비행 시간은 계산할 수 없음` : '이륙 지점을 몰라 계산 불가');
+      setText(retText, f.batteryPct === null ? '남은 비행 시간은 계산할 수 없음' : '이륙 지점을 몰라 계산 불가');
       level(ret, '');
       return;
     }
@@ -163,11 +173,11 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     segMargin.style.width = `${margin}%`;
     segUsable.style.width = `${Math.max(0, pct - required - margin)}%`;
     const inAir = isFlying(f);
-    const need = `${voltText(f.batteryV)} · 복귀에 ${formatDuration(r.needS)} 필요`;
-    if (!inAir) setText(retText, `지상 · ${need} (착륙 뒤 여유 포함)`);
+    const need = `복귀에 ${formatDuration(r.needS)} 필요`;
+    if (!inAir) setText(retText, `지상 · ${need}`);
     else if (r.status === 'insufficient') setText(retText, `복귀 불가 · ${need} → 가까운 곳에 착륙`);
     else if (r.status === 'return-now') setText(retText, `지금 복귀해야 함 · ${need}`);
-    else setText(retText, `${voltText(f.batteryV)} · 복귀 가능 · 임무에 ${formatDuration(r.timeToReturnPointS ?? 0)} 더 쓸 수 있음`);
+    else setText(retText, `복귀 가능 · 임무에 ${formatDuration(r.timeToReturnPointS ?? 0)} 더`);
     level(ret, inAir && r.status === 'insufficient' ? 'bad' : inAir && r.status === 'return-now' ? 'warn' : '');
   }
   ctx.store.subscribe(render);

@@ -65,9 +65,11 @@ export function createMessagePanel(ctx: PanelContext): Panel {
   });
   autoBox.addEventListener('change', () => ctx.session.setAutoConfig(readConfig()));
   autoButton.addEventListener('click', () => autoBox.classList.toggle('open'));
-  const alertList = h('div', 'alert-list');
+  const alertList = h('div', 'alert-list alert-top');
   const logList = h('div', 'log-list');
-  el.append(header, autoBox, alertList, logList);
+  el.append(header, autoBox, logList);
+  // 알림 카드는 창 안이 아니라 화면 위 가운데에 띄운다 (창을 닫아도, 어느 화면에서도 같은 자리)
+  document.body.append(alertList);
   const cards = new Map<string, Card>();
   const groupCards = new Map<string, { root: HTMLElement; title: HTMLElement; detail: HTMLElement; ids: string[] }>();
   let lastLogged: LogEntry | null = null;
