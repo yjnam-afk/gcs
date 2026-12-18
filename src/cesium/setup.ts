@@ -246,7 +246,12 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
       const tick = (): void => {
         if (viewer.isDestroyed()) return;
         const now = performance.now();
-        const busy = document.body.dataset.flying === '1' || now - lastInput < 3000;
+        // 시동이 걸려 있다고 늘 초당 30장을 그리면 가만히 떠 있기만 해도 그래픽 카드가 쉬지 못한다 (팬이 계속 돈다)
+        // → 손을 대고 있을 때만 30장, 기체가 움직이면 15장, 제자리에 떠 있으면 4장, 다 내려와 있으면 2장
+        const touched = now - lastInput < 3000;
+        const flying = document.body.dataset.flying === '1';
+        const moving = flying && document.body.dataset.moving !== '0';
+        const busy = flying || touched;
         // 받을 조각이 남아 있으면 쉬지 않는다 (전에는 손을 떼고 3초 뒤 초당 2장면으로 떨어져, 남은 조각이 아주 천천히 떴다).
         // 끝내 못 받는 조각 때문에 계속 돌지 않도록, 받는 일이 15초 동안 조금도 나아가지 않으면 그만둔다
         // (전에는 '조작이 없은 지 20초'로 끊어서, 손을 대지 않고 기다리면 먼 곳 건물이 끝내 다 들어오지 않았다)
@@ -268,7 +273,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
         const hands = options.interactive && handsOn(); // 끄는 동안에는 낼 수 있는 만큼 낸다 (손을 떼면 다시 30장)
         const rate = loading || hands ? 240 : calmRate;
         if (options.interactive && viewer.targetFrameRate !== rate) viewer.targetFrameRate = rate;
-        const every = loading || hands ? 0 : busy ? (options.interactive ? 33 : handsOn() ? 300 : 120) : 500;
+        const every = loading || hands ? 0 : busy ? (options.interactive ? (touched ? 33 : moving ? 66 : 250) : handsOn() ? 300 : moving ? 120 : 400) : 500;
         if (every === 500) restedAt.set(viewer, now); // 일부러 쉬는 중: 느린 장비로 잘못 알고 화질을 낮추지 않게
         if (now - last >= every) { last = now; scene.requestRender(); }
         window.requestAnimationFrame(tick);

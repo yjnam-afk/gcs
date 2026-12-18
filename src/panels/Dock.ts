@@ -361,6 +361,8 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
     kill.hidden = !flying;
     // 지도가 쉴지 말지 정하는 신호: 한 대라도 시동이 걸려 있으면 계속 그린다
     document.body.dataset.flying = Object.values(ctx.store.state.vehicles).some((v) => v.frame?.armed) ? '1' : '0';
+    // 시동만 걸려 있고 제자리인지, 실제로 움직이는지: 제자리면 지도를 드문드문만 그린다
+    document.body.dataset.moving = Object.values(ctx.store.state.vehicles).some((v) => v.frame?.armed && (v.frame.groundSpeedMs > 0.5 || Math.abs(v.frame.climbRateMs) > 0.3)) ? '1' : '0';
     checkTool.hidden = flying;
     el.classList.toggle('empty', ![...actions.children].some((c) => !(c as HTMLElement).hidden));
     followTool.classList.toggle('on', !!real('.follow-toggle')?.classList.contains('active'));
