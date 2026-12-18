@@ -6,6 +6,7 @@
 import { createReadStream, existsSync, readFileSync, statSync, readdirSync } from 'node:fs';
 import { brotliCompress, brotliCompressSync, constants as zc, createGzip, gzipSync } from 'node:zlib';
 import { spawn, type ChildProcess } from 'node:child_process';
+import { constants as osConstants, setPriority } from 'node:os';
 import { createServer, request as httpRequest, type IncomingMessage, type ServerResponse } from 'node:http';
 import { dirname, extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -43,9 +44,12 @@ const twinBundle = join(here, '..', 'dist-twin', 'server.js');
 //   1번: 그 밖의 것 (Unity 가 받는 지형·바닥·건물 타일)
 //   2번: 받아 둔 것을 그대로 건네는 것 (실사 건물 · 항공사진 · 음영). 계산이 없어 빠르다 → 바닥 그림 계산 뒤에 줄 서지 않게 따로 둔다
 const TWIN_COUNT = 3;
+const BAKE_INDEX = 3;
+/** TWIN_BAKE=0 이면 미리 그리는 프로세스를 띄우지 않는다 (시험 서버가 운용 서버와 같은 저장 폴더에 같이 쓰지 않게) */
+const BAKE_ON = process.env.TWIN_BAKE !== '0';
 const RELAY_PATHS = /^\/twin\/(vworld3d|vworld3d-2|ground|hillshade)(\/|\?|$)/;
 const WEB_PATHS = /^\/twin\/(map|paint|lanes|names|search|road-widths|road-path|hillshade|vworld3d|vworld3d-2|hdmap-status|airspace|ground|forest|forest-height|forest-stands)(\/|\?|$)/;
-const twins: Array<ChildProcess | null> = Array.from({ length: TWIN_COUNT }, () => null);
+const twins: Array<ChildProcess | null> = Array.from({ length: TWIN_COUNT + 1 }, () => null);
 let twinRestarts = 0;
 let closing = false;
 function startTwin(i = 0): void {
@@ -55,8 +59,11 @@ function startTwin(i = 0): void {
   }
   const startedAt = Date.now();
   // 실측 차선 자동 받기와 바닥 미리 만들기는 0번만 한다 (둘이 같은 파일을 같이 쓰지 않게)
-  const env = { ...process.env, TWIN_PORT: String(twinPort + i), ...(i === 0 ? {} : { TWIN_HDMAP_AUTO: '0', TWIN_WARM: '0' }), ...(i === 2 ? { TWIN_ROLE: 'relay' } : {}) };
-  const child = spawn(process.execPath, [join(here, 'twin-worker.ts')], { cwd: join(here, '..'), env, stdio: 'inherit' });
+  // 3번: 바닥을 미리 그리는 프로세스. 화면 요청을 받지 않고, 낮은 우선순위로 그리기만 한다
+  const bake = i === BAKE_INDEX;
+  const env = { ...process.env, TWIN_PORT: String(twinPort + i), ...(BAKE_ON ? { TWIN_BAKE_PORT: String(twinPort + BAKE_INDEX) } : {}), TWIN_MAIN_PORT: String(twinPort), ...(i === 0 ? {} : { TWIN_HDMAP_AUTO: '0', TWIN_WARM: '0' }), ...(i === 2 ? { TWIN_ROLE: 'relay' } : {}), ...(bake ? { TWIN_ROLE: 'bake' } : {}) };
+  const child = spawn(process.execPath, [...(bake ? ['--max-old-space-size=1500'] : []), join(here, 'twin-worker.ts')], { cwd: join(here, '..'), env, stdio: 'inherit' });
+  if (bake && child.pid) { try { setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL); } catch { /* 우선순위를 못 낮춰도 돈다 */ } }
   twins[i] = child;
   child.once('exit', (code) => {
     twins[i] = null;
@@ -68,7 +75,7 @@ function startTwin(i = 0): void {
     setTimeout(() => startTwin(i), wait);
   });
 }
-for (let i = 0; i < TWIN_COUNT; i += 1) startTwin(i);
+for (let i = 0; i < TWIN_COUNT + (BAKE_ON ? 1 : 0); i += 1) startTwin(i);
 for (const sig of ['SIGINT', 'SIGTERM'] as const) process.on(sig, () => { closing = true; for (const t of twins) t?.kill(); process.exit(0); });
 // 링크는 어떤 오류에도 내려가지 않게 한다 (비행 중 화면이 끊기면 안 된다)
 process.on('uncaughtException', (err) => console.error('[gcs] 처리하지 못한 오류 (계속 실행):', err));
@@ -83,7 +90,7 @@ const handle = (req: IncomingMessage, res: ServerResponse): void => {
   if (req.url?.startsWith('/twin/')) {
     // 웹 지도용은 0번, 나머지는 1번. 맡은 쪽이 죽어 있으면 살아 있는 쪽이 대신 받는다
     const want = RELAY_PATHS.test(req.url) ? 2 : WEB_PATHS.test(req.url) ? 0 : 1;
-    const idx = twins[want] ? want : twins.findIndex((t) => t !== null);
+    const idx = twins[want] ? want : twins.findIndex((t, k) => t !== null && k < TWIN_COUNT);
     if (idx < 0) {
       res.writeHead(503, { 'Retry-After': '3' }).end();
       return;

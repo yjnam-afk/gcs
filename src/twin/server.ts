@@ -208,6 +208,21 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         catch (err) { console.warn('[twin] 지역 검색 실패:', err instanceof Error ? err.message : 'unknown'); return sendJson(res, { places: [], error: '지역 검색 서비스에 연결하지 못함' }); }
       }
       if (path === 'hdmap-status') return sendJson(res, hdmapAutoStatus());
+      // 미리 그리는 프로세스가 묻는다: 이 자리의 실측 차선을 다 받았는가 (안 받았으면 받기 시작한다)
+      const hw = /^hdmap-want\/([\d.]+)\/([\d.]+)\/([\d.]+)\/([\d.]+)$/.exec(path);
+      if (hw) {
+        const [w, s, e, n] = hw.slice(1).map(Number);
+        const settled = hdmapSettled(w, s, e, n);
+        if (!settled) wantHdmap(w, s, e, n);
+        return sendJson(res, { settled });
+      }
+      if (path === 'bake-status') { void readFile(BAKE_STATUS, 'utf8').then((t) => sendJson(res, JSON.parse(t)), () => sendJson(res, { running: false })); return true; }
+      if (IS_BAKE) {
+        const now = /^bake\/now\/(\d+)\/(\d+)\/(\d+)$/.exec(path);
+        if (now) { bakeUrgent(Number(now[1]), Number(now[2]), Number(now[3])); return sendJson(res, { ok: true }); }
+        const ar = /^bake\/area\/([\d.]+)\/([\d.]+)$/.exec(path);
+        if (ar) { bakeAround(Number(ar[1]), Number(ar[2])); return sendJson(res, { ok: true }); }
+      }
       if (path === 'airspace') return sendJson(res, await nationalAirspace(...pointOf(url)));
       // 임상도: 나무 높이(점 여러 개) · 둘레 숲 이름표 · 계절 색 타일
       if (path === 'forest-height') {
@@ -388,6 +403,13 @@ const painting = new Map<string, Promise<Paint | null>>();
 async function paintFor(z: number, x: number, y: number): Promise<{ png: Uint8Array | null; keep: boolean } | null> {
   const key = `${z}_${x}_${y}`;
   const file = join(PAINT_DIR, `${key}.png`);
+  // 미리 그리는 프로세스가 있으면 여기서는 절대 그리지 않는다: 있는 것만 바로 주고, 없는 장은 그쪽에 먼저 그려 달라고 한다
+  if (BAKE_PORT && !IS_BAKE) {
+    const ready = await readFile(file).catch(() => null);
+    if (ready) return { png: ready, keep: true };
+    askBake(`now/${z}/${x}/${y}`);
+    return { png: await oldPaint(z, x, y), keep: false };
+  }
   // 넓은 장(줌 13·14)은 만드는 데 오래 걸린다 (줌 15 칸 16~64개의 자료). 화면을 그동안 세워 두지 않는다:
   // 만들어 둔 것이 있으면 그것을, 없으면 없다고 바로 답하고 뒤에서 한 장씩 만들어 둔다 (다음에 열 때 나온다)
   if (z < 15) {
@@ -422,6 +444,134 @@ function repaint(z: number, x: number, y: number): void {
 }
 /** 넓은 장(줌 13·14)을 뒤에서 한 장씩 만드는 줄 */
 let wideQueue: Promise<void> = Promise.resolve();
+
+// ---------------------------------------------------------------- 미리 그리기 (따로 도는 프로세스)
+// 지도를 볼 때 그리면 처음 보는 자리마다 몇 초씩 늦는다. 그리는 일은 이 프로세스가 미리 해 두고, 화면에는 만들어 둔 것만 준다.
+const BAKE_PORT = Number(process.env.TWIN_BAKE_PORT) || 0;
+const IS_BAKE = process.env.TWIN_ROLE === 'bake';
+const BAKE_STATUS = join(DATA_DIR, 'cache', 'bake-status.json');
+const BAKE_LIST = join(DATA_DIR, 'bake.json');
+function askBake(what: string): void {
+  void fetch(`http://127.0.0.1:${BAKE_PORT}/twin/bake/${what}`, { signal: AbortSignal.timeout(3000) }).catch(() => undefined);
+}
+type BakeTile = [number, number, number];
+interface BakeRegion { name: string; lon: number; lat: number; radiusKm: number; maxZoom?: number }
+const bakeNow: BakeTile[] = [];
+const bakeNowSet = new Set<string>();
+const bakeAreas: BakeTile[][] = [];
+const bakeAreaSeen = new Set<string>();
+function bakeUrgent(z: number, x: number, y: number): void {
+  const k = `${z}_${x}_${y}`;
+  if (!(z >= 13 && z <= 18) || bakeNowSet.has(k) || bakeNow.length > 4000) return;
+  bakeNowSet.add(k);
+  bakeNow.push([z, x, y]);
+}
+/** 한 자리 둘레의 장들: 고운 단계는 가까이만, 가운데에서 가까운 것부터 */
+function tilesAround(lon: number, lat: number, rings: ReadonlyArray<readonly [number, number]>): BakeTile[] {
+  const todo: Array<[number, number, number, number]> = [];
+  rings.forEach(([z, radiusM], order) => {
+    const n = 2 ** z;
+    const tx = (lo: number): number => ((lo + 180) / 360) * n;
+    const ty = (la: number): number => ((1 - Math.log(Math.tan((la * Math.PI) / 180) + 1 / Math.cos((la * Math.PI) / 180)) / Math.PI) / 2) * n;
+    const dLat = radiusM / 110_540, dLon = radiusM / (111_320 * Math.cos((lat * Math.PI) / 180));
+    const cx = tx(lon), cy = ty(lat);
+    for (let x = Math.floor(tx(lon - dLon)); x <= Math.floor(tx(lon + dLon)); x += 1) for (let y = Math.floor(ty(lat + dLat)); y <= Math.floor(ty(lat - dLat)); y += 1) todo.push([z, x, y, order * 1e7 + Math.hypot(x + 0.5 - cx, y + 0.5 - cy)]);
+  });
+  todo.sort((a, b) => a[3] - b[3]);
+  return todo.map(([z, x, y]) => [z, x, y]);
+}
+function bakeAround(lon: number, lat: number): void {
+  const cell = `${Math.round(lon * 50)}_${Math.round(lat * 50)}`;
+  if (!(lon > 124 && lon < 132 && lat > 33 && lat < 39) || bakeAreaSeen.has(cell)) return;
+  bakeAreaSeen.add(cell);
+  bakeAreas.push(tilesAround(lon, lat, [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000]]));
+}
+const bakeSettled = new Set<string>();
+/** 이 장 자리의 실측 차선을 0번 프로세스가 다 받을 때까지 기다린다 (최대 90초). 받기 전에 그리면 차선 없는 그림이 남는다 */
+async function bakeWaitHdmap(z: number, x: number, y: number): Promise<void> {
+  const port = Number(process.env.TWIN_MAIN_PORT) || 0;
+  if (!port) return;
+  const k = 2 ** Math.max(0, z - 15);
+  const cz = Math.min(z, 15), cx = Math.floor(x / k), cy = Math.floor(y / k);
+  const key = `${cz}_${cx}_${cy}`;
+  if (bakeSettled.has(key)) return;
+  const b = tileBounds(cz, cx, cy);
+  if (b.east - b.west > 0.09 || b.north - b.south > 0.09) { bakeSettled.add(key); return; }
+  for (let i = 0; i < 45; i += 1) {
+    const r = await fetch(`http://127.0.0.1:${port}/twin/hdmap-want/${b.west}/${b.south}/${b.east}/${b.north}`, { signal: AbortSignal.timeout(5000) }).then((v) => v.json() as Promise<{ settled: boolean }>, () => null);
+    if (!r || r.settled) break;
+    await new Promise((res) => setTimeout(res, 2000));
+  }
+  bakeSettled.add(key);
+  if (bakeSettled.size > 50_000) bakeSettled.clear();
+}
+if (IS_BAKE) {
+  setTimeout(() => { void bakeLoop(); }, 1500);
+}
+async function bakeLoop(): Promise<void> {
+  const month = (): number => new Date().getMonth() + 1;
+  const has = async (z: number, x: number, y: number): Promise<boolean> => {
+    const [a, b] = await Promise.all([stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null), stat(join(DATA_DIR, 'cache', 'mapTile1', `${z}_${x}_${y}_${month()}.jpg`)).catch(() => null)]);
+    return !!a && !!b && a.mtimeMs <= b.mtimeMs;
+  };
+  const status = { running: true, region: '', done: 0, total: 0, made: 0, perTileMs: 0, startedAt: new Date().toISOString(), updatedAt: '' };
+  let spentMs = 0;
+  const one = async (z: number, x: number, y: number): Promise<boolean> => {
+    if (await has(z, x, y)) return false;
+    const t0 = Date.now();
+    await bakeWaitHdmap(z, x, y);
+    const t1 = Date.now();
+    const paint = await paintTile(z, x, y, true).catch(() => null);
+    if (paint) await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
+    status.made += 1;
+    spentMs += Date.now() - t1;
+    status.perTileMs = Math.round(spentMs / status.made);
+    void t0;
+    return true;
+  };
+  const report = (): void => { status.updatedAt = new Date().toISOString(); saveLater(BAKE_STATUS, JSON.stringify(status)); };
+  /** 급한 것(화면이 방금 찾은 장, 화면이 가 있는 자리)을 먼저 */
+  const urgent = async (): Promise<void> => {
+    for (;;) {
+      const t = bakeNow.pop();
+      if (t) { bakeNowSet.delete(`${t[0]}_${t[1]}_${t[2]}`); await one(t[0], t[1], t[2]); continue; }
+      const list = bakeAreas[0];
+      if (!list) return;
+      const a = list.shift();
+      if (!a) { bakeAreas.shift(); continue; }
+      await one(a[0], a[1], a[2]);
+    }
+  };
+  // 지금 띄운 자리와 최근에 본 자리부터
+  const simLon = Number(process.env.GCS_SIM_LON), simLat = Number(process.env.GCS_SIM_LAT);
+  if (simLon && simLat) bakeAround(simLon, simLat);
+  const recent = await readFile(AREAS_FILE, 'utf8').then((t) => JSON.parse(t) as Array<[number, number]>, () => [] as Array<[number, number]>);
+  for (const [lon, lat] of recent.slice(0, 8)) if (Number.isFinite(lon) && Number.isFinite(lat)) bakeAround(lon, lat);
+  await urgent();
+  // 그다음 정해 둔 구역을 통째로 (bake.json). 없으면 지금 띄운 자리 둘레 12 km
+  const regions = await readFile(BAKE_LIST, 'utf8').then((t) => JSON.parse(t) as BakeRegion[], () => (simLon && simLat ? [{ name: '운용 구역', lon: simLon, lat: simLat, radiusKm: 12 }] : []) as BakeRegion[]);
+  for (const r of regions) {
+    if (!(Number.isFinite(r.lon) && Number.isFinite(r.lat) && r.radiusKm > 0)) continue;
+    const m = r.radiusKm * 1000;
+    const list = tilesAround(r.lon, r.lat, ([[15, m], [16, m], [17, m], [18, m], [14, m], [13, m]] as Array<[number, number]>).filter(([z]) => z <= (r.maxZoom ?? 18)));
+    status.region = r.name; status.total = list.length; status.done = 0;
+    console.info(`[bake] ${r.name}: ${list.length}장을 미리 그린다`);
+    report();
+    for (const [z, x, y] of list) {
+      await urgent();
+      const fresh = await one(z, x, y);
+      status.done += 1;
+      if (fresh && status.made % 25 === 0) report();
+      if (fresh && status.made % 500 === 0) console.info(`[bake] ${r.name} ${status.done}/${status.total} · 새로 ${status.made}장 · 한 장 ${status.perTileMs} ms`);
+    }
+    report();
+    console.info(`[bake] ${r.name} 끝: ${status.total}장`);
+  }
+  status.running = false; status.region = '';
+  report();
+  // 남은 일이 없으면 화면이 찾는 것만 기다린다
+  for (;;) { await urgent(); await new Promise((res) => setTimeout(res, 500)); }
+}
 
 /** 화면이 지금 기다리는 바닥 그림 수. 미리 만들기(뒤에서 하는 일)는 이것이 0 이 될 때까지 비켜 선다 */
 let screenWaiting = 0;
@@ -507,9 +657,16 @@ if (process.env.TWIN_WARM !== '0') {
 let warming: Promise<void> = Promise.resolve();
 function warmPaint(lon: number, lat: number): void {
   const cell = `${Math.round(lon * 50)}_${Math.round(lat * 50)}`; // 약 2 km 칸에 한 번
+  if (BAKE_PORT && !IS_BAKE) {
+    if (warmed.has(cell)) return;
+    warmed.add(cell);
+    rememberArea(lon, lat);
+    askBake(`area/${lon.toFixed(4)}/${lat.toFixed(4)}`);
+    return;
+  }
   if (warmed.has(cell) || process.env.TWIN_WARM === '0') return;
   warmed.add(cell);
-  rememberArea(lon, lat);
+  if (!IS_BAKE) rememberArea(lon, lat);
   const todo: Array<[number, number, number, number]> = [];
   for (const [z, radiusM] of [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000]] as const) {
     const n = 2 ** z;
