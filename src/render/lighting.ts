@@ -193,7 +193,8 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
     if (!(scene.light instanceof SunLight)) scene.light = new SunLight();
     scene.light.intensity = 2;
   }
-  const nightDim = keepVisible ? 0.42 + 0.58 * day : 1;
+  // 밤에도 색이 죽지 않게: 전에는 밝기 42% · 채도 65% 로 낮춰 지도가 거무튀튀했다
+  const nightDim = keepVisible ? 0.66 + 0.34 * day : 1;
   scene.debugShowFramesPerSecond = s.showFps;
 
   // 그림자는 지도가 다 뜬 뒤에 켠다: 받는 동안 켜 두면 건물을 장면마다 한 번 더 훑어 뜨는 시간이 늘어난다
@@ -213,9 +214,10 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   // 위성 사진 보정
   for (let i = 0; i < viewer.imageryLayers.length; i += 1) {
     const base = viewer.imageryLayers.get(i);
-    base.brightness = (s.imageryBoost ? 1.06 : 1) * nightDim;
-    base.contrast = s.imageryBoost ? 1.12 : 1;
-    base.saturation = (s.imageryBoost ? 1.18 : 1) * (keepVisible ? 0.65 + 0.35 * day : 1);
+    // 항공사진은 그대로 두면 물 빠진 색이다: 늘 조금 살리고, 「사진 보정」을 켜면 더 살린다
+    base.brightness = (s.imageryBoost ? 1.08 : 1.03) * nightDim;
+    base.contrast = s.imageryBoost ? 1.15 : 1.08;
+    base.saturation = (s.imageryBoost ? 1.28 : 1.16) * (keepVisible ? 0.9 + 0.1 * day : 1);
     base.gamma = s.imageryBoost ? 1.04 : 1;
   }
   const shadowMap = viewer.shadowMap;
@@ -231,8 +233,8 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
     // 「밤에도 보이게」에서는 땅의 햇빛 명암을 끄는데, 그러면 하늘이 해와 상관없이 늘 한낮 색으로 그려진다
     // → 하늘은 해 높이에 맞춰 직접 어둡게 한다 (땅은 어둑한데 하늘만 환하지 않게)
     const dark = keepVisible && !sunUp ? 1 - day : 0;
-    scene.skyAtmosphere.brightnessShift = -0.92 * dark;
-    scene.skyAtmosphere.saturationShift = -0.35 * dark;
+    scene.skyAtmosphere.brightnessShift = -0.82 * dark;
+    scene.skyAtmosphere.saturationShift = -0.15 * dark;
   }
   // 땅에 대기색을 덧입히면 항공사진이 청록으로 물든다: 사진 색 그대로 둔다
   scene.globe.showGroundAtmosphere = false;
