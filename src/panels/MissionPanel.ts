@@ -1004,7 +1004,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (draft && !draftChecked) void runCheck();
     if (fleet && fleetKey(fleet) !== fleetCheckedFor) void runFleetCheck();
     let html = '';
-    const messageHtml = message ? `<div class="mission-message${working ? ' working' : ''}">${escapeHtml(message)}${working ? ` · ${Math.round((Date.now() - workingSince) / 1000)}초` : ''}</div>` : '';
+    const messageHtml = message ? `<div class="mission-message${working ? ' working' : /실패|못했|못 |없습니다|없음/.test(message) ? ' fail' : /✓/.test(message) ? ' ok' : ''}" role="status">${escapeHtml(message)}${working ? ` · ${Math.round((Date.now() - workingSince) / 1000)}초` : ''}</div>` : '';
     // 다시 만드는 동안에는 진행 문구를 맨 위에 두고 이전 결과는 흐리게 한다 (새 결과로 착각하지 않게)
     if (draft) {
       html += `<div class="mission-subtitle"><span class="step-no">3</span>점검 (올리기 전 초안)</div><div>${escapeHtml(draft.name)} · ${draft.items.length}개 항목 <span class="legend draft">지도의 주황 점선</span></div>`;
