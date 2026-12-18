@@ -117,6 +117,8 @@ export function createMessagePanel(ctx: PanelContext): Panel {
     for (const { kind, box } of kindBoxes) box.checked = auto.config.kinds[kind];
     const seen = new Set<string>();
     let emergencyOpen = false;
+    // 접혀 있을 때 아래에 붙는 줄: 지금 살아 있는 알림이 모두 몇 건인지
+    alertList.dataset.more = `알림 모두 ${alerts.filter((a) => a.active && !a.acked).length}건 · 올리면 펼침`;
     alerts.forEach((alert, index) => {
       seen.add(alert.id);
       let card = cards.get(alert.id);

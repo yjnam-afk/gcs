@@ -1453,7 +1453,7 @@ body.outdoor .dock { height: 60px; }
   body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card.acked,
   body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card.resolved { display: none; }
   body.lean:not(.detail-open) .message-panel .alert-list:hover { max-height: calc(100vh - 120px); overflow-y: auto; }
-  body.lean:not(.detail-open) .message-panel .alert-list:has(.alert-card:nth-child(3)):not(:hover)::after { content: '알림 더 있음'; align-self: flex-end; padding: 4px 12px; border-radius: 999px; background: #0b0c0e; color: rgba(255, 255, 255, 0.8); font-size: 12px; border: 1px solid rgba(255, 255, 255, 0.25); }
+  body.lean:not(.detail-open) .message-panel .alert-list:has(.alert-card:nth-child(3)):not(:hover)::after { content: attr(data-more); order: 99999; align-self: flex-end; padding: 4px 12px; border-radius: 999px; background: #0b0c0e; color: rgba(255, 255, 255, 0.8); font-size: 12px; border: 1px solid rgba(255, 255, 255, 0.25); }
   body.lean:not(.detail-open) .message-panel .alert-card.emergency { width: 340px; box-sizing: border-box; padding: 10px 14px 10px 48px; animation: none; box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5); }
   body.lean:not(.detail-open) .message-panel .alert-card.emergency::before { left: 12px !important; top: 11px !important; width: 24px !important; height: 24px; font-size: 15px; }
   body.lean:not(.detail-open) .message-panel .alert-card.emergency .alert-title { font-size: 15px; }
