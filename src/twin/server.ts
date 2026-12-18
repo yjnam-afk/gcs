@@ -467,7 +467,7 @@ let wideQueue: Promise<void> = Promise.resolve();
 const BAKE_PORT = Number(process.env.TWIN_BAKE_PORT) || 0;
 const IS_BAKE = process.env.TWIN_ROLE === 'bake';
 /** 미리 그리기: 메모리를 이만큼 쓰고 있으면 한 장씩만 그린다 (한도는 server/main.ts 의 --max-old-space-size) */
-const BAKE_HEAP_SOFT = 550 * 1024 * 1024;
+const BAKE_HEAP_SOFT = 850 * 1024 * 1024;
 const BAKE_STATUS = join(DATA_DIR, 'cache', 'bake-status.json');
 const BAKE_LIST = join(DATA_DIR, 'bake.json');
 function askBake(what: string): void {
@@ -508,23 +508,35 @@ function bakeAround(lon: number, lat: number): void {
   while (bakeAreas.length > 24) { const gone = bakeAreas.pop() as BakeTile[] & { cell?: string }; if (gone.cell) bakeAreaSeen.delete(gone.cell); }
 }
 const bakeSettled = new Set<string>();
-/** 이 장 자리의 실측 차선을 0번 프로세스가 다 받을 때까지 기다린다 (최대 90초). 받기 전에 그리면 차선 없는 그림이 남는다 */
-async function bakeWaitHdmap(z: number, x: number, y: number): Promise<void> {
+/** 실측 차선을 아직 받는 중이라 미뤄 둔 장: 처음 미룬 때 */
+const bakeHeld = new Map<string, number>();
+/**
+ * 이 장 자리의 실측 차선을 0번 프로세스가 다 받았는가 (받기 전에 그리면 차선 없는 그림이 남는다).
+ * 기다리지 않는다: 예전에는 줄 여섯이 저마다 90초씩 서 있어 처음 가는 곳에서 1분에 몇 장밖에 못 만들었다.
+ * 아직이면 미뤄 두고 다른 장을 만든다. 90초가 지나도 아직이면 그냥 그린다
+ */
+async function bakeHdmapReady(z: number, x: number, y: number): Promise<boolean> {
   const port = Number(process.env.TWIN_MAIN_PORT) || 0;
-  if (!port) return;
+  if (!port) return true;
   const k = 2 ** Math.max(0, z - 15);
   const cz = Math.min(z, 15), cx = Math.floor(x / k), cy = Math.floor(y / k);
   const key = `${cz}_${cx}_${cy}`;
-  if (bakeSettled.has(key)) return;
+  if (bakeSettled.has(key)) return true;
   const b = tileBounds(cz, cx, cy);
-  if (b.east - b.west > 0.09 || b.north - b.south > 0.09) { bakeSettled.add(key); return; }
-  for (let i = 0; i < 45; i += 1) {
+  let ok = b.east - b.west > 0.09 || b.north - b.south > 0.09;
+  if (!ok) {
     const r = await fetch(`http://127.0.0.1:${port}/twin/hdmap-want/${b.west}/${b.south}/${b.east}/${b.north}`, { signal: AbortSignal.timeout(5000) }).then((v) => v.json() as Promise<{ settled: boolean }>, () => null);
-    if (!r || r.settled) break;
-    await new Promise((res) => setTimeout(res, 2000));
+    ok = !r || r.settled;
   }
-  bakeSettled.add(key);
-  if (bakeSettled.size > 50_000) bakeSettled.clear();
+  const tile = `${z}_${x}_${y}`;
+  if (!ok) {
+    const since = bakeHeld.get(tile) ?? Date.now();
+    bakeHeld.set(tile, since);
+    if (Date.now() - since < 90_000 && bakeHeld.size < 20_000) return false;
+  }
+  bakeHeld.delete(tile);
+  if (ok) { bakeSettled.add(key); if (bakeSettled.size > 50_000) bakeSettled.clear(); }
+  return true;
 }
 if (IS_BAKE) {
   // 미리 그리기는 남는 힘으로만 한다: 운용자가 지도를 보는 동안 CPU 를 빼앗지 않게 우선순위를 가장 낮춘다
@@ -554,7 +566,15 @@ async function bakeLoop(): Promise<void> {
   };
   const draw = async (z: number, x: number, y: number): Promise<boolean> => {
     const t0 = Date.now();
-    await bakeWaitHdmap(z, x, y);
+    // 바닥 그림이 이미 있으면 합치기만 한다 (숲 색이 바뀌어 다시 합칠 때: 실측 차선을 기다리거나 다시 그릴 일이 없다)
+    const ready = await readFile(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null);
+    if (ready) {
+      await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => ({ png: ready, keep: true })).catch(() => null);
+      status.made += 1;
+      status.perTileMs = Math.round((Date.now() - bakeStart) / status.made);
+      return true;
+    }
+    if (!(await bakeHdmapReady(z, x, y))) return false;
     const t1 = Date.now();
     const paint = await paintTile(z, x, y, true).catch(() => null);
     if (paint) await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
@@ -582,6 +602,12 @@ async function bakeLoop(): Promise<void> {
       for (let t = pull(); t; t = pull()) await one(t[0], t[1], t[2]);
     }));
   };
+  // 미뤄 둔 장(실측 차선을 받는 중이던 자리)을 5초마다 다시 본다
+  setInterval(() => {
+    if (!bakeHeld.size) return;
+    for (const key of [...bakeHeld.keys()].slice(0, 600)) { const [z, x, y] = key.split('_').map(Number); bakeUrgent(z, x, y); }
+    void urgent();
+  }, 5000).unref();
   // 지금 띄운 자리와 최근에 본 자리부터
   const simLon = Number(process.env.GCS_SIM_LON), simLat = Number(process.env.GCS_SIM_LAT);
   if (simLon && simLat) bakeAround(simLon, simLat);

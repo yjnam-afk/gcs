@@ -97,7 +97,7 @@ function cell(cx: number, cy: number): Promise<Stand[]> {
     })();
     hit.catch(() => cells.delete(key));
     cells.set(key, hit);
-    if (cells.size > 12) cells.delete(cells.keys().next().value as string);
+    if (cells.size > 4) cells.delete(cells.keys().next().value as string);
   }
   return hit;
 }
