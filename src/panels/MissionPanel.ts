@@ -594,8 +594,12 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   };
   for (const input of [height, reconWidth, reconLength, reconRadius, reconLaps, reconRoadLen]) input.addEventListener('change', again);
 
-  on<{ kind: ReconKind; point: GeoPoint }>(ctx.bus, 'recon-picked', ({ kind, point }) => {
+  on<{ kind: ReconKind; point: GeoPoint; size?: { w?: number; l?: number; r?: number } }>(ctx.bus, 'recon-picked', ({ kind, point, size: dragged }) => {
     lastPick = { kind, point };
+    // 지도에서 끌어 정한 크기를 칸에 넣는다 (그 뒤로는 칸에서 고쳐도 된다)
+    if (dragged?.w) reconWidth.value = String(dragged.w);
+    if (dragged?.l) reconLength.value = String(dragged.l);
+    if (dragged?.r) reconRadius.value = String(dragged.r);
     if (!open) toggle();
     const list = targets();
     const missing = list.filter((v) => !v.info.home);

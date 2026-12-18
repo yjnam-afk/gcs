@@ -82,6 +82,8 @@ export function createMapView(ctx: PanelContext): Panel {
   // 지점 고르기: 지도를 눌러도 되고, 좌표(위경도 · 도분초 · MGRS · UTM)를 쳐 넣어도 된다
   const pickHint = h('div', 'pick-hint');
   const pickText = h('span', 'pick-text', '지도에서 누르기');
+  /** 구역을 끄는 동안 안내 줄에 보일 크기 */
+  let sizingText = '';
   const pickInput = document.createElement('input');
   pickInput.className = 'pick-input';
   pickInput.type = 'search';
@@ -805,10 +807,10 @@ export function createMapView(ctx: PanelContext): Panel {
     drawPickedPath();
     // 누구에게 시키는 중인지 늘 앞에 붙인다
     const whom = state.pickingPoint ? '' : state.groupAll ? `${groupMembers(state).length}대 · ` : ctx.store.selected ? `${vehicleName(ctx.store.selected.info.sysId)} · ` : '';
-    setText(pickText, whom + (state.pickingPath ? `경로 찍기 ${state.pickingPath.length} · Enter 완료` : state.pickingRecon === 'grid' ? '수색 중심 찍기'
-      : state.pickingRecon === 'orbit' ? '감시 지점 찍기'
-      : state.pickingRecon === 'perimeter' ? '구역 중심 찍기'
-      : state.pickingRecon === 'spiral' ? '마지막 본 곳 찍기'
+    setText(pickText, sizingText || whom + (state.pickingPath ? `경로 찍기 ${state.pickingPath.length} · Enter 완료` : state.pickingRecon === 'grid' ? '수색 중심 누르기 · 끌면 크기'
+      : state.pickingRecon === 'orbit' ? '감시 지점 누르기 · 끌면 반지름'
+      : state.pickingRecon === 'perimeter' ? '구역 중심 누르기 · 끌면 크기'
+      : state.pickingRecon === 'spiral' ? '마지막 본 곳 누르기 · 끌면 크기'
       : state.pickingRecon === 'delivery' ? '수송 목적지 찍기'
       : state.pickingPoint === 'rally' ? '랠리 지점 찍기'
       : state.pickingPoint === 'zone' ? '구역 중심 찍기'
@@ -1300,6 +1302,59 @@ export function createMapView(ctx: PanelContext): Panel {
     const point = pointAt(event.position);
     if (point) openMenu(point, event.position);
   }, ScreenSpaceEventType.RIGHT_CLICK);
+  // ----- 구역 크기는 끌어서 정한다: 누른 곳이 중심, 끈 만큼이 크기 (숫자를 치지 않아도 되게). 그냥 누르면 지금 값 그대로 -----
+  let sizing: { kind: 'grid' | 'orbit' | 'perimeter' | 'spiral'; center: GeoPoint; from: Cartesian2; size: { w?: number; l?: number; r?: number } | null } | null = null;
+  const sizeLine = viewer.entities.add({ show: false, polyline: { positions: [], width: 3, clampToGround: true, material: Color.WHITE } });
+  const snap = (v: number, lo: number, hi: number): number => Math.min(hi, Math.max(lo, Math.round(v / 10) * 10));
+  function endSizing(): void {
+    sizing = null;
+    sizingText = '';
+    sizeLine.show = false;
+    viewer.scene.screenSpaceCameraController.enableInputs = true;
+  }
+  handler.setInputAction((event: ScreenSpaceEventHandler.PositionedEvent) => {
+    const kind = ctx.store.state.pickingRecon;
+    if (compact || !kind || kind === 'delivery') return;
+    const center = pointAt(event.position);
+    if (!center) return;
+    sizing = { kind, center, from: Cartesian2.clone(event.position), size: null };
+    viewer.scene.screenSpaceCameraController.enableInputs = false;
+  }, ScreenSpaceEventType.LEFT_DOWN);
+  handler.setInputAction((event: ScreenSpaceEventHandler.MotionEvent) => {
+    if (!sizing) return;
+    if (Cartesian2.distance(sizing.from, event.endPosition) < 12) return;
+    const at = pointAt(event.endPosition);
+    if (!at) return;
+    const c = sizing.center;
+    const northM = (at.latDeg - c.latDeg) * 110_540;
+    const eastM = (at.lonDeg - c.lonDeg) * 111_320 * Math.cos(CesiumMath.toRadians(c.latDeg));
+    let ring: GeoPoint[];
+    if (sizing.kind === 'orbit') {
+      const r = snap(Math.hypot(northM, eastM), 30, 1000);
+      sizing.size = { r };
+      ring = Array.from({ length: 49 }, (_, i) => offsetM(c, Math.cos((i / 48) * Math.PI * 2) * r, Math.sin((i / 48) * Math.PI * 2) * r));
+      sizingText = `반지름 ${r} m · 놓으면 만든다`;
+    } else {
+      let w = snap(Math.abs(eastM) * 2, 60, 2000);
+      let l = snap(Math.abs(northM) * 2, 60, 2000);
+      if (sizing.kind === 'spiral') w = l = Math.max(w, l);
+      sizing.size = { w, l };
+      ring = [[l / 2, w / 2], [l / 2, -w / 2], [-l / 2, -w / 2], [-l / 2, w / 2], [l / 2, w / 2]].map(([n, e]) => offsetM(c, n, e));
+      sizingText = `가로 ${w} m · 세로 ${l} m · 놓으면 만든다`;
+    }
+    sizeLine.polyline!.positions = new ConstantProperty(ring.map((p) => Cartesian3.fromDegrees(p.lonDeg, p.latDeg)));
+    sizeLine.show = true;
+    setText(pickText, sizingText);
+  }, ScreenSpaceEventType.MOUSE_MOVE);
+  handler.setInputAction(() => {
+    if (!sizing) return;
+    const { kind, center, size } = sizing;
+    endSizing();
+    // 끌지 않았으면 뒤따르는 누르기(LEFT_CLICK)가 지금 값으로 만든다
+    if (!size) return;
+    ctx.store.update((st) => { st.pickingRecon = null; });
+    emit(ctx.bus, 'recon-picked', { kind, point: center, size });
+  }, ScreenSpaceEventType.LEFT_UP);
   // 디지털 트윈 화면에서 누른 지점 (Unity 가 화면 → 실제 좌표로 바꿔 준 것)
   on<{ point: GeoPoint; x: number; y: number; right: boolean }>(ctx.bus, 'twin-pick', (p) => {
     if (compact) return;
