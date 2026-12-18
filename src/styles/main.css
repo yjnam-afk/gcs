@@ -282,6 +282,11 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 /* 초안이 있는 동안: 결과가 접힌 아래로 밀리지 않게 덜 쓰는 것을 접는다 */
 .mission-panel.has-draft .hide-on-draft { display: none; }
 .mission-report.stale > :not(.mission-message) { opacity: 0.35; }
+.mission-preview { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; }
+.mission-preview[hidden] { display: none; }
+.mission-preview-play { white-space: nowrap; }
+.mission-preview-bar { width: 100%; accent-color: var(--accent); }
+.mission-preview-text { grid-column: 1 / -1; font-size: 12px; opacity: 0.8; font-variant-numeric: tabular-nums; }
 /* 임무 창이 열려 있으면 지도 안내 띠와 트윈 막대를 남은 지도의 가운데로 옮긴다 (창 밑에 깔리지 않게) */
 body.mission-open .pick-hint, body.mission-open .twin-bar { left: max(310px, calc((100vw - 796px) / 2)); max-width: calc(100vw - 830px); }
 body.mission-open .twin-bar { flex-wrap: wrap; justify-content: center; }

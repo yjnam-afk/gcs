@@ -154,7 +154,9 @@ function vehicleConditions(entry: VehicleEntry, nowMs: number, airspace: Airspac
   // 지면 근접 (이착륙 구간 제외)
   const nearHome = entry.homeDistanceM !== null && entry.homeDistanceM < THRESHOLDS.aglIgnoreHomeRadiusM;
   // 임무의 착륙 항목으로 내려오는 중이면 지면이 가까운 것이 당연하다 (여기서 자동으로 올라가면 착륙을 못 한다)
-  const landingItem = f.mode === 'AUTO' && entry.mission?.items[f.missionSeq]?.kind === 'LAND';
+  // 짐 내려놓기(94)도 일부러 내려가는 항목이다
+  const nowItem = f.mode === 'AUTO' ? entry.mission?.items[f.missionSeq] : undefined;
+  const landingItem = nowItem?.kind === 'LAND' || nowItem?.raw?.command === 94;
   if (inAir && f.altAglM !== null && !nearHome && f.mode !== 'LAND' && !landingItem && !avoiding) {
     if (f.altAglM < THRESHOLDS.aglEmergencyM) {
       out.push({

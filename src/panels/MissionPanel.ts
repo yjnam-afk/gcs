@@ -17,6 +17,7 @@ import { roofRevision, roofsUnknown } from '../core/roofs';
 import { nationalUnknown } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { reconSvg } from './icons';
+import { simAt, simulateFlight, type FlightSim } from '../mission/simulate';
 import { createPathTable } from './PathTable';
 import { detectMissionFile, fromKml, fromQgcPlan, fromWaypoints, toQgcPlan, toWaypoints } from '../mission/files';
 import { emit, escapeHtml, fleetColor, formatDistance, h, on, setHtml, setText, type PanelContext } from './Panel';
@@ -60,7 +61,19 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const more = h('details', 'mission-more hide-on-pick');
   more.append(h('summary', '', '⋯'));
   const table = createPathTable(ctx);
-  el.append(header, who, form, report, table.el, footer, more);
+  // 미리 날려 보기: 올리기 전에 경로를 시간 순서로 돌려 본다
+  const preview = h('div', 'mission-section mission-preview hide-on-pick');
+  const previewPlay = h('button', 'command mission-preview-play', '▷ 미리 날려 보기');
+  const previewBar = h('input', 'mission-preview-bar');
+  previewBar.type = 'range';
+  previewBar.min = '0';
+  previewBar.max = '1000';
+  previewBar.value = '0';
+  previewBar.setAttribute('aria-label', '미리 날려 보기 시각');
+  const previewText = h('div', 'mission-preview-text');
+  preview.append(previewPlay, previewBar, previewText);
+  preview.hidden = true;
+  el.append(header, who, form, report, preview, table.el, footer, more);
   more.append(onVehicle);
 
   /** 순서 번호가 붙은 소제목 */
@@ -704,8 +717,70 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     + grouped(c.problems).map((p) => `<div class="check fail">올릴 수 없음: ${escapeHtml(p)}</div>`).join('')
     + c.notes.map((n) => `<div class="check note">참고: ${escapeHtml(n)}</div>`).join('');
 
+  let sims: Array<{ sysId: number; sim: FlightSim }> = [];
+  let simKey = '';
+  let simT = 0;
+  let simTimer = 0;
+  const clock = (s: number): string => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+  const simLongest = (): number => sims.reduce((m, it) => Math.max(m, it.sim.totalS), 0);
+  function showPreview(shown: boolean): void {
+    const total = simLongest();
+    const first = sims[0];
+    if (!first) return;
+    const at = simAt(first.sim, simT);
+    previewBar.value = String(total > 0 ? Math.round((simT / total) * 1000) : 0);
+    setText(previewPlay, simTimer ? '❚❚ 멈춤' : '▷ 미리 날려 보기');
+    setText(previewText, `${clock(simT)} / ${clock(total)}${sims.length === 1 ? ` · 높이 ${Math.round(at.altRelM)} m · ${at.item + 1}번 항목` : ` · ${sims.length}대`}`);
+    emit(ctx.bus, 'route-preview', shown ? sims.map((it) => ({ sysId: it.sysId, ...simAt(it.sim, simT) })) : null);
+  }
+  function stopPreview(hide: boolean): void {
+    if (simTimer) window.cancelAnimationFrame(simTimer);
+    simTimer = 0;
+    if (hide) { simT = 0; emit(ctx.bus, 'route-preview', null); setText(previewPlay, '▷ 미리 날려 보기'); previewBar.value = '0'; }
+  }
+  function refreshPreview(): void {
+    const s = ctx.store.state;
+    const list = s.draftMission && s.draftSysId != null ? [{ sysId: s.draftSysId, mission: s.draftMission }] : s.fleetDraft ?? [];
+    const key = list.map((it) => `${it.sysId}:${it.mission.createdAtMs}:${it.mission.items.length}:${it.mission.items.reduce((sum, x) => sum + x.altRelM + x.latDeg + x.lonDeg + (x.raw?.params[0] ?? 0), 0).toFixed(6)}:${homeKey(s.vehicles[it.sysId])}`).join(',');
+    if (key === simKey) return;
+    simKey = key;
+    stopPreview(true);
+    sims = list.flatMap((it) => {
+      const v = s.vehicles[it.sysId];
+      const home = v?.info.home;
+      if (!v || !home) return [];
+      const p = profileOf(v);
+      const rtl = v.tuned?.RTL_ALT;
+      return [{ sysId: it.sysId, sim: simulateFlight(it.mission, home, { cruiseMs: p.cruiseMs, returnMs: p.returnSpeedMs, climbMs: 2.5, descentMs: p.descentMs, rtlAltM: typeof rtl === 'number' ? rtl / 100 : null }) }];
+    });
+    preview.hidden = !sims.length;
+    if (sims.length) { const total = simLongest(); setText(previewText, `예상 ${clock(total)}`); }
+  }
+  previewPlay.addEventListener('click', () => {
+    if (simTimer) { stopPreview(false); showPreview(true); return; }
+    const total = simLongest();
+    if (!(total > 0)) return;
+    if (simT >= total) simT = 0;
+    // 길이가 얼마든 25초쯤에 끝나게 빨리 돌린다
+    const rate = Math.max(1, total / 25);
+    let last = performance.now();
+    const tick = (now: number): void => {
+      simT = Math.min(total, simT + ((now - last) / 1000) * rate);
+      last = now;
+      simTimer = simT < total ? window.requestAnimationFrame(tick) : 0;
+      showPreview(true);
+    };
+    simTimer = window.requestAnimationFrame(tick);
+  });
+  previewBar.addEventListener('input', () => {
+    stopPreview(false);
+    simT = (Number(previewBar.value) / 1000) * simLongest();
+    showPreview(true);
+  });
+
   function render(): void {
     if (!open) return;
+    refreshPreview();
     const state = ctx.store.state;
     const list = targets();
     const draft = state.draftMission;
@@ -826,6 +901,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     }
     el.classList.toggle('open', open);
     document.body.classList.toggle('mission-open', open);
+    if (!open) stopPreview(true);
     if (!open && (ctx.store.state.pickingRecon || ctx.store.state.pickingPath)) ctx.store.update((s) => { s.pickingRecon = null; s.pickingPath = null; });
     render();
   }

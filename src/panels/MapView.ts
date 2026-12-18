@@ -72,7 +72,7 @@ export function createMapView(ctx: PanelContext): Panel {
   watchMap(viewer, canvasHost, ctx.store, ctx.session);
   // 개발 중 화면 검증용 (배포 빌드에는 들어가지 않는다)
   if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsViewer?: unknown }).__gcsViewer = viewer;
-  if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') (window as unknown as { __gcsSession?: unknown }).__gcsSession = ctx.session;
+  if (import.meta.env.DEV || new URLSearchParams(window.location.search).get('debug') === '1') { (window as unknown as { __gcsSession?: unknown }).__gcsSession = ctx.session; (window as unknown as { __gcsBus?: unknown }).__gcsBus = ctx.bus; }
   const { scene } = viewer;
 
   const tools = h('div', 'map-tools');
@@ -942,6 +942,34 @@ export function createMapView(ctx: PanelContext): Panel {
       headingDeg: CesiumMath.toDegrees(viewer.camera.heading), pitchDeg: CesiumMath.toDegrees(viewer.camera.pitch),
       fovYDeg: CesiumMath.toDegrees(frustum.fovy ?? 0),
     });
+  });
+  // 미리 날려 보기: 그 시각에 기체가 있을 자리를 흰 점으로 보여 준다
+  const previewDots = new Map<number, Entity>();
+  on<Array<{ sysId: number; latDeg: number; lonDeg: number; altRelM: number }> | null>(ctx.bus, 'route-preview', (list) => {
+    const vehicles = ctx.store.state.vehicles;
+    const seen = new Set<number>();
+    for (const it of list ?? []) {
+      const v = vehicles[it.sysId];
+      const vHome = v?.info.home;
+      if (!vHome) continue;
+      seen.add(it.sysId);
+      const at = Cartesian3.fromDegrees(it.lonDeg, it.latDeg, vHome.altMslM + v.datumOffsetM + it.altRelM);
+      const dot = previewDots.get(it.sysId);
+      if (dot) dot.position = new ConstantPositionProperty(at);
+      else {
+        previewDots.set(it.sysId, viewer.entities.add({
+          position: at,
+          point: { pixelSize: 15, color: Color.WHITE, outlineColor: Color.fromCssColorString(fleetColor(vehicles, it.sysId)), outlineWidth: 4, disableDepthTestDistance: Number.POSITIVE_INFINITY },
+          label: {
+            text: `${vehicleName(it.sysId)} 예상`, font: '12px "Segoe UI", "Malgun Gothic", sans-serif', fillColor: Color.WHITE,
+            outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE,
+            pixelOffset: new Cartesian2(0, -20), disableDepthTestDistance: Number.POSITIVE_INFINITY,
+          },
+        }));
+      }
+    }
+    for (const [id, dot] of previewDots) if (!seen.has(id)) { viewer.entities.remove(dot); previewDots.delete(id); }
+    viewer.scene.requestRender();
   });
   on<MapPose>(ctx.bus, 'map-pose-set', (p) => {
     // 기체를 따라가는 중이면 지도는 계속 기체를 따라간다 (자리를 옮기면 따라가기와 싸운다)
