@@ -28,8 +28,17 @@ async function slot<T>(job: () => Promise<T>): Promise<T> {
   try { return await job(); } finally { active -= 1; waiting.shift()?.(); }
 }
 
+/**
+ * 브이월드가 점검 중이면 모든 요청이 안내 쪽으로 돌려보내진다. 그때 장마다 세 번씩 다시 청하면 줄이 밀려 한 장에 8~30초가 걸렸다.
+ * 연달아 실패하면 30초 동안은 청하지 않고 바로 없다고 답한다 (윗단계 사진이 그대로 보인다). 30초마다 한 번씩 다시 살핀다.
+ */
+let fails = 0;
+let downUntil = 0;
+/** 브이월드 사진을 지금 받을 수 없는지 */
+export const aerialDown = (): boolean => Date.now() < downUntil;
+
 async function fetchImage(url: string): Promise<AerialImage | null> {
-  const r = await fetch(url, { headers: { Referer: 'http://localhost/' }, signal: AbortSignal.timeout(20_000) }); // 답이 없는 요청이 자리 8개를 차지한 채 남지 않게
+  const r = await fetch(url, { headers: { Referer: 'http://localhost/' }, signal: AbortSignal.timeout(20_000), redirect: 'manual' }); // 답이 없는 요청이 자리 8개를 차지한 채 남지 않게
   const type = (r.headers.get('content-type') ?? '').split(';')[0];
   if (!r.ok || !type.startsWith('image/')) return null; // 키 오류는 XML 로 온다
   return { type, body: new Uint8Array(await r.arrayBuffer()) };
@@ -48,8 +57,11 @@ export function aerialTile(z: number, x: number, y: number): Promise<AerialImage
         const saved = await readFile(file).catch(() => null);
         if (saved) return { type: 'image/jpeg', body: new Uint8Array(saved) };
         for (let attempt = 0; attempt < 3; attempt += 1) {
+          if (aerialDown()) return null;
           const v = await slot(() => fetchImage(`https://api.vworld.kr/req/wmts/1.0.0/${k}/Satellite/${z}/${y}/${x}.jpeg`).catch(() => null));
+          if (!v && (fails += 1) >= 6) { fails = 5; downUntil = Date.now() + 30_000; } // 다음 30초 뒤에는 한 번만 실패해도 다시 닫는다
           if (v) {
+            fails = 0;
             saveLater(file, v.body);
             return v;
           }

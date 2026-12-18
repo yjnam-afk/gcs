@@ -17,7 +17,7 @@
  * lon·lat 를 빼면 시뮬레이션 기체 시작 위치(GCS_SIM_LAT/LON), 그것도 없으면 김천드론자격센터 활주로. r 기본 3000 m.
  * Unreal·Unity 의 Cesium 플러그인에는 tileset.json 주소를 그대로 넣는다.
  */
-import { searchPlaces } from './search';
+import { searchPlaces, SEARCH_DOWN } from './search';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { demBytes, heightAt } from './dem';
 import { aerialTile } from './aerial';
@@ -208,7 +208,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
       // 웹 지도 바닥: 항공사진 대신 재질 + 실측 도로 표시 (트윈 바닥과 같은 그림). 줌 15 미만은 투명 (아래 항공사진이 보인다)
       if (path === 'search') {
         try { return sendJson(res, { places: await searchPlaces(url.searchParams.get('q') ?? '') }); }
-        catch (err) { console.warn('[twin] 지역 검색 실패:', err instanceof Error ? err.message : 'unknown'); return sendJson(res, { places: [], error: '지역 검색 서비스에 연결하지 못함' }); }
+        catch (err) { console.warn('[twin] 지역 검색 실패:', err instanceof Error ? err.message : 'unknown'); return sendJson(res, { places: [], error: err instanceof Error && err.message === SEARCH_DOWN ? SEARCH_DOWN : '지역 검색 서비스에 연결하지 못함' }); }
       }
       if (path === 'hdmap-status') return sendJson(res, hdmapAutoStatus());
       // 미리 그리는 프로세스가 묻는다: 이 자리의 실측 차선을 다 받았는가 (안 받았으면 받기 시작한다)

@@ -16,7 +16,9 @@ function vworldKey(): string {
 async function ask(query: string, kind: FoundPlace['kind'], key: string): Promise<FoundPlace[]> {
   const u = new URLSearchParams({ service: 'search', request: 'search', version: '2.0', size: kind === 'place' ? '12' : '6', query, type: kind === 'place' ? 'place' : 'address', format: 'json', errorformat: 'json', domain: 'localhost', key });
   if (kind !== 'place') u.set('category', kind);
-  const r = await fetch(`https://api.vworld.kr/req/search?${u}`, { headers: { Referer: 'http://localhost/' }, signal: AbortSignal.timeout(6000) });
+  const r = await fetch(`https://api.vworld.kr/req/search?${u}`, { headers: { Referer: 'http://localhost/' }, signal: AbortSignal.timeout(6000), redirect: 'manual' });
+  // 브이월드가 점검 중이면 모든 요청을 안내 쪽으로 돌려보낸다
+  if (r.status >= 300 && r.status < 400) throw new Error(DOWN);
   const body = (await r.json()) as { response?: { status?: string; result?: { items?: Item[] } } };
   if (body.response?.status === 'NOT_FOUND') return [];
   if (body.response?.status !== 'OK') throw new Error('지역 검색 응답이 올바르지 않음');
@@ -28,6 +30,8 @@ async function ask(query: string, kind: FoundPlace['kind'], key: string): Promis
   });
 }
 
+export const SEARCH_DOWN = '브이월드(국토교통부 지도 서비스)가 점검 중이라 지금은 지역을 찾을 수 없음';
+const DOWN = SEARCH_DOWN;
 const cache = new Map<string, Promise<FoundPlace[]>>();
 export function searchPlaces(text: string): Promise<FoundPlace[]> {
   const q = text.trim().replace(/\s+/g, ' ').slice(0, 60);
@@ -37,7 +41,7 @@ export function searchPlaces(text: string): Promise<FoundPlace[]> {
     const key = vworldKey();
     if (!key) return Promise.reject(new Error('VWORLD_KEY 가 없어 지역을 찾을 수 없음'));
     hit = Promise.allSettled((['place', 'road', 'parcel'] as const).map((k) => ask(q, k, key))).then((all) => {
-      if (all.every((r) => r.status === 'rejected')) throw new Error('지역 검색 서비스에 연결하지 못함');
+      if (all.every((r) => r.status === 'rejected')) throw new Error(all.some((r) => r.status === 'rejected' && (r.reason as Error)?.message === DOWN) ? DOWN : '지역 검색 서비스에 연결하지 못함');
       const seen = new Set<string>();
       return all.flatMap((r) => (r.status === 'fulfilled' ? r.value : [])).filter((p) => {
         const id = `${p.name}|${p.latDeg.toFixed(3)}|${p.lonDeg.toFixed(3)}`;

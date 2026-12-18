@@ -659,6 +659,30 @@ export function createMapView(ctx: PanelContext): Panel {
   let eyeWas: Cartesian3 | null = null;
   let eyeAt = 0;
   const drift = new Cartesian3();
+  /** 마우스가 가리키는 자리: 휠로 확대하면 그리로 들어간다 */
+  let pointerAt: Cartesian2 | null = null;
+  viewer.canvas.addEventListener('pointermove', (e) => { pointerAt = new Cartesian2(e.offsetX, e.offsetY); });
+  viewer.canvas.addEventListener('pointerleave', () => { pointerAt = null; });
+  /**
+   * 확대해 들어갈 자리. 높은 데서는 건물이 거의 안 보여 받아 둔 것이 없으므로, 확대하면 건물이 그제야 하나씩 섰다.
+   * 가리키는 자리(없으면 화면 가운데)로 절반 · 4분의 1 · 8분의 1 · 16분의 1 거리까지 들어간 화면을 미리 받는다
+   */
+  const zoomInViews = (eye: Cartesian3, camUp: Cartesian3): View[] => {
+    const target = (pointerAt && groundAt(pointerAt)) ?? groundAt(new Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2));
+    if (!target) return [];
+    const far = Cartesian3.distance(eye, target);
+    if (far < 700 || far > 60_000) return [];
+    const to = Cartesian3.normalize(Cartesian3.subtract(target, eye, new Cartesian3()), new Cartesian3());
+    const out: View[] = [];
+    for (const part of [0.5, 0.25, 0.125, 0.0625]) {
+      const d = far * part;
+      if (d < 300 || d > 5000) continue;
+      // 휠 확대는 가리키는 자리를 화면의 같은 곳에 둔 채 들어간다: 눈에서 그 자리로 가는 줄 위를 따라간다
+      const at = Cartesian3.add(eye, Cartesian3.multiplyByScalar(to, far - d, new Cartesian3()), new Cartesian3());
+      out.push({ position: at, direction: Cartesian3.clone(viewer.camera.directionWC), up: camUp, center: target, radiusM: Math.min(2600, Math.max(350, d * 1.2)) });
+    }
+    return out;
+  };
   const aroundView = (): View[] => {
     const cam = viewer.camera;
     const focus = groundAt(new Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2));
@@ -668,7 +692,7 @@ export function createMapView(ctx: PanelContext): Panel {
     const right = Cartesian3.normalize(flat(cam.rightWC), new Cartesian3());
     const ahead = Cartesian3.cross(up, right, new Cartesian3());
     const height = Math.max(50, cam.positionCartographic.height);
-    if (height > 6000) return []; // 건물이 거의 보이지 않는 높이
+    if (height > 6000) return zoomInViews(eye, Cartesian3.clone(cam.upWC)); // 건물이 거의 보이지 않는 높이: 확대해 들어갈 자리만
     // 낮게 기울여 보면 화면 가운데가 아주 멀다: 그때는 앞쪽 1.5 km 를 본다
     const far = focus ? Cartesian3.distance(eye, focus) : Number.POSITIVE_INFINITY;
     const centre = focus && far < 5000 ? focus : Cartesian3.add(eye, Cartesian3.multiplyByScalar(ahead, 1500, new Cartesian3()), new Cartesian3());
@@ -702,6 +726,7 @@ export function createMapView(ctx: PanelContext): Panel {
       });
       for (const l of lead) views.unshift(l);
     }
+    if (speed <= 25) views.push(...zoomInViews(eye, camUp));
     const s = ctx.store.state;
     if (cam.pitch > CesiumMath.toRadians(-75) && (document.body.classList.contains('mission-open') || s.pickingGoto || s.pickingPath || s.pickingRecon)) {
       views.unshift({ position: Cartesian3.add(centre, Cartesian3.multiplyByScalar(up, range, new Cartesian3()), new Cartesian3()), direction: Cartesian3.negate(up, new Cartesian3()), up: ahead, center: centre, radiusM: reach });
