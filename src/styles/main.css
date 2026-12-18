@@ -1674,10 +1674,16 @@ body.replay .dock, body.replay .drone-menu, body.replay .manual-bar, body.replay
   .dock-status .dock-where { height: 38px; padding: 0 10px; max-width: 100%; min-width: 0; }
   .dock-status .dock-where-text { min-width: 0; overflow: hidden; }
   .dock-status .dock-where-name, .dock-status .dock-where-at { overflow: hidden; text-overflow: ellipsis; }
-  .settings-sheet { top: 108px; height: calc(100vh - 196px); }
-  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: 108px; height: calc(100vh - 196px); }
-  body.lean .safety-panel, body.lean .safety-body { top: 108px; }
 }
+/* 늘 보이는 것은 번호 · 모드 · 높이 · 전압. 나머지는 경고일 때나 펼쳤을 때만 */
+.dock-status:not(.expanded) .more:not(.warn):not(.bad) { display: none; }
+.dock-more { width: 38px; height: 38px; margin-left: 2px; border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08); color: #fff; font-size: 18px; line-height: 1; cursor: pointer; }
+.dock-more:hover { background: rgba(255, 255, 255, 0.18); }
+.dock-more.on { background: rgba(255, 255, 255, 0.92); color: #0b0c0e; }
+/* 설정 창·점검 창은 상태 줄 아래 끝에서 시작한다 */
+body .settings-sheet { top: calc(var(--status-bottom, 66px) + 10px); height: calc(100vh - var(--status-bottom, 66px) - 98px); }
+body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: calc(var(--status-bottom, 66px) + 10px); height: calc(100vh - var(--status-bottom, 66px) - 98px); }
+body.lean .safety-panel, body.lean .safety-body { top: calc(var(--status-bottom, 66px) + 10px); }
 @media (max-width: 760px) {
   /* 아래: 가운데 명령 줄, 그 위 왼쪽에 기체 화면, 오른쪽에 가끔 쓰는 단추와 확대 단추 */
   .dock { bottom: 10px; max-width: calc(100vw - 16px); box-sizing: border-box; }
@@ -1699,9 +1705,7 @@ body.replay .dock, body.replay .drone-menu, body.replay .manual-bar, body.replay
   body:has(.mission-panel.open) .map-zoom, body:has(.mission-panel.open) .slot-pip, body:has(.mission-panel.open) .dock-corner, body:has(.mission-panel.open) .manual-bar { visibility: hidden; }
   .mission-panel, body.lean .mission-panel { top: auto; bottom: 78px; max-height: calc(100vh - 200px); }
 }
-/* 아주 좁으면 상태 줄이 세 줄이 된다 → 그 아래에서 시작 */
-@media (max-width: 480px) {
-  .settings-sheet { top: 146px; height: calc(100vh - 234px); }
-  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: 146px; height: calc(100vh - 234px); }
-  body.lean .safety-panel, body.lean .safety-body { top: 146px; }
+/* 좁은 화면: 알림은 상태 줄 아래에 뜬다 (옆에 놓을 자리가 없다) */
+@media (max-width: 880px) {
+  body.lean:not(.detail-open) .slot-right > .message-panel { top: calc(var(--status-bottom, 66px) + 8px); right: 8px; width: min(340px, calc(100vw - 16px)); }
 }

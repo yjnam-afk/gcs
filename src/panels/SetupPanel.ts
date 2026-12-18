@@ -452,7 +452,7 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
     if (key === paneKey) return;
     paneKey = key;
     if (tab === 'guide') {
-      pane.innerHTML = !values ? '<div class="airspace-note">파라미터를 받는 중입니다…</div>' : `<div class="airspace-note">이름은 ArduPilot 기준입니다. 값을 바꾸면 바로 기체에 쓰고, 기체가 돌려준 값으로 확인합니다. 일부 값은 재시작해야 적용됩니다.</div>` + copyHtml(id) + GROUPS.map((g) => {
+      pane.innerHTML = !values ? '<div class="airspace-note">파라미터를 받는 중입니다…</div>' : copyHtml(id) + GROUPS.map((g) => {
         const present = g.params.filter((p) => values[p.name] !== undefined && values[p.name] !== null);
         const done = g.done ? g.done(values) : null;
         const mark = done === null ? '' : done ? '<span class="setup-done ok">맞춰짐</span>' : '<span class="setup-done todo">아직 안 맞춤</span>';

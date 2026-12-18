@@ -59,6 +59,8 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
   const gps = stat('gps', 'GPS 위성 수');
   const wind = stat('wind', '기상 예보');
   let wx: { key: string; w: Weather | null } | null = null;
+  // 늘 보이는 것은 번호 · 모드 · 높이 · 전압 넷. 나머지는 문제가 있을 때(경고 색)나 펼쳤을 때만 보인다
+  for (const v of [speed, home, gps, wind]) v.parentElement!.classList.add('more');
 
   // ----- 고른 기체의 현재 위치: 동 이름과 좌표 -----
   type WhereAs = 'deg' | 'mgrs' | 'dms';
@@ -91,7 +93,15 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
   whereBox.append(whereName, whereAt);
   where.innerHTML = svg('goto');
   where.append(whereBox);
+  where.classList.add('more');
   status.append(where);
+  const more = h('button', 'dock-more', '⋯');
+  more.title = '속도 · 이륙 지점 거리 · GPS · 바람 · 위치 펼치기';
+  more.setAttribute('aria-label', '상태 더 보기');
+  more.addEventListener('click', () => { more.classList.toggle('on', status.classList.toggle('expanded')); closePop(); });
+  status.append(more);
+  // 상태 줄의 아래 끝: 설정 창·점검 창이 그 아래에서 시작한다 (줄이 바뀌어 높아져도 가리지 않게)
+  new ResizeObserver(() => document.documentElement.style.setProperty('--status-bottom', `${status.offsetTop + status.offsetHeight}px`)).observe(status);
   where.addEventListener('click', () => openPop('where', where));
   /** 이름을 물어본 자리와 답. 50 m 넘게 움직이거나 기체를 바꾸면 다시 묻는다 */
   let named: (LatLon & { id: number; name: string; full: string }) | null = null;
