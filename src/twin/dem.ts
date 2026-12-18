@@ -119,7 +119,7 @@ const CACHE_LIMIT = 200;
 /** 받은 DEM 원본을 디스크에 둔다: 사내 서버가 잠시 죽어도 한 번 본 곳은 그대로 나오고, 같은 타일을 다시 받지 않는다 */
 const DEM_DIR = join(process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data', 'cache', 'dem');
 
-async function demBytes(z: number, x: number, y: number): Promise<Uint8Array | null> {
+export async function demBytes(z: number, x: number, y: number): Promise<Uint8Array | null> {
   const file = join(DEM_DIR, `${z}_${x}_${y}.png`);
   try {
     const b = await readFile(file);

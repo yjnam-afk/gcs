@@ -48,6 +48,13 @@ export class DemSource {
 
   private async load(z: number, x: number, y: number): Promise<DemTile | null> {
     let res: Response;
+    // 먼저 우리 서버의 사본 (미리 받아 둔 것, 브라우저도 한 달 기억한다). 그 길이 없거나(404) 답하지 못하면 사내 서버에 직접 묻는다
+    if (!this.localOff) {
+      const near = await fetch(`/twin/dem/${z}/${x}/${y}.png`).catch(() => null);
+      if (near?.status === 204) return null;
+      if (near?.ok) return this.decode(near);
+      if (near?.status === 404) this.localOff = true;
+    }
     for (let attempt = 0; ; attempt += 1) {
       const got = await fetch(tileUrl(this.template, z, x, y)).catch(() => null);
       if (got && (got.ok || got.status < 500)) { res = got; break; }
@@ -56,6 +63,13 @@ export class DemSource {
     }
     if (res.status === 404 || res.status === 204) return null;
     if (!res.ok) throw new Error(`DEM 타일 응답 ${res.status}`);
+    return this.decode(res);
+  }
+
+  /** 우리 서버에 사본 길이 없음 (옛 서버) → 다시 묻지 않는다 */
+  private localOff = false;
+
+  private async decode(res: Response): Promise<DemTile> {
     // 색 보정·알파 곱이 들어가면 높이 값이 틀어진다
     const bitmap = await createImageBitmap(await res.blob(), { colorSpaceConversion: 'none', premultiplyAlpha: 'none' });
     const size = bitmap.width;

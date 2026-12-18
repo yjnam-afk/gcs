@@ -69,6 +69,7 @@ export function createMessagePanel(ctx: PanelContext): Panel {
   const logList = h('div', 'log-list');
   el.append(header, autoBox, alertList, logList);
   const cards = new Map<string, Card>();
+  const groupCards = new Map<string, { root: HTMLElement; title: HTMLElement; detail: HTMLElement; ids: string[] }>();
   let lastLogged: LogEntry | null = null;
 
   function createCard(alert: Alert): Card {
@@ -118,7 +119,7 @@ export function createMessagePanel(ctx: PanelContext): Panel {
     const seen = new Set<string>();
     let emergencyOpen = false;
     // 접혀 있을 때 아래에 붙는 줄: 지금 살아 있는 알림이 모두 몇 건인지
-    alertList.dataset.more = `알림 모두 ${alerts.filter((a) => a.active && !a.acked).length}건 · 올리면 펼침`;
+
     alerts.forEach((alert, index) => {
       seen.add(alert.id);
       let card = cards.get(alert.id);
@@ -156,6 +157,48 @@ export function createMessagePanel(ctx: PanelContext): Panel {
       if (alert.acked || !alert.active) card.commandButton.classList.remove('suggested');
       if (alert.level === 'emergency' && alert.active && !alert.acked) emergencyOpen = true; // 끝난 비상은 카드만 남기고 화면 테두리는 끈다
     });
+    // 같은 경고가 여러 기체에서 나면 한 장으로 묶는다 ("배터리 낮음 · 24대"). 비상은 기체마다 대응 단추가 있어야 해서 묶지 않는다
+    const groups = new Map<string, { title: string; list: Alert[]; first: number }>();
+    alerts.forEach((a, index) => {
+      if (a.level !== 'warning' || !a.active || a.acked || a.sysId === null || !/^\d+:/.test(a.id)) return;
+      const title = a.title.replace(`${vehicleName(a.sysId)} `, '');
+      const key = `${a.id.slice(a.id.indexOf(':') + 1)}|${title}`;
+      const g = groups.get(key) ?? { title, list: [], first: index };
+      g.list.push(a);
+      groups.set(key, g);
+    });
+    const grouped = new Set<string>();
+    for (const [key, g] of groups) {
+      if (g.list.length < 2) { groups.delete(key); continue; }
+      for (const a of g.list) grouped.add(a.id);
+      let box = groupCards.get(key);
+      if (!box) {
+        const root = h('div', 'alert-card warning alert-group selectable');
+        const title = h('div', 'alert-title');
+        const detail = h('div', 'alert-detail');
+        const ack = h('button', 'alert-ack', '모두 확인');
+        const buttons = h('div', 'alert-buttons');
+        buttons.append(ack);
+        root.append(title, detail, buttons);
+        root.title = '누르면 기체별로 펼침';
+        const made = { root, title, detail, ids: [] as string[] };
+        root.addEventListener('click', (e) => { if (!(e.target as HTMLElement).closest('button')) alertList.classList.toggle('spread'); });
+        ack.addEventListener('click', () => { for (const id of made.ids) ctx.session.ack(id); });
+        groupCards.set(key, made);
+        alertList.prepend(root);
+        box = made;
+      }
+      box.ids = g.list.map((a) => a.id);
+      box.root.style.order = String(g.first);
+      setText(box.title, `경고 · ${g.title} · ${g.list.length}대`);
+      setText(box.detail, g.list.map((a) => vehicleName(a.sysId!)).join(', '));
+    }
+    for (const [key, box] of groupCards) if (!groups.has(key)) { box.root.remove(); groupCards.delete(key); }
+    if (!groups.size) alertList.classList.remove('spread');
+    for (const [id, card] of cards) card.root.classList.toggle('grouped', grouped.has(id));
+    // 접혀 있을 때 아래에 붙는 줄: 지금 살아 있는 알림이 모두 몇 건인지 (묶음은 한 건)
+    const shownCount = alerts.filter((a) => a.active && !a.acked).length - grouped.size + groups.size;
+    alertList.dataset.more = shownCount > 2 ? `알림 모두 ${shownCount}건 · 올리면 펼침` : '';
     for (const [id, card] of cards) {
       if (!seen.has(id)) {
         card.root.remove();

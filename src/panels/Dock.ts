@@ -14,6 +14,7 @@ import type { FlightMode, VehicleCommand } from '../core/types';
 import { THRESHOLDS } from '../core/alerts';
 import { commandButton, pressCommand, type CommandKey } from './commandButtons';
 import { svg } from './icons';
+import { setSceneWeather } from '../render/weatherScene';
 import { closeOnPressOutside, formatDistance, h, setHtml, setText, type PanelContext } from './Panel';
 
 
@@ -443,7 +444,7 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
       const wxKey = `${Math.round(here.lonDeg * 20)}_${Math.round(here.latDeg * 20)}_${Math.floor(Date.now() / 600_000)}`;
       if (wx?.key !== wxKey) {
         wx = { key: wxKey, w: wx?.w ?? null };
-        void weatherAround(here).then((w) => { if (wx?.key === wxKey) { wx.w = w; ctx.store.update(() => undefined); } });
+        void weatherAround(here).then((w) => { if (wx?.key === wxKey) { wx.w = w; setSceneWeather(w); ctx.store.update(() => undefined); } });
       }
       const mine = named?.id === entry.info.sysId ? named : null;
       // 시·도는 빼고 시군구부터 (전체 이름은 올려 두면 보인다)

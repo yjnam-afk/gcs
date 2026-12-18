@@ -1709,3 +1709,9 @@ body.lean .safety-panel, body.lean .safety-body { top: calc(var(--status-bottom,
 @media (max-width: 880px) {
   body.lean:not(.detail-open) .slot-right > .message-panel { top: calc(var(--status-bottom, 66px) + 8px); right: 8px; width: min(340px, calc(100vw - 16px)); }
 }
+/* 같은 경고는 한 장으로 묶는다. 묶음을 누르면 기체별 카드가 펼쳐진다 */
+.alert-list:not(.spread) .alert-card.grouped { display: none !important; }
+.alert-list.spread { max-height: calc(100vh - 160px) !important; overflow-y: auto !important; }
+body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.grouped { display: block !important; }
+.alert-group .alert-detail { display: block; white-space: normal; font-size: 12px; opacity: 0.8; }
+.alert-list[data-more=""]::after { display: none !important; }

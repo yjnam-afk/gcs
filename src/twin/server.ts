@@ -19,7 +19,7 @@
  */
 import { searchPlaces } from './search';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { heightAt } from './dem';
+import { demBytes, heightAt } from './dem';
 import { aerialTile } from './aerial';
 import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
@@ -232,6 +232,15 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
       if (path === 'forest-height') {
         const pts = (url.searchParams.get('pts') ?? '').split(';').map((t) => t.split(',').map(Number) as [number, number]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 400);
         return sendJson(res, { heights: await forestHeights(pts) });
+      }
+      // 지형 높이 원본 (Terrarium PNG): 디스크에 받아 둔 사본에서 바로 준다. 화면이 사내 서버에 한 장씩 묻느라 기다리지 않게
+      const dm = /^dem\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);
+      if (dm) {
+        const png = await demBytes(Number(dm[1]), Number(dm[2]), Number(dm[3])); // 못 받으면 던진다 (없는 것과 섞지 않는다)
+        // 자료가 없는 자리는 204. (404 는 "이 서버에 이 길이 없다"로 남겨 둔다: 화면이 그때는 사내 서버에 직접 묻는다)
+        if (!png) { res.writeHead(204, { ...CORS, 'Cache-Control': 'public, max-age=86400' }).end(); return; }
+        res.writeHead(200, { ...CORS, 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=2592000, immutable' }).end(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
+        return;
       }
       if (path === 'forest-stands') return sendJson(res, await forestLabels(...pointOf(url), Number(url.searchParams.get('r'))));
       const ft = /^forest\/(\d+)\/(\d+)\/(\d+)\.png$/.exec(path);

@@ -39,6 +39,7 @@ import { attachRoadUse } from './roadUse';
 import { attachRoofPhoto } from './roofPhoto';
 import { attachAirspace } from './airspaceLayer';
 import { attachForest, seasonMonth } from './forestLayer';
+import { applyWeather, WEATHER_EVENT } from '../render/weatherScene';
 import { channel } from './channel';
 import { calmShadow } from './calmShadow';
 import { gentleTiles, handsOn, tuneJobs } from './hands';
@@ -327,6 +328,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     const s = loadRenderSettings();
     // 기체 시점 창은 HDR 을 쓰지 않는다 (작은 창이라 차이가 거의 없고 가볍다)
     applyRenderSettings(viewer, options.interactive ? { ...s, shadows: s.shadows && !noShadows.has(viewer) } : { ...s, ssao: false, hdr: false, shadows: false, showFps: false });
+    applyWeather(viewer, !!options.interactive);
     if (hillshade) hillshade.show = s.hillshade;
     if (paint && photo) { paint.show = s.paintGround; photo.show = !s.paintGround; }
     forest?.setVisible(!s.paintGround); // 합친 바닥에는 숲 색이 이미 들어 있다
@@ -336,6 +338,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   applyLook();
   if (options.look !== false) {
     onRenderSettingsChange(applyLook);
+    window.addEventListener(WEATHER_EVENT, applyLook);
   }
   // 해 위치가 실제 시각을 따를 때 낮·밤 전환을 놓치지 않게 가끔 다시 맞춘다
   if (options.look !== false) window.setInterval(applyLook, 10 * 60 * 1000);
