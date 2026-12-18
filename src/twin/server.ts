@@ -302,10 +302,22 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         }
         // 보는 자리를 따라가며 그 둘레(가는 쪽 앞)를 미리 만들어 둔다: 지도는 이어서 움직이므로 다음에 볼 곳은 지금 보는 곳 옆이다
         if (z >= 13) followView(z, x, y);
+        // 아직 다 갖추지 못한 장(사진을 못 받았거나 바닥 그림이 덜 됨)은 저장하지 않는데, 그러면 볼 때마다 0.15~0.2초씩 새로 합쳤다.
+        // 화면 한 번에 300장이면 10초 넘게 흐렸다 → 잠깐(40초) 기억해 두고 그대로 준다. 그사이 미리 그리기가 제대로 된 것을 만든다
+        const loose = looseTiles.get(`${z}/${x}/${y}/${month}`);
+        if (loose && Date.now() - loose.at < 40_000) {
+          res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': 'public, max-age=20' });
+          res.end(loose.body);
+          return;
+        }
         const made = await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => (await paintFor(z, x, y)) ?? { png: null, keep: false }, !BAKE_PORT || IS_BAKE);
+        if (!(made.keep && settled)) {
+          looseTiles.set(`${z}/${x}/${y}/${month}`, { body: made.body, at: Date.now() });
+          if (looseTiles.size > 1500) looseTiles.delete(looseTiles.keys().next().value as string);
+        } else looseTiles.delete(`${z}/${x}/${y}/${month}`);
         // 다 갖추지 못한 장(바닥 그림이나 숲 색이 아직 없음)은 미리 그리기 프로세스에 먼저 만들어 달라고 한다
         if (!made.keep && BAKE_PORT && !IS_BAKE && z >= 12) askBake(`now/${z}/${x}/${y}`);
-        res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': made.keep && settled ? 'public, max-age=2592000, immutable' : 'no-store' });
+        res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': made.keep && settled ? 'public, max-age=2592000, immutable' : 'public, max-age=20' });
         res.end(made.body);
         return;
       }
@@ -727,6 +739,9 @@ const warmed = new Map<string, number>();
 const WARM_AGAIN_MS = 10 * 60_000;
 let followed = '';
 /** 화면이 방금 받아 간 장의 둘레 칸들(약 2 km 칸 3×3)을 미리 만들게 한다. 가운데 칸을 가장 먼저 */
+/** 덜 갖춘 채로 내준 바닥 장 (잠깐만 기억한다) */
+const looseTiles = new Map<string, { body: Uint8Array; at: number }>();
+
 function followView(z: number, x: number, y: number): void {
   const b = tileBounds(z, x, y);
   const lon = (b.west + b.east) / 2, lat = (b.south + b.north) / 2;
