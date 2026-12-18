@@ -19,7 +19,7 @@
  */
 import { searchPlaces, SEARCH_DOWN } from './search';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { demBytes, heightAt } from './dem';
+import { demBytes, demTileStrict, heightAt } from './dem';
 import { aerialDown, aerialHas, aerialTile } from './aerial';
 import { dongAt, hillshadeTile, mapNames, roadPath, roadWidths } from './mapExtras';
 import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
@@ -570,12 +570,29 @@ async function nationPhotos(): Promise<void> {
   const done = new Set<string>(await readFile(doneFile, 'utf8').then((t) => JSON.parse(t) as string[], () => []));
   const lon2x = (lon: number, z: number): number => Math.floor(((lon + 180) / 360) * 2 ** z);
   const lat2y = (lat: number, z: number): number => { const r = (lat * Math.PI) / 180; return Math.floor(((1 - Math.log(Math.tan(r) + 1 / Math.cos(r)) / Math.PI) / 2) * 2 ** z); };
-  // 땅: 줌 10 장마다 사내 지형 자료가 있는지 (바다는 없다)
+  // 땅: 사내 지형 자료의 높이가 0.5 m 를 넘는 곳 (지형 자료는 바다에도 있어서 '있는지'만으로는 가를 수 없다: 그대로면 바다까지 3.6배를 받는다)
   const land: Array<[number, number]> = [];
+  const dems = new Map<string, { size: number; heights: Float32Array }>();
+  /** 줌 z 의 장 (x, y) 에 땅이 걸쳐 있는가 (z > 10). 줌 10 지형 장에서 그 자리의 가장 높은 값을 본다 (둘레 1칸 여유) */
+  const isLand = (bx: number, by: number, z: number, x: number, y: number): boolean => {
+    const d = dems.get(`${bx}/${by}`);
+    if (!d) return true;
+    const k = 2 ** (z - 10);
+    const px = d.size / k;
+    const x0 = Math.max(0, Math.floor((x - bx * k) * px) - 1), x1 = Math.min(d.size - 1, Math.ceil((x - bx * k + 1) * px));
+    const y0 = Math.max(0, Math.floor((y - by * k) * px) - 1), y1 = Math.min(d.size - 1, Math.ceil((y - by * k + 1) * px));
+    for (let j = y0; j <= y1; j += 1) for (let i = x0; i <= x1; i += 1) if (d.heights[j * d.size + i] > 0.5) return true;
+    return false;
+  };
   for (let x = lon2x(124.5, 10); x <= lon2x(131.95, 10); x += 1) {
     for (let y = lat2y(38.7, 10); y <= lat2y(33.0, 10); y += 1) {
-      const has = await demBytes(10, x, y).then((b) => !!b?.length, () => false);
-      if (has) land.push([x, y]);
+      const d = await demTileStrict(10, x, y).catch(() => null);
+      if (!d) continue;
+      let top = 0;
+      for (let i = 0; i < d.heights.length; i += 1) if (d.heights[i] > top) top = d.heights[i];
+      if (top <= 0.5) continue; // 온통 바다
+      dems.set(`${x}/${y}`, { size: d.size, heights: d.heights });
+      land.push([x, y]);
     }
   }
   console.info(`[nation] 전국 사진 미리 받기: 땅이 있는 줌 10 장 ${land.length}개, 줌 ${maxZ} 까지`);
@@ -596,7 +613,7 @@ async function nationPhotos(): Promise<void> {
         if (!seen.has(id)) { seen.add(id); list.push([Math.floor(bx / k), Math.floor(by / k)]); }
       } else {
         const k = 2 ** (z - 10);
-        for (let x = bx * k; x < (bx + 1) * k; x += 1) for (let y = by * k; y < (by + 1) * k; y += 1) list.push([x, y]);
+        for (let x = bx * k; x < (bx + 1) * k; x += 1) for (let y = by * k; y < (by + 1) * k; y += 1) if (isLand(bx, by, z, x, y)) list.push([x, y]);
       }
       let next = 0;
       let missed = 0;
