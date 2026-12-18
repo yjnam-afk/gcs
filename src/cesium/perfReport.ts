@@ -20,6 +20,11 @@ export function reportPerf(viewer: Viewer): void {
   let waitingMax = 0;
   let told = false;
   let readyS = 0;
+  /** 보이는 건물 가운데 더 고운 조각을 못 받아 거친 채로 그려진 수 (장면 합) · 카메라가 가만히 있는데 보이는 건물 조각이 바뀐 장면 수 (뒤늦게 뜨는 것) */
+  let coarse = 0;
+  let pops = 0;
+  let seenKey = '';
+  let seenSel = -1;
   /** 장면 하나를 그리는 데 실제로 든 시간 (장면 사이 간격과 다르다: 쉴 때는 일부러 띄엄띄엄 그린다) */
   let costs: number[] = [];
   let began = 0;
@@ -45,6 +50,19 @@ export function reportPerf(viewer: Viewer): void {
       }
     }
     waitingMax = Math.max(waitingMax, waiting);
+    // bldWait 는 앞길을 미리 받는 요청까지 센다 (화면에 빈 데가 없어도 크게 나온다). 화면에 보이는 것만 따로 센다
+    let sel = 0;
+    for (let i = 0; i < scene.primitives.length; i += 1) {
+      const p = scene.primitives.get(i) as unknown;
+      if (!(p instanceof Cesium3DTileset) || !p.show) continue;
+      const picked = (p as unknown as { _selectedTiles?: Array<{ _screenSpaceError: number; children: unknown[] }> })._selectedTiles ?? [];
+      sel += picked.length;
+      for (const t of picked) if (t._screenSpaceError > p.maximumScreenSpaceError && t.children.length > 0) coarse += 1;
+    }
+    const c = viewer.camera;
+    const key = `${c.positionWC.x.toFixed(1)}|${c.positionWC.y.toFixed(1)}|${c.positionWC.z.toFixed(1)}|${c.heading.toFixed(3)}|${c.pitch.toFixed(3)}`;
+    if (key === seenKey && seenSel >= 0 && sel !== seenSel) pops += 1;
+    seenKey = key; seenSel = sel;
   });
   const renderer = (): string => {
     try {
@@ -63,13 +81,14 @@ export function reportPerf(viewer: Viewer): void {
       over100: sorted.filter((g) => g > 100).length,
       cost: Math.round(costs.reduce((a, b) => a + b, 0) / Math.max(1, costs.length)), costMax: Math.round(Math.max(0, ...costs)),
       alt: Math.round(viewer.camera.positionCartographic.height), lon: +((viewer.camera.positionCartographic.longitude * 180) / Math.PI).toFixed(2), lat: +((viewer.camera.positionCartographic.latitude * 180) / Math.PI).toFixed(2),
+      coarse: +(coarse / n).toFixed(1), pops,
       hands: Math.round((handFrames / n) * 100), blurry: +(blurry / n).toFixed(1), tiles: Math.round(tiles / n), bldWait: waitingMax,
       w: viewer.canvas.width, h: viewer.canvas.height, dpr: window.devicePixelRatio, scale: +viewer.resolutionScale.toFixed(2),
       flying: document.body.dataset.flying === '1', ready: +readyS.toFixed(1),
       memMB: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6),
     };
     if (!told) { told = true; row.gpu = renderer(); row.ua = navigator.userAgent.replace(/^.*(Chrome\/[\d.]+|Firefox\/[\d.]+|Edg\/[\d.]+).*$/, '$1'); row.cores = navigator.hardwareConcurrency; }
-    costs = []; gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0;
+    costs = []; gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0; coarse = 0; pops = 0;
     void fetch(`/twin/perf?d=${encodeURIComponent(JSON.stringify(row))}`, { keepalive: true }).catch(() => undefined);
   }, 5000);
 }

@@ -655,6 +655,10 @@ export function createMapView(ctx: PanelContext): Panel {
    */
   let lastFocus: Cartesian3 | null = null;
   const heading2 = new Cartesian3();
+  /** 카메라가 옮겨 가는 빠르기 (m/s, 땅과 나란한 성분). 끄는 동안 가는 쪽 앞을 먼저 받는 데 쓴다 */
+  let eyeWas: Cartesian3 | null = null;
+  let eyeAt = 0;
+  const drift = new Cartesian3();
   const aroundView = (): View[] => {
     const cam = viewer.camera;
     const focus = groundAt(new Cartesian2(viewer.canvas.clientWidth / 2, viewer.canvas.clientHeight / 2));
@@ -680,6 +684,24 @@ export function createMapView(ctx: PanelContext): Panel {
     const dip = -(cam.pitch + fovY / 2);
     const edge = Math.min(2600, Math.max(reach, (dip > 0.05 ? ground / Math.tan(Math.min(dip, 1.5)) : 2600) * 1.15));
     const views: View[] = [{ position: eye, direction: dir, up: camUp, center: eye, radiusM: edge }];
+    // 옮겨 가는 중이면 가는 쪽 앞(2초 · 4초 · 6초 뒤에 있을 자리)이 먼저다.
+    // 전에는 움직일 때마다 '지금 자리'부터 다시 받아서, 끄는 동안에는 앞쪽을 끝내 받지 못했다 (1.5 km 를 끌면 장면의 30%에서 건물이 덜 와 있고, 멈춘 뒤에도 4초 넘게 걸렸다)
+    const tNow = performance.now();
+    if (eyeWas && tNow - eyeAt > 100) {
+      const v = flat(Cartesian3.subtract(eye, eyeWas, new Cartesian3()));
+      Cartesian3.multiplyByScalar(v, 1000 / (tNow - eyeAt), v);
+      Cartesian3.lerp(drift, v, 0.6, drift);
+    }
+    if (!eyeWas || tNow - eyeAt > 100) { eyeWas = eye; eyeAt = tNow; }
+    const speed = Cartesian3.magnitude(drift);
+    if (speed > 25 && speed < 3000) {
+      const lead = [6, 4, 2].map((sec) => {
+        const move = Cartesian3.multiplyByScalar(drift, Math.min(sec, 2600 / speed), new Cartesian3());
+        const at = Cartesian3.add(eye, move, new Cartesian3());
+        return { position: at, direction: dir, up: camUp, center: at, radiusM: edge };
+      });
+      for (const l of lead) views.unshift(l);
+    }
     const s = ctx.store.state;
     if (cam.pitch > CesiumMath.toRadians(-75) && (document.body.classList.contains('mission-open') || s.pickingGoto || s.pickingPath || s.pickingRecon)) {
       views.unshift({ position: Cartesian3.add(centre, Cartesian3.multiplyByScalar(up, range, new Cartesian3()), new Cartesian3()), direction: Cartesian3.negate(up, new Cartesian3()), up: ahead, center: centre, radiusM: reach });

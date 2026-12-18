@@ -27,12 +27,12 @@ interface Internals {
   preloadFlightCamera: Camera;
   preloadFlightCullingVolume: CullingVolume;
 }
-interface PassStats { numberOfPendingRequests: number; numberOfTilesProcessing: number }
+interface PassStats { numberOfPendingRequests: number; numberOfTilesProcessing: number; numberOfAttemptedRequests?: number }
 
 /** 엔진 내부의 순번 (Cesium3DTilePass.PRELOAD_FLIGHT). 밖으로 내놓지 않는 값이라 적어 둔다 */
 const PRELOAD_FLIGHT = 4;
 /** 한 화면을 이만큼 기다려도 다 안 오면 다음 화면으로 넘어간다 */
-const GIVE_UP_MS = 6000;
+const GIVE_UP_MS = 20_000;
 /** 앞길을 다 받은 뒤 다시 살피기까지 쉬는 시간. 볼 화면이 그대로면 더 오래 쉰다 (가만히 있는데 그래픽 카드를 돌리지 않는다) */
 const REST_MS = 2500;
 const REST_STILL_MS = 30_000;
@@ -53,6 +53,8 @@ const OPENING_MAX_FLYING = 48;
 const SETTLE_MS = 4000;
 /** 앞길을 훑는 간격. 장면마다 훑으면 장면 하나에 5~11 ms 가 더 든다 (건물을 그리는 것만큼) */
 const PASS_MS = 120;
+/** 손을 떼고 있을 때의 간격: 요청은 훑을 때만 나가므로(한 번에 6개), 120 ms 마다 훑으면 초당 30조각밖에 못 받는다. 쉬는 동안에는 장면이 조금 무거워져도 된다 */
+const PASS_IDLE_MS = 30;
 const ROOMY_BYTES = 1200 * 1024 * 1024;
 
 /** nextViews: 앞으로 볼 화면들 (가까운 것부터). 빈 목록이면 쉰다. onPending: 앞길에 아직 못 받은 건물이 있는지 */
@@ -65,13 +67,15 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
   let index = 0;
   let since = 0;
   let frames = 0;
+  /** 기다리는 것이 없는 채로 이어진 훑기 횟수 */
+  let quiet = 0;
   let active = false;
   let passAt = 0;
   let wake = 0;
   /** 다음에 훑을 때 장면이 한 번 돌게 한다 (그사이 화면을 쉬지 않고 그리게 하지 않는다) */
   const again = (): void => {
     if (wake) return;
-    wake = window.setTimeout(() => { wake = 0; if (!viewer.isDestroyed()) scene.requestRender(); }, PASS_MS);
+    wake = window.setTimeout(() => { wake = 0; if (!viewer.isDestroyed()) scene.requestRender(); }, handsOn() ? PASS_MS : PASS_IDLE_MS);
   };
   /** 앞길을 다 받았으면 이때까지 쉰다 (보이지 않는 화면을 훑는 일도 장면마다 10 ms 가 든다) */
   let restUntil = 0;
@@ -126,8 +130,8 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
       return n + (st ? st.numberOfPendingRequests + st.numberOfTilesProcessing : 0);
     }, 0);
     const flying = document.body.dataset.flying === '1';
-    const most = flying ? OPENING_MAX_FLYING : now - openedAt < SETTLE_MS || openedAt === Number.POSITIVE_INFINITY ? -1 : OPENING_MAX;
-    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most && now - passAt >= (handsOn() ? PASS_MS * 4 : PASS_MS);
+    const most = flying || handsOn() ? OPENING_MAX_FLYING : now - openedAt < SETTLE_MS || openedAt === Number.POSITIVE_INFINITY ? -1 : OPENING_MAX;
+    active = views.length > 0 && now >= restUntil && !engineOwn() && opening <= most && now - passAt >= (handsOn() ? PASS_MS * 2 : flying ? PASS_MS : PASS_IDLE_MS);
     if (active) { passAt = now; aim(views[index]); }
   });
   scene.postRender.addEventListener(() => {
@@ -144,11 +148,17 @@ export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?
       const flight = (t as unknown as { _requestedTilesInFlight?: unknown[] })._requestedTilesInFlight;
       if (flight) flight.length = 0;
       const st = (t as unknown as { _statisticsPerPass?: PassStats[] })._statisticsPerPass?.[PRELOAD_FLIGHT];
-      if (st) waiting += st.numberOfPendingRequests + st.numberOfTilesProcessing;
+      // 청하려다 밀린 것(한 번에 보낼 수 있는 수를 넘어 다음 장면으로 미뤄진 요청)도 아직 못 받은 것이다.
+      // 전에는 이것을 세지 않아 '다 받았다'고 보고 다음 화면으로 넘어갔다: 둘레 1,200조각을 받아 두고도 100 m 만 옮기면 100조각을 새로 청했다
+      if (st) waiting += st.numberOfPendingRequests + st.numberOfTilesProcessing + (st.numberOfAttemptedRequests ?? 0);
     }
     const now = performance.now();
-    // 첫 장면에서는 요청이 막 나간 참이라 '다 받음'으로 보인다 → 세 장면은 본다
-    if ((waiting === 0 && frames >= 3) || now - since > GIVE_UP_MS) {
+    (window as unknown as { __preload?: unknown }).__preload = { index, views: views.length, waiting, frames, sinceMs: Math.round(now - since), stillSweeps, missed };
+    // 한 번 조용했다고 다 받은 것이 아니다: 건물 조각은 '목록 → 그 안의 조각' 순으로 이어 받는데, 목록을 막 받은 장면에는 기다리는 것이 0 이다
+    // (그 안의 조각은 다음에 훑을 때 청한다). 전에는 거기서 다음 화면으로 넘어가 둘레를 받다 말았다 → 네 번 이어서 조용해야 다 받은 것으로 본다
+    quiet = waiting === 0 ? quiet + 1 : 0;
+    if ((quiet >= 4 && frames >= 4) || now - since > GIVE_UP_MS) {
+      quiet = 0;
       if (waiting > 0) missed = true;
       if (index === 0) onPending?.(waiting > 0);
       index += 1;

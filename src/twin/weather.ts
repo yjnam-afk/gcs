@@ -19,6 +19,8 @@ export interface Weather {
   wind80Ms: number | null;
   wind120Ms: number | null;
   visibilityM: number | null;
+  /** 쌓인 눈 (m). 자료에 없으면 null */
+  snowDepthM: number | null;
   /** 앞으로 몇 시간 */
   next: Array<{ time: string; wind80Ms: number; gustMs: number; rainMm: number; rainPct: number }>;
 }
@@ -28,7 +30,7 @@ const cache = new Map<string, { at: number; value: Promise<Weather | null> }>();
 
 async function ask(lon: number, lat: number): Promise<Weather | null> {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(2)}&longitude=${lon.toFixed(2)}`
-    + '&current=temperature_2m,precipitation,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m'
+    + '&current=temperature_2m,precipitation,cloud_cover,wind_speed_10m,wind_direction_10m,wind_gusts_10m,snow_depth'
     + '&hourly=wind_speed_80m,wind_speed_120m,wind_gusts_10m,precipitation,precipitation_probability,visibility'
     + '&forecast_hours=6&wind_speed_unit=ms&timezone=Asia%2FSeoul';
   try {
@@ -43,7 +45,7 @@ async function ask(lon: number, lat: number): Promise<Weather | null> {
       source: 'Open-Meteo (CC BY 4.0)', at: String(c.time ?? ''),
       tempC: n(c.temperature_2m) ?? 0, rainMm: n(c.precipitation) ?? 0, cloudPct: n(c.cloud_cover) ?? 0,
       windMs: c.wind_speed_10m, windFromDeg: n(c.wind_direction_10m) ?? 0, gustMs: n(c.wind_gusts_10m) ?? c.wind_speed_10m,
-      wind80Ms: n(hr?.wind_speed_80m?.[0]), wind120Ms: n(hr?.wind_speed_120m?.[0]), visibilityM: n(hr?.visibility?.[0]),
+      wind80Ms: n(hr?.wind_speed_80m?.[0]), wind120Ms: n(hr?.wind_speed_120m?.[0]), visibilityM: n(hr?.visibility?.[0]), snowDepthM: n(c.snow_depth),
       next: times.map((time, i) => ({
         time, wind80Ms: n(hr?.wind_speed_80m?.[i]) ?? 0, gustMs: n(hr?.wind_gusts_10m?.[i]) ?? 0, rainMm: n(hr?.precipitation?.[i]) ?? 0, rainPct: n(hr?.precipitation_probability?.[i]) ?? 0,
       })),

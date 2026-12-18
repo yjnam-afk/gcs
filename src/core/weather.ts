@@ -4,6 +4,8 @@ import type { GeoPoint } from './types';
 export interface Weather {
   source: string; at: string; tempC: number; rainMm: number; cloudPct: number;
   windMs: number; windFromDeg: number; gustMs: number; wind80Ms: number | null; wind120Ms: number | null; visibilityM: number | null;
+  /** 쌓인 눈 (m) */
+  snowDepthM?: number | null;
   next: Array<{ time: string; wind80Ms: number; gustMs: number; rainMm: number; rainPct: number }>;
 }
 
@@ -21,6 +23,7 @@ export function weatherLine(w: Weather): string {
   if (w.wind80Ms !== null) parts.push(`80 m 높이 ${w.wind80Ms.toFixed(0)} m/s`);
   if (w.rainMm > 0) parts.push(`비 ${w.rainMm.toFixed(1)} mm`);
   if (w.visibilityM !== null && w.visibilityM < 5000) parts.push(`시정 ${(w.visibilityM / 1000).toFixed(1)} km`);
+  if ((w.snowDepthM ?? 0) >= 0.01) parts.push(`적설 ${Math.round((w.snowDepthM ?? 0) * 100)} cm`);
   return parts.join(' · ');
 }
 
