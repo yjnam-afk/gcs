@@ -38,8 +38,8 @@ export type SimKind = 'quad' | 'hexa' | 'vtol';
  * 다른 곳에서 시작하려면 GCS_SIM_LAT / GCS_SIM_LON 환경 변수로 바꾼다. (예: 여의도 한강공원 37.5283, 126.9327)
  * simHeadingDeg 는 여러 대를 늘어놓는 방향 (활주로 방향)
  */
-const SIM_HOME: HomePosition = { latDeg: 36.17574, lonDeg: 128.16238, altMslM: 0 };
-const SIM_HEADING_DEG = 113;
+const SIM_HOME: HomePosition = { latDeg: 36.17582, lonDeg: 128.16238, altMslM: 0 };
+const SIM_HEADING_DEG = 118;
 
 export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): ServerConfig {
   const numberOr = (value: string | undefined, fallback: number): number => {

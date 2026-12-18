@@ -28,7 +28,8 @@ const ICON: Record<string, string> = {
   all: '<circle cx="7" cy="8" r="2.500"/><circle cx="17" cy="8" r="2.500"/><circle cx="12" cy="16" r="2.500"/>',
 };
 
-const RECON: Record<ReconKind | 'path', string> = {
+const RECON: Record<ReconKind | 'path' | 'delivery', string> = {
+  delivery: '<path d="M4 9l8-4 8 4v8l-8 4-8-4z"/><path d="M4 9l8 4 8-4M12 13v8"/>',
   path: '<path d="M5 18l4-9 6 5 4-9"/><circle cx="5" cy="18" r="1.600"/><circle cx="9" cy="9" r="1.600"/><circle cx="15" cy="14" r="1.600"/><circle cx="19" cy="5" r="1.600"/>',
   grid: '<path d="M4 5h16M20 5v5H4v5h16v5H4"/>',
   orbit: '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="1.500"/>',
@@ -38,4 +39,4 @@ const RECON: Record<ReconKind | 'path', string> = {
 
 const draw = (path: string, size: number): string => `<svg viewBox="0 0 24 24" width="${size}" height="${size}" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${path}</svg>`;
 export const svg = (name: string, size = 20): string => draw(ICON[name], size);
-export const reconSvg = (kind: ReconKind | 'path', size = 20): string => draw(RECON[kind], size);
+export const reconSvg = (kind: ReconKind | 'path' | 'delivery', size = 20): string => draw(RECON[kind], size);

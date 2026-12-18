@@ -210,6 +210,15 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   pathButton.innerHTML = `${reconSvg('path', 26)}<span>직접 찍기</span>`;
   pathButton.title = '지도에 경유점을 차례로 찍습니다 · Enter 완료 · ⌫ 마지막 점 지우기 · Esc 취소';
   pickRow.prepend(pathButton);
+  // 수송: 목적지 한 곳만 찍으면 안전한 길 → 내려놓기 → 복귀
+  const deliveryButton = h('button', 'command plain mkind');
+  deliveryButton.innerHTML = `${reconSvg('delivery', 26)}<span>수송</span>`;
+  deliveryButton.title = '목적지를 한 곳 찍으면 높은 건물·금지 구역을 돌아가는 길로 가서 짐을 내려놓고 돌아옵니다';
+  pickRow.append(deliveryButton);
+  deliveryButton.addEventListener('click', () => {
+    const on = ctx.store.state.pickingRecon === 'delivery';
+    ctx.store.update((s) => { s.pickingRecon = on ? null : 'delivery'; s.pickingPath = null; s.pickingGoto = false; s.pickingPoint = null; });
+  });
   const pathDone = h('button', 'command confirm-yes mission-path-done', '완료');
   pathButton.addEventListener('click', () => {
     const on = !!ctx.store.state.pickingPath;
@@ -227,6 +236,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const finishPath = (): void => {
     const pts = ctx.store.state.pickingPath ?? [];
     if (pts.length < 2) return;
+    lastPick = null;
     ctx.store.update((s) => { s.pickingPath = null; });
     const list = targets();
     // 여러 대를 골라 두었으면 지금 보고 있는 기체의 경로다 (다 찍은 뒤에 거절하지 않는다)
@@ -432,7 +442,28 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     window.requestAnimationFrame(() => { el.scrollTop = Math.max(0, report.offsetTop - header.offsetHeight - 4); });
   }
 
+  /** 마지막으로 만든 경로의 종류와 자리: 그 종류에 쓰는 값만 보여 주고, 값을 고치면 같은 자리에 다시 만든다 */
+  let lastPick: { kind: ReconKind | 'road' | 'delivery'; point: GeoPoint } | null = null;
+  const FIELDS: Record<ReconKind | 'road' | 'delivery', HTMLInputElement[]> = {
+    grid: [reconWidth, reconLength], orbit: [reconRadius, reconLaps], perimeter: [reconWidth, reconLength, reconLaps], spiral: [reconWidth, reconLength],
+    road: [reconRoadLen], delivery: [],
+  };
+  const showFields = (): void => {
+    const s = ctx.store.state;
+    const kind = s.pickingRecon ?? (s.draftMission || s.fleetDraft ? lastPick?.kind : null) ?? null;
+    const shown = new Set<HTMLInputElement>(kind ? FIELDS[kind] : []);
+    for (const input of [reconWidth, reconLength, reconRadius, reconLaps, reconRoadLen]) if (input.parentElement) input.parentElement.hidden = !shown.has(input);
+  };
+  const again = (): void => {
+    const s = ctx.store.state;
+    if (!lastPick || working || !(s.draftMission || s.fleetDraft)) return;
+    const { kind, point } = lastPick;
+    emit(ctx.bus, kind === 'road' ? 'recon-road-picked' : kind === 'delivery' ? 'delivery-picked' : 'recon-picked', kind === 'road' || kind === 'delivery' ? { point } : { kind, point });
+  };
+  for (const input of [height, reconWidth, reconLength, reconRadius, reconLaps, reconRoadLen]) input.addEventListener('change', again);
+
   on<{ kind: ReconKind; point: GeoPoint }>(ctx.bus, 'recon-picked', ({ kind, point }) => {
+    lastPick = { kind, point };
     if (!open) toggle();
     const list = targets();
     const missing = list.filter((v) => !v.info.home);
@@ -500,6 +531,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
 
   // 도로 정찰: 고른 지점에서 가장 가까운 실제 도로의 선형을 받아 그 위를 따라가는 경로
   on<{ point: GeoPoint }>(ctx.bus, 'recon-road-picked', ({ point }) => {
+    lastPick = { kind: 'road', point };
     if (!open) toggle();
     const list = targets();
     if (list.length !== 1) return fail('도로 정찰은 한 대씩 만듭니다. 위에서 기체를 한 대만 고르세요.');
@@ -529,6 +561,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
 
   // 수송: 목적지만 고르면 안전한 길 → 내려놓기 → 복귀
   on<{ point: GeoPoint }>(ctx.bus, 'delivery-picked', ({ point }) => {
+    lastPick = { kind: 'delivery', point };
     if (!open) toggle();
     const list = targets();
     if (list.length !== 1) return fail('수송은 한 대씩 만듭니다. 위에서 기체를 한 대만 고르세요.');
@@ -781,6 +814,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   function render(): void {
     if (!open) return;
     refreshPreview();
+    showFields();
     const state = ctx.store.state;
     const list = targets();
     const draft = state.draftMission;
@@ -799,6 +833,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     report.classList.toggle('stale', working && (!!draft || !!fleet));
     for (const [kind, b] of pickButtons) {
       b.classList.toggle('active', state.pickingRecon === kind);
+      deliveryButton.classList.toggle('active', state.pickingRecon === 'delivery');
       b.disabled = working;
     }
     setText(pickNote, '');

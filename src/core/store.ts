@@ -106,7 +106,8 @@ export interface GcsState {
   /** 지도에서 공역 지점을 고르는 중 (이 창에서만) */
   pickingPoint: 'rally' | 'zone' | null;
   /** 지도에서 정찰 지점을 고르는 중 (이 창에서만) */
-  pickingRecon: ReconKind | null;
+  /** 'delivery' = 수송 목적지를 고르는 중 */
+  pickingRecon: ReconKind | 'delivery' | null;
   /** 지도에 경유점을 차례로 찍는 중 (찍은 순서대로). 찍고 있지 않으면 null */
   pickingPath?: GeoPoint[] | null;
   /** 주변 비행체 (식별 번호별 최신 보고) */

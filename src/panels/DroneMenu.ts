@@ -64,6 +64,8 @@ export function createDroneMenu(ctx: PanelContext, host: HTMLElement, screenOf: 
   const path = tile(recon, reconSvg('path'), '경로 찍기', '', () => ctx.store.update((s) => { s.pickingPath = []; s.pickingRecon = null; s.pickingGoto = false; s.pickingPoint = null; }));
   const kinds = (['grid', 'orbit', 'perimeter', 'spiral'] as const).map((kind) => tile(recon, reconSvg(kind), RECON_LABEL[kind], '', () => ctx.store.update((s) => { s.pickingRecon = kind; s.pickingPath = null; s.pickingGoto = false; s.pickingPoint = null; })));
 
+  tile(recon, reconSvg('delivery'), '수송', '', () => ctx.store.update((s) => { s.pickingRecon = 'delivery'; s.pickingPath = null; s.pickingGoto = false; s.pickingPoint = null; }));
+
   function render(): void {
     if (anchor === null) return;
     const state = ctx.store.state;

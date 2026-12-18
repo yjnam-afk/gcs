@@ -803,6 +803,7 @@ export function createMapView(ctx: PanelContext): Panel {
       : state.pickingRecon === 'orbit' ? '감시 지점 찍기'
       : state.pickingRecon === 'perimeter' ? '구역 중심 찍기'
       : state.pickingRecon === 'spiral' ? '마지막 본 곳 찍기'
+      : state.pickingRecon === 'delivery' ? '수송 목적지 찍기'
       : state.pickingPoint === 'rally' ? '랠리 지점 찍기'
       : state.pickingPoint === 'zone' ? '구역 중심 찍기'
         : '이동 지점 찍기'));
@@ -1250,7 +1251,8 @@ export function createMapView(ctx: PanelContext): Panel {
     if (!ctx.store.state.pickingGoto && !pickingPoint && !pickingRecon) return false;
     if (pickingRecon) {
       ctx.store.update((st) => { st.pickingRecon = null; });
-      emit(ctx.bus, 'recon-picked', { kind: pickingRecon, point });
+      if (pickingRecon === 'delivery') emit(ctx.bus, 'delivery-picked', { point });
+      else emit(ctx.bus, 'recon-picked', { kind: pickingRecon, point });
     } else if (pickingPoint) emit(ctx.bus, 'airspace-picked', { kind: pickingPoint, point });
     else emit<GeoPoint>(ctx.bus, 'goto-picked', point);
     return true;
