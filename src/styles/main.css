@@ -1006,15 +1006,24 @@ input { border-radius: 6px; }
    ===================================================================== */
 .mission-panel { width: 440px; border-radius: 14px; background: var(--glass-strong); }
 @media (min-width: 761px) {
-  body.lean .mission-panel { right: auto; left: 50%; bottom: 74px; transform: translateX(-50%); max-height: calc(100vh - 150px); }
-  body.lean .mission-panel > .mission-section:nth-child(2) { display: none; }
+  /* 지도 가운데를 가리지 않게 오른쪽 가장자리에 둔다 (찍을 곳이 창 밑에 깔리고, 창 위에서는 지도가 확대·축소되지 않는다) */
+  body.lean .mission-panel { right: 14px; left: auto; top: 76px; bottom: auto; transform: none; width: 380px; max-height: calc(100vh - 190px); }
+  body.lean .mission-panel > .mission-section:nth-child(2) .mission-hint { display: none; }
+  body.lean .mission-targets { display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
+  body.lean .mission-targets .chip { flex: 0 0 auto; min-width: 32px; justify-content: center; padding: 4px 8px; font-size: 12px; }
+  body.lean .mission-targets .chip.selected { background: var(--accent); color: #0b0c0e; border-color: var(--accent); }
   body.lean.mission-open .manual-bar { display: none; }
   body.lean.mission-open .pick-hint { left: 50%; max-width: none; }
 }
 .mission-header { padding: 8px 8px 8px 14px; font-size: 12px; font-weight: 700; color: var(--muted); background: transparent; border-bottom: 0; }
 .mission-header .tool-button { border: 0; background: transparent; padding: 4px 9px; color: var(--muted); }
 .mission-section { padding: 4px 12px 10px; border-bottom: 0; gap: 8px; }
-.mission-panel .mission-subtitle, .mission-panel .mission-kind-title, .mission-hint:empty { display: none; }
+.mission-panel .mission-kind-title, .mission-hint:empty { display: none; }
+/* 무엇이 무엇인지 보이게: 짧은 단계 이름 */
+.mission-panel .mission-subtitle { flex: 1 0 100%; order: -2; gap: 6px; font-size: 12px; font-weight: 700; color: var(--muted); }
+.mission-panel .mission-subtitle[hidden] { display: none; }
+.mission-panel .mission-subtitle.mission-section { padding-bottom: 0; flex-direction: row; justify-content: flex-start; }
+.mkind span { font-size: 11.5px !important; }
 .mission-form { flex-direction: row; flex-wrap: wrap; align-items: center; }
 .mission-kind { display: contents; }
 .mission-grid2 { display: contents; }
@@ -1056,7 +1065,7 @@ details.mission-more .mission-grid2 { display: flex; flex-wrap: wrap; gap: 6px; 
 .mission-panel.picking .mission-footer, .mission-panel.picking .mission-more { display: none; }
 
 /* 직접 찍기 */
-.mission-pick-row { grid-template-columns: repeat(6, 1fr); }
+.mission-pick-row { grid-template-columns: repeat(3, 1fr); }
 .mission-path-done { flex: 1 0 100%; padding: 11px !important; border-radius: 9px; }
 
 /* 도크: 모드 · 높이 · 속도를 눌러서 바로 바꾼다 */
@@ -1168,7 +1177,8 @@ body.lean:not(.detail-open) .top-bar { background: none; border-color: transpare
 body.lean:not(.detail-open) .command-panel:not(.confirming) { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.lean:not(.detail-open) .slot-right > .message-panel { background: none; border: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 body.lean:not(.detail-open) .slot-right > .command-panel.confirming { border-radius: 28px; bottom: 84px; }
-body.lean .mission-panel { bottom: 84px; }
+body.lean .mission-panel { bottom: auto; }
+@keyframes mission-in { from { opacity: 0; transform: translateX(14px); } to { opacity: 1; transform: none; } }
 body.lean .manual-bar { bottom: 86px; }
 /* 움직임: 눌렀을 때 살짝 눌리고, 뜨는 것은 아래에서 부드럽게 */
 .dock-act, .dock-who, .dock-modebtn, .chip, .tool-button, .mkind, .command, .dock-mode, .dock-step { transition: transform 0.18s var(--lg-ease), background 0.18s ease; }
@@ -1176,7 +1186,8 @@ body.lean .manual-bar { bottom: 86px; }
 @keyframes lg-rise { from { opacity: 0; transform: translate(-50%, 12px) scale(0.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 @keyframes lg-pop { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
 @media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
-  body.lean .mission-panel.open, .dock-pop.open, .dock-note.open, body.lean:not(.detail-open) .slot-right > .command-panel.confirming { animation: lg-rise 0.32s var(--lg-ease); }
+  body.lean .mission-panel.open { animation: mission-in 0.26s var(--lg-ease); }
+  .dock-pop.open, .dock-note.open, body.lean:not(.detail-open) .slot-right > .command-panel.confirming { animation: lg-rise 0.32s var(--lg-ease); }
   .palette-shade.open .palette, .top-bar.fleet-open .fleet-grid { animation: lg-pop 0.28s var(--lg-ease); }
 }
 

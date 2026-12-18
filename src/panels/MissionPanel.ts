@@ -9,7 +9,9 @@ import { vehicleName, type FleetDraftItem, type VehicleEntry, groupMembers } fro
 import { buildGridSearch, buildOrbit, buildPerimeter, buildRoadRecon, buildDelivery, buildWaypointRoute, buildSpiral, isLoopKind, RECON_LABEL, type ReconKind, type RouteLimits } from '../mission/recon';
 import { saveTargets } from '../core/store';
 import { buildSwarmMission, planSwarmGrid, planSwarmOrbit, planSwarmPerimeter, planSwarmSpiral, SWARM_ALT_STEP_M, SWARM_LAYERS, withLaps, type SwarmMember } from '../mission/swarm';
-import { distanceM } from '../core/geo';
+import { distanceM, offsetM } from '../core/geo';
+/** 여러 대가 함께 수송할 때 내려놓는 자리 사이 거리 */
+const DROP_GAP_M = 12;
 import { profileOf } from '../core/profiles';
 import type { GeoPoint, Mission } from '../core/types';
 import { buildFigureEight, checkMission, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
@@ -73,7 +75,10 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const previewText = h('div', 'mission-preview-text');
   preview.append(previewPlay, previewBar, previewText);
   preview.hidden = true;
-  el.append(header, who, form, report, preview, table.el, footer, more);
+  const sendTitle = h('div', 'mission-subtitle mission-section hide-on-pick');
+  sendTitle.append(h('span', 'step-no', '3'), document.createTextNode('확인하고 보내기'));
+  sendTitle.hidden = true;
+  el.append(header, who, form, sendTitle, report, preview, table.el, footer, more);
   more.append(onVehicle);
 
   /** 순서 번호가 붙은 소제목 */
@@ -83,7 +88,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     return d;
   };
   // ----- ① 대상 -----
-  who.append(step(1, '대상 기체'));
+  who.append(step(1, '누구에게'));
   const whoRow = h('div', 'mission-targets');
   const whoNote = h('div', 'muted mission-hint hide-on-draft');
   who.append(whoRow, whoNote);
@@ -126,10 +131,22 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     whoKey = key;
     whoRow.textContent = '';
     for (const v of live) {
-      const b = h('button', `chip mission-target${now.includes(v.info.sysId) ? ' selected' : ''}`, vehicleName(v.info.sysId));
+      // 여러 대면 번호만 (30대도 두 줄에 들어가게)
+      const b = h('button', `chip mission-target${now.includes(v.info.sysId) ? ' selected' : ''}`, live.length > 6 ? String(v.info.sysId) : vehicleName(v.info.sysId));
       b.disabled = working;
       b.title = `${profileOf(v).label} · 누르면 대상에 넣거나 뺍니다`;
       b.addEventListener('click', () => {
+        // 지도만 보이는 화면: 아래 줄의 묶음과 같은 것을 여기서도 고친다 (여러 대에 한 번에 내리려고)
+        if (document.body.classList.contains('lean')) {
+          const set = new Set(now);
+          if (set.has(v.info.sysId)) set.delete(v.info.sysId);
+          else set.add(v.info.sysId);
+          if (!set.size) return;
+          clearDrafts();
+          ctx.session.selectGroup([...set]);
+          render();
+          return;
+        }
         // 처음 누를 때: 지금 대상(선택 기체)에서 시작해 더하거나 뺀다
         if (!picked.size) for (const id of now) picked.add(id);
         if (picked.has(v.info.sysId)) picked.delete(v.info.sysId);
@@ -145,6 +162,13 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       all.disabled = working;
       all.addEventListener('click', () => {
         const wasAll = now.length === live.length;
+        if (document.body.classList.contains('lean')) {
+          clearDrafts();
+          if (wasAll) ctx.session.select(ctx.store.state.selectedSysId ?? live[0].info.sysId);
+          else ctx.session.selectGroup(null);
+          render();
+          return;
+        }
         picked.clear();
         if (!wasAll) for (const v of live) picked.add(v.info.sysId);
         clearDrafts();
@@ -173,7 +197,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     parent.append(wrap);
     return input;
   };
-  const formTitle = step(2, '경로 만들기');
+  const formTitle = step(2, '무엇을 · 고르고 지도에서 찍기');
   formTitle.classList.add('hide-on-pick');
   form.append(formTitle);
   const height = numberInput(form, '높이|m|지면 위 높이', 40, 15, MAX_HEIGHT_M);
@@ -564,7 +588,30 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     lastPick = { kind: 'delivery', point };
     if (!open) toggle();
     const list = targets();
-    if (list.length !== 1) return fail('수송은 한 대씩 만듭니다. 위에서 기체를 한 대만 고르세요.');
+    if (!list.length) return fail('대상 기체가 없습니다. 위에서 기체를 고르세요.');
+    if (list.length > 1) {
+      // 여러 대를 한꺼번에: 기체마다 제 길을 따로 내고, 내려놓는 자리는 12 m 씩 떨어뜨리고, 나는 높이는 층을 나눈다
+      const missing = list.filter((v) => !v.info.home);
+      if (missing.length) return fail(`이륙 지점을 아직 못 받음: ${missing.map((v) => vehicleName(v.info.sysId)).join(', ')}`);
+      const badMany = heightProblem(list.length);
+      if (badMany) return fail(badMany);
+      working = true;
+      workingSince = Date.now();
+      message = `수송 ${list.length}대: 안전한 길을 찾는 중`;
+      render();
+      const hgt = Number(height.value);
+      const cols = Math.ceil(Math.sqrt(list.length));
+      void Promise.all(list.map(async (v, i): Promise<FleetDraftItem> => {
+        const home = v.info.home!;
+        const spot = offsetM(point, (Math.floor(i / cols) - (Math.ceil(list.length / cols) - 1) / 2) * DROP_GAP_M, ((i % cols) - (cols - 1) / 2) * DROP_GAP_M);
+        const layer = i % SWARM_LAYERS;
+        const cruise = profileOf(v).cruiseMs;
+        const mission = await buildDelivery(home, spot, { heightM: hgt + layer * SWARM_ALT_STEP_M }, cruise, ctx.session.samplerFor(v.info.sysId), limitsFrom(home));
+        const lengthM = distanceM(home, spot) * 2;
+        return { sysId: v.info.sysId, mission, label: `수송 · ${hgt + layer * SWARM_ALT_STEP_M} m`, lengthM, timeS: lengthM / cruise };
+      })).then((items) => place(items), (err: unknown) => fail(`수송 경로를 만들지 못했습니다: ${err instanceof Error ? err.message : String(err)}`));
+      return;
+    }
     const entry = list[0];
     const home = entry.info.home;
     if (!home) return fail('이륙 지점을 아직 못 받음 · GPS 고정 후 다시');
@@ -815,6 +862,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     if (!open) return;
     refreshPreview();
     showFields();
+    sendTitle.hidden = !(ctx.store.state.draftMission || ctx.store.state.fleetDraft);
     const state = ctx.store.state;
     const list = targets();
     const draft = state.draftMission;

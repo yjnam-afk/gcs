@@ -578,12 +578,12 @@ export function createMapView(ctx: PanelContext): Panel {
     const hit = IntersectionTests.rayEllipsoid(ray, new Ellipsoid(r.x + level, r.y + level, r.z + level));
     return hit && hit.start > 0 && hit.start < 100_000 ? Ray.getPoint(ray, hit.start) : undefined;
   }
-  function tiltTo(pitch: number, ms: number, done?: () => void): void {
+  function tiltTo(pitch: number, ms: number, done?: () => void, about?: Cartesian3): void {
     const cam = viewer.camera;
     const token = (tiltToken += 1);
     cam.cancelFlight();
     const canvas = viewer.scene.canvas;
-    const hit = groundAt(new Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
+    const hit = about ?? groundAt(new Cartesian2(canvas.clientWidth / 2, canvas.clientHeight / 2));
     if (!hit) { done?.(); return; }
     const centre = Cartesian3.clone(hit);
     const range = Math.min(20_000, Math.max(80, Cartesian3.distance(cam.positionWC, centre)));
@@ -611,10 +611,14 @@ export function createMapView(ctx: PanelContext): Panel {
     const cam = viewer.camera;
     if (cam.pitch < CesiumMath.toRadians(-80)) { beforePick = null; return; }
     beforePick = { pitch: cam.pitch, follow };
+    // 기체를 따라가던 중이면 기체를 가운데 두고 꺾는다.
+    // (화면 가운데의 땅을 축으로 삼으면, 비스듬히 볼 때는 그 땅이 기체 한참 뒤라서 꺾고 나면 엉뚱한 곳이 가운데에 온다)
+    const id = ctx.store.state.selectedSysId;
+    const at = follow && id !== null ? visuals.get(id)?.entity.position?.getValue(viewer.clock.currentTime) : undefined;
     follow = false;
     applyFollow();
     cam.lookAtTransform(Matrix4.IDENTITY);
-    tiltTo(CesiumMath.toRadians(-89.5), 900);
+    tiltTo(CesiumMath.toRadians(-89.5), 900, undefined, at ? Cartesian3.clone(at) : undefined);
   }
   function leaveTopDown(): void {
     const b = beforePick;
