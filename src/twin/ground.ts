@@ -328,7 +328,7 @@ const RAIL_DARK: Rgb = [58, 52, 50];
  * 철도. 전에는 부지 경계에 보라색 줄만 둘러, 승강장과 선로 사이마다 줄이 생기고 선로 자체는 보이지 않았다.
  *  - 가까이: 선로마다 레일 두 줄을 실제 궤간으로 (위치는 오픈스트리트맵의 실제 선형). 밑에는 항공사진의 선로 바닥이 그대로 비친다
  *  - 멀리: 지도에서 쓰는 철도 기호 (어두운 선에 흰 마디)
- * 다리 위 선로는 가까이에서는 긋지 않는다: 바닥 그림이라 다리 밑 땅에 그려진다. 차도와 겹치는 곳도 긋지 않는다 (고가도로 밑을 지난다)
+ * 땅 위 선로는 차도와 겹치는 곳에 긋지 않는다 (고가도로 밑을 지난다). 다리(고가) 위 선로는 차도 위에도 긋는다
  */
 function paintRail(out: Uint8Array, plane: Uint8Array, SIZE: number, rails: readonly Rail[], px: (lon: number, lat: number) => [number, number]): void {
   const near = pixelM <= 0.7;
@@ -341,8 +341,7 @@ function paintRail(out: Uint8Array, plane: Uint8Array, SIZE: number, rails: read
     out[k] = BALLAST[0]; out[k + 1] = BALLAST[1]; out[k + 2] = BALLAST[2];
     if (plane[p] === RAIL_ID) out[k + 3] = 70; // 항공사진의 푸른 기운을 눌러 풀밭처럼 보이지 않게
   }
-  for (const r of rails) {
-    if (r.hidden || (near && r.bridge) || (r.siding && pixelM > RAIL_TINT_M)) continue;
+  const draw = (r: Rail): void => {
     const pts = r.path.map(([lon, lat]) => px(lon, lat));
     if (near) {
       const gap = r.gaugeM / 2 / pixelM;
@@ -357,8 +356,12 @@ function paintRail(out: Uint8Array, plane: Uint8Array, SIZE: number, rails: read
       stroke(out, SIZE, null, pts, 0, 2.6, RAIL_DARK, 0.9, null);
       stroke(out, SIZE, null, pts, 0, 1.2, STEEL, 0.95, [5, 5]);
     }
-  }
+  };
+  const shown = rails.filter((r) => !r.hidden && !(r.siding && pixelM > RAIL_TINT_M));
+  for (const r of shown) if (!r.bridge) draw(r);
   for (const [k, v] of keep) { out[k] = v & 255; out[k + 1] = (v >> 8) & 255; out[k + 2] = (v >> 16) & 255; out[k + 3] = v >>> 24; }
+  // 다리(고가) 위 선로는 차도보다 위에 있다: 차도를 되돌린 뒤에 긋는다
+  for (const r of shown) if (r.bridge) draw(r);
 }
 function paintPlane(out: Uint8Array, plane: Uint8Array, SIZE: number, world: (x: number, y: number) => [number, number]): void {
   if (!mapColors) {

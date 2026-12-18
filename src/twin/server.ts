@@ -26,6 +26,7 @@ import { hdMarksIn, hdReady, hdRoadsIn } from './hdmap';
 import { tileBounds } from './geo';
 import { mapTile } from './mapTile';
 import { roofTile } from './roofs';
+import { railsIn } from './rails';
 import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdmap } from './hdmapAuto';
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
@@ -404,7 +405,13 @@ async function paintFor(z: number, x: number, y: number): Promise<{ png: Uint8Ar
   return paintTile(z, x, y);
 }
 /** 지난 규칙(paint13)으로 그려 둔 그림. 새 그림이 만들어질 때까지 대신 보여 준다 */
-const oldPaint = (z: number, x: number, y: number): Promise<Buffer | null> => readFile(join(DATA_DIR, 'cache', 'paint13', `${z}_${x}_${y}.png`)).catch(() => null);
+async function oldPaint(z: number, x: number, y: number): Promise<Buffer | null> {
+  // 철도가 지나는 장은 지난 그림을 쓰지 않는다: 선로 대신 부지 경계선(보라색)이 그려져 있다
+  const n = 2 ** z;
+  const lat = (ty: number): number => (Math.atan(Math.sinh(Math.PI * (1 - (2 * ty) / n))) * 180) / Math.PI;
+  if ((await railsIn((x / n) * 360 - 180, lat(y + 1), ((x + 1) / n) * 360 - 180, lat(y)).catch(() => [])).length) return null;
+  return readFile(join(DATA_DIR, 'cache', 'paint13', `${z}_${x}_${y}.png`)).catch(() => null);
+}
 /** 새 규칙으로 다시 그릴 것들: 뒤에서 한 장씩 */
 const repainting = new Set<string>();
 function repaint(z: number, x: number, y: number): void {
