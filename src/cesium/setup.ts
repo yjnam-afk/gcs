@@ -40,6 +40,7 @@ import { attachRoofPhoto } from './roofPhoto';
 import { attachAirspace } from './airspaceLayer';
 import { attachForest, seasonMonth } from './forestLayer';
 import { applyWeather, WEATHER_EVENT } from '../render/weatherScene';
+import { reportPerf } from './perfReport';
 import { channel } from './channel';
 import { calmShadow } from './calmShadow';
 import { gentleTiles, handsOn, tuneJobs } from './hands';
@@ -294,6 +295,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
       surface._loadQueueTimeSlice = document.body.dataset.mapReady !== '1' ? burstMs : behind > 8 && !handsOn() ? burstMs : 5;
     });
   }
+  if (options.interactive && options.city !== false) reportPerf(viewer);
   // 바닥을 화면보다 넓게 미리 깔아 둔다: 지도를 옮긴 뒤에 바닥이 흐렸다가 선명해지면 안 된다 (옮기기 전에 깔려 있어야 한다).
   // 손을 떼고 있는 동안에만, 카메라를 뒤로 물린 것처럼 더 넓은 범위의 조각을 같은 선명도로 받아 둔다.
   // 끄는 동안에는 새로 받지 않는다 (받아 펼치는 일이 끌기를 끊기게 한다) → 이미 받아 둔 둘레가 바로 나온다.

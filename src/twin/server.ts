@@ -34,7 +34,7 @@ import { obstaclesNear } from './obstacles';
 import { weatherAt } from './weather';
 import { areaSub, areaTileset, bakeArea } from './cityArea';
 import { forestHeights, forestLabels, forestTile } from './forest';
-import { readFile, stat } from 'node:fs/promises';
+import { appendFile, readFile, stat } from 'node:fs/promises';
 import { saveFile, saveLater } from './cacheFile';
 import { join, normalize } from 'node:path';
 
@@ -224,6 +224,12 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         if (now) { bakeUrgent(Number(now[1]), Number(now[2]), Number(now[3])); return sendJson(res, { ok: true }); }
         const ar = /^bake\/area\/([\d.]+)\/([\d.]+)$/.exec(path);
         if (ar) { bakeAround(Number(ar[1]), Number(ar[2])); return sendJson(res, { ok: true }); }
+      }
+      // 화면이 잰 그리기 수치 (운용자 브라우저에서 실제로 얼마나 빠른지). 이 PC 의 파일에만 남긴다
+      if (path === 'perf') {
+        const d = (url.searchParams.get('d') ?? '').slice(0, 1200);
+        try { JSON.parse(d); await appendFile(join(DATA_DIR, 'perf.log'), d + '\n'); } catch { /* 깨진 줄은 버린다 */ }
+        return sendJson(res, { ok: true });
       }
       if (path === 'airspace') return sendJson(res, await nationalAirspace(...pointOf(url)));
       if (path === 'weather') return sendJson(res, { weather: await weatherAt(...pointOf(url)) });
