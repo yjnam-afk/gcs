@@ -71,6 +71,20 @@ export function createMessagePanel(ctx: PanelContext): Panel {
   const cards = new Map<string, Card>();
   const groupCards = new Map<string, { root: HTMLElement; title: HTMLElement; detail: HTMLElement; ids: string[] }>();
   let lastLogged: LogEntry | null = null;
+  /** 기체 번호 칩들. 이름을 쉼표로 늘어놓지 않는다. 누르면 그 기체를 고른다 */
+  const chipsOf = (box: HTMLElement, ids: number[]): void => {
+    const key = ids.join(',');
+    if (box.dataset.ids === key) return;
+    box.dataset.ids = key;
+    box.replaceChildren(...ids.map((id) => {
+      const c = h('button', 'who-chip', String(id));
+      c.title = `${vehicleName(id)} 선택`;
+      c.addEventListener('click', (e) => { e.stopPropagation(); if (ctx.store.state.vehicles[id]) ctx.session.select(id); });
+      return c;
+    }));
+  };
+  /** 기록에서 방금 올린 줄: 같은 내용이 여러 기체에서 잇달아 나면 한 줄로 모은다 */
+  let lastRow: { key: string; timeMs: number; ids: number[]; text: HTMLElement; chips: HTMLElement; what: string } | null = null;
 
   function createCard(alert: Alert): Card {
     const root = h('div', 'alert-card');
@@ -175,7 +189,7 @@ export function createMessagePanel(ctx: PanelContext): Panel {
       if (!box) {
         const root = h('div', 'alert-card warning alert-group selectable');
         const title = h('div', 'alert-title');
-        const detail = h('div', 'alert-detail');
+        const detail = h('div', 'alert-chips');
         const ack = h('button', 'alert-ack', '모두 확인');
         const buttons = h('div', 'alert-buttons');
         buttons.append(ack);
@@ -190,8 +204,9 @@ export function createMessagePanel(ctx: PanelContext): Panel {
       }
       box.ids = g.list.map((a) => a.id);
       box.root.style.order = String(g.first);
-      setText(box.title, `경고 · ${g.title} · ${g.list.length}대`);
-      setText(box.detail, g.list.map((a) => vehicleName(a.sysId!)).join(', '));
+      setText(box.title, g.title + " · " + g.list.length + "대");
+      box.root.dataset.count = `${g.list.length}대`;
+      chipsOf(box.detail, g.list.map((a) => a.sysId!).sort((a, b) => a - b));
     }
     for (const [key, box] of groupCards) if (!groups.has(key)) { box.root.remove(); groupCards.delete(key); }
     if (!groups.size) alertList.classList.remove('spread');
@@ -217,9 +232,24 @@ export function createMessagePanel(ctx: PanelContext): Panel {
       const row = h('div', `log-row ${entry.level}`);
       const time = new Date(entry.timeMs).toLocaleTimeString('ko-KR', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
       const name = entry.sysId === null ? '' : vehicleName(entry.sysId);
-      const who = name && !entry.text.startsWith(name) ? `${name} ` : '';
-      row.append(h('span', 'log-dot'), h('span', 'log-time', time), h('span', 'log-text', `${who}${entry.text}`));
+      // 기체 이름은 번호 칩으로, 글에서는 뺀다
+      const body = name && entry.text.startsWith(name) ? entry.text.slice(name.length).trim() : entry.text;
+      const what = body.split(' — ')[0];
+      const key = `${entry.level}|${what.replace(/[\d.]+/g, '#')}`;
+      if (entry.sysId !== null && lastRow && lastRow.key === key && entry.timeMs - lastRow.timeMs < 60_000) {
+        // 같은 내용이 다른 기체에서 또 났다: 줄을 늘리지 않고 그 줄에 기체를 보탠다
+        if (!lastRow.ids.includes(entry.sysId)) lastRow.ids.push(entry.sysId);
+        lastRow.timeMs = entry.timeMs;
+        setText(lastRow.text, lastRow.ids.length > 1 ? `${lastRow.what} · ${lastRow.ids.length}대` : body);
+        chipsOf(lastRow.chips, [...lastRow.ids].sort((a, b) => a - b));
+        continue;
+      }
+      const text = h('span', 'log-text', body);
+      const chips = h('span', 'log-who');
+      if (entry.sysId !== null) chipsOf(chips, [entry.sysId]);
+      row.append(h('span', 'log-dot'), h('span', 'log-time', time), chips, text);
       logList.prepend(row);
+      lastRow = entry.sysId === null ? null : { key, timeMs: entry.timeMs, ids: [entry.sysId], text, chips, what };
     }
     if (log.length) lastLogged = log[log.length - 1];
     while (logList.childElementCount > 300) logList.lastElementChild?.remove();
