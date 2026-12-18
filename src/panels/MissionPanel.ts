@@ -361,7 +361,12 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const uploadOnly = h('button', 'command mission-upload-only', '올리기만');
   let autoStart = false;
   uploadOnly.addEventListener('click', () => { autoStart = false; uploadJob(); });
-  footer.append(why, upload, uploadOnly, discard, start);
+  // 시작 확인: 무슨 일이 일어나는지 말하고, 시작과 취소를 나란히 둔다
+  const startAsk = h('div', 'mission-start-ask');
+  startAsk.hidden = true;
+  const startCancel = h('button', 'command plain mission-start-cancel', '취소');
+  startCancel.hidden = true;
+  footer.append(why, upload, uploadOnly, discard, startAsk, start, startCancel);
 
   let open = false;
   let check: MissionCheck | null = null;
@@ -838,6 +843,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     return uploaded.map((id) => state.vehicles[id]).filter((v): v is VehicleEntry => now.has(v) && !!v?.frame && !!v.mission?.items.length && v.frame.mode !== 'AUTO');
   }
 
+  startCancel.addEventListener('click', () => { startArmed = false; window.clearTimeout(startTimer); render(); });
   start.addEventListener('click', () => {
     const list = startable();
     if (!list.length || working) return;
@@ -845,7 +851,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       // 실수로 누르지 않게 한 번 더 묻는다
       startArmed = true;
       window.clearTimeout(startTimer);
-      startTimer = window.setTimeout(() => { startArmed = false; render(); }, 5000);
+      startTimer = window.setTimeout(() => { startArmed = false; render(); }, 8000);
       render();
       return;
     }
@@ -1060,7 +1066,13 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     start.style.display = go.length ? '' : 'none';
     start.disabled = working;
     start.classList.toggle('armed', startArmed);
-    setText(start, startArmed ? '한 번 더 ▶' : `▶ 시작${go.length > 1 ? ` ${go.length}대` : ''}`);
+    const whoStarts = go.length > 1 ? `${go.length}대` : go[0] ? vehicleName(go[0].info.sysId) : '';
+    setText(start, startArmed ? '▶ 시작' : `▶ 시작${go.length > 1 ? ` ${go.length}대` : ''}`);
+    const asking = startArmed && go.length > 0 && !working;
+    startAsk.hidden = !asking;
+    startCancel.hidden = !asking;
+    footer.classList.toggle('asking', asking);
+    if (asking) setText(startAsk, `${whoStarts} · 시동을 걸고 이륙해 임무를 시작합니다`);
   }
   ctx.store.subscribe(render);
   close.addEventListener('click', () => toggle());
