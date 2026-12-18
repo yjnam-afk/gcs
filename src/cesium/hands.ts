@@ -22,6 +22,8 @@ let opening = false;
 /** 장면 간격이 이보다 길면 줄이고, 짧으면 늘린다 (ms). 손으로 움직일 때는 더 엄하게 */
 const SLOW_MS = 42;
 const SLOW_HANDS_MS = 36;
+/** 손을 뗀 동안의 최소 여유 */
+const IDLE_ROOM = ((): number => { const v = Number(new URLSearchParams(window.location.search).get('room')); return v > 0 && v <= 1 ? v : 1; })();
 
 const ready = (): boolean => document.body.dataset.mapReady === '1';
 
@@ -42,6 +44,9 @@ export function tuneJobs(scene: Scene): void {
     const slow = handsOn() ? SLOW_HANDS_MS : SLOW_MS;
     if (opening && gap > slow) room *= 0.6;
     else if (gap < slow * 0.8) room = Math.min(1, room + 0.05);
+    // 손을 떼고 있으면 건물을 채우는 일이 먼저다: 여유를 이 아래로는 줄이지 않는다.
+    // (전에는 장면이 조금만 늦어도 한 장면에 조각 하나씩만 펼쳐서, 1.4 km 옮긴 뒤 화면의 건물이 다 서는 데 5~10초가 걸렸다)
+    if (!handsOn()) room = Math.max(room, IDLE_ROOM);
     opening = false;
     const ms = USUAL.map((m, i) => GENTLE[i] + (m - GENTLE[i]) * room);
     jobs._budgets.forEach((b, i) => { b._total = ms[i]; });
