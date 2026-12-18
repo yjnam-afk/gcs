@@ -20,9 +20,14 @@ export function reportPerf(viewer: Viewer): void {
   let waitingMax = 0;
   let told = false;
   let readyS = 0;
+  /** 장면 하나를 그리는 데 실제로 든 시간 (장면 사이 간격과 다르다: 쉴 때는 일부러 띄엄띄엄 그린다) */
+  let costs: number[] = [];
+  let began = 0;
+  scene.preUpdate.addEventListener(() => { began = performance.now(); });
   window.addEventListener('gcs-map-ready', () => { readyS = (performance.now() - opened) / 1000; }, { once: true });
   scene.postRender.addEventListener(() => {
     const now = performance.now();
+    if (began) costs.push(now - began);
     gaps.push(now - last);
     last = now;
     if (handsOn()) handFrames += 1;
@@ -49,20 +54,22 @@ export function reportPerf(viewer: Viewer): void {
     } catch { return ''; }
   };
   window.setInterval(() => {
-    if (viewer.isDestroyed() || gaps.length < 5 || document.hidden) { gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0; return; }
+    if (viewer.isDestroyed() || gaps.length < 5 || document.hidden) { costs = []; gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0; return; }
     const n = gaps.length;
     const sorted = gaps.slice().sort((a, b) => a - b);
     const row: Record<string, unknown> = {
       t: new Date().toISOString(), n,
       avg: Math.round(sorted.reduce((a, b) => a + b, 0) / n), p95: Math.round(sorted[Math.floor(n * 0.95)]), max: Math.round(sorted[n - 1]),
       over100: sorted.filter((g) => g > 100).length,
+      cost: Math.round(costs.reduce((a, b) => a + b, 0) / Math.max(1, costs.length)), costMax: Math.round(Math.max(0, ...costs)),
+      alt: Math.round(viewer.camera.positionCartographic.height), lon: +((viewer.camera.positionCartographic.longitude * 180) / Math.PI).toFixed(2), lat: +((viewer.camera.positionCartographic.latitude * 180) / Math.PI).toFixed(2),
       hands: Math.round((handFrames / n) * 100), blurry: +(blurry / n).toFixed(1), tiles: Math.round(tiles / n), bldWait: waitingMax,
       w: viewer.canvas.width, h: viewer.canvas.height, dpr: window.devicePixelRatio, scale: +viewer.resolutionScale.toFixed(2),
       flying: document.body.dataset.flying === '1', ready: +readyS.toFixed(1),
       memMB: Math.round(((performance as unknown as { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize ?? 0) / 1e6),
     };
     if (!told) { told = true; row.gpu = renderer(); row.ua = navigator.userAgent.replace(/^.*(Chrome\/[\d.]+|Firefox\/[\d.]+|Edg\/[\d.]+).*$/, '$1'); row.cores = navigator.hardwareConcurrency; }
-    gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0;
+    costs = []; gaps = []; blurry = 0; tiles = 0; handFrames = 0; waitingMax = 0;
     void fetch(`/twin/perf?d=${encodeURIComponent(JSON.stringify(row))}`, { keepalive: true }).catch(() => undefined);
   }, 5000);
 }

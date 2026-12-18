@@ -88,9 +88,12 @@ export async function mapTile(z: number, x: number, y: number, month: number, pa
       const keep = p.keep && photos.every(Boolean) && f !== 'later';
       if (keep && f === null) {
         // 숲이 없는 장: 예전에 합쳐 둔 것이 그대로 맞다
-        const [was, src] = await Promise.all([stat(join(OLD_DIR, `${key}.jpg`)).catch(() => null), z >= 13 ? stat(paintFile).catch(() => null) : null]);
-        if (was && (z < 13 || (src && src.mtimeMs <= was.mtimeMs))) {
-          const old = await readFile(join(OLD_DIR, `${key}.jpg`)).catch(() => null);
+        // (숲이 없으면 달이 달라도 같은 그림이다: 지난달에 합친 것도 그대로 쓴다)
+        const src = z >= 13 ? await stat(paintFile).catch(() => null) : null;
+        for (const same of [join(OLD_DIR, `${key}.jpg`), join(DIR, `${z}_${x}_${y}_${((month + 10) % 12) + 1}.jpg`)]) {
+          const was = await stat(same).catch(() => null);
+          if (!was || !(z < 13 || (src && src.mtimeMs <= was.mtimeMs))) continue;
+          const old = await readFile(same).catch(() => null);
           if (old?.length) { saveLater(file, old); return { body: old, keep: true }; }
         }
       }

@@ -303,6 +303,8 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         // 보는 자리를 따라가며 그 둘레(가는 쪽 앞)를 미리 만들어 둔다: 지도는 이어서 움직이므로 다음에 볼 곳은 지금 보는 곳 옆이다
         if (z >= 13) followView(z, x, y);
         const made = await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => (await paintFor(z, x, y)) ?? { png: null, keep: false }, !BAKE_PORT || IS_BAKE);
+        // 다 갖추지 못한 장(바닥 그림이나 숲 색이 아직 없음)은 미리 그리기 프로세스에 먼저 만들어 달라고 한다
+        if (!made.keep && BAKE_PORT && !IS_BAKE && z >= 12) askBake(`now/${z}/${x}/${y}`);
         res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': made.keep && settled ? 'public, max-age=2592000, immutable' : 'no-store' });
         res.end(made.body);
         return;
@@ -481,7 +483,7 @@ const bakeAreas: BakeTile[][] = [];
 const bakeAreaSeen = new Set<string>();
 function bakeUrgent(z: number, x: number, y: number): void {
   const k = `${z}_${x}_${y}`;
-  if (!(z >= 13 && z <= 18) || bakeNowSet.has(k) || bakeNow.length > 4000) return;
+  if (!(z >= 12 && z <= 18) || bakeNowSet.has(k) || bakeNow.length > 4000) return;
   bakeNowSet.add(k);
   bakeNow.push([z, x, y]);
 }
@@ -545,8 +547,9 @@ if (IS_BAKE) {
 }
 async function bakeLoop(): Promise<void> {
   const month = (): number => new Date().getMonth() + 1;
-  const has = async (z: number, x: number, y: number): Promise<boolean> => {
-    const [a, b] = await Promise.all([stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null), stat(join(DATA_DIR, 'cache', 'mapTile2', `${z}_${x}_${y}_${month()}.jpg`)).catch(() => null)]);
+  const has = async (z: number, x: number, y: number, m = month()): Promise<boolean> => {
+    const [a, b] = await Promise.all([stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null), stat(join(DATA_DIR, 'cache', 'mapTile2', `${z}_${x}_${y}_${m}.jpg`)).catch(() => null)]);
+    if (z < 13) return !!b; // 넓은 장에는 바닥 그림이 없다 (사진 + 숲 색)
     return !!a && !!b && a.mtimeMs <= b.mtimeMs;
   };
   const status = { running: true, region: '', done: 0, total: 0, made: 0, perTileMs: 0, startedAt: new Date().toISOString(), updatedAt: '' };
@@ -556,29 +559,38 @@ async function bakeLoop(): Promise<void> {
   const BAKE_LANES = 6;
   /** 지금 그리고 있는 장 수 */
   let drawing = 0;
-  const one = async (z: number, x: number, y: number): Promise<boolean> => {
-    if (await has(z, x, y)) return false;
+  const one = async (z: number, x: number, y: number, m = month()): Promise<boolean> => {
+    if (await has(z, x, y, m)) return false;
     // 메모리가 차면 줄을 줄인다: 도심(실측 차선이 많은 곳)에서 여섯 장을 함께 그리다 메모리가 넘쳐 30초마다 죽고 다시 뜨기를 되풀이했다.
     // 한 장은 늘 그리게 둔다 (모두 기다리면 아무도 메모리를 비우지 못한다)
     while (drawing > 0 && process.memoryUsage().heapUsed > BAKE_HEAP_SOFT) await new Promise((res) => setTimeout(res, 300));
     drawing += 1;
-    try { return await draw(z, x, y); } finally { drawing -= 1; }
+    try { return await draw(z, x, y, m); } finally { drawing -= 1; }
   };
-  const draw = async (z: number, x: number, y: number): Promise<boolean> => {
+  const draw = async (z: number, x: number, y: number, m: number): Promise<boolean> => {
     const t0 = Date.now();
+    if (z < 13) {
+      await mapTile(z, x, y, m, '', async () => ({ png: null, keep: true })).catch(() => null);
+      status.made += 1;
+      return true;
+    }
     // 바닥 그림이 이미 있으면 합치기만 한다 (숲 색이 바뀌어 다시 합칠 때: 실측 차선을 기다리거나 다시 그릴 일이 없다)
     const ready = await readFile(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null);
     if (ready) {
-      await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => ({ png: ready, keep: true })).catch(() => null);
+      await mapTile(z, x, y, m, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => ({ png: ready, keep: true })).catch(() => null);
       status.made += 1;
       status.perTileMs = Math.round((Date.now() - bakeStart) / status.made);
+      if (status.made % 25 === 0) report();
       return true;
     }
+    // 다음 달 것은 이미 그린 자리만 합쳐 둔다 (그리는 일은 이번 달 차례에 한다)
+    if (m !== month()) return false;
     if (!(await bakeHdmapReady(z, x, y))) return false;
     const t1 = Date.now();
     const paint = await paintTile(z, x, y, true).catch(() => null);
-    if (paint) await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
+    if (paint) await mapTile(z, x, y, m, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
     status.made += 1;
+    if (status.made % 25 === 0) report();
     void t0; void t1; void spentMs;
     status.perTileMs = Math.round((Date.now() - bakeStart) / status.made);
     return true;
@@ -616,12 +628,14 @@ async function bakeLoop(): Promise<void> {
   await urgent();
   // 그다음 정해 둔 구역을 통째로 (bake.json). 없으면 지금 띄운 자리 둘레 12 km
   const regions = await readFile(BAKE_LIST, 'utf8').then((t) => JSON.parse(t) as BakeRegion[], () => (simLon && simLat ? [{ name: '운용 구역', lon: simLon, lat: simLat, radiusKm: 12 }] : []) as BakeRegion[]);
-  for (const r of regions) {
-    if (!(Number.isFinite(r.lon) && Number.isFinite(r.lat) && r.radiusKm > 0)) continue;
+  /** 구역 하나를 통째로. forMonth 를 주면 그 달의 숲 색으로 합쳐 둔다 */
+  const region = async (r: BakeRegion, forMonth?: number): Promise<void> => {
+    if (!(Number.isFinite(r.lon) && Number.isFinite(r.lat) && r.radiusKm > 0)) return;
     const m = r.radiusKm * 1000;
     const list = tilesAround(r.lon, r.lat, ([[15, m], [16, m], [17, m], [18, m], [14, m], [13, m]] as Array<[number, number]>).filter(([z]) => z <= (r.maxZoom ?? 18)));
-    status.region = r.name; status.total = list.length; status.done = 0;
-    console.info(`[bake] ${r.name}: ${list.length}장을 미리 그린다`);
+    const name = forMonth ? `${r.name} (${forMonth}월 치)` : r.name;
+    status.running = true; status.region = name; status.total = list.length; status.done = 0;
+    console.info(`[bake] ${name}: ${list.length}장을 미리 그린다`);
     report();
     let next = 0;
     await Promise.all(Array.from({ length: BAKE_LANES }, async () => {
@@ -629,19 +643,32 @@ async function bakeLoop(): Promise<void> {
         const [z, x, y] = list[next];
         next += 1;
         if (bakeNow.length || bakeAreas.length) await urgent();
-        const fresh = await one(z, x, y);
+        const fresh = await one(z, x, y, forMonth ?? month());
         status.done += 1;
-        if (fresh && status.made % 25 === 0) report();
-        if (fresh && status.made % 500 === 0) console.info(`[bake] ${r.name} ${status.done}/${status.total} · 새로 ${status.made}장 · 한 장 ${status.perTileMs} ms`);
+        if (fresh && status.made % 500 === 0) console.info(`[bake] ${name} ${status.done}/${status.total} · 새로 ${status.made}장 · 한 장 ${status.perTileMs} ms`);
       }
     }));
     report();
-    console.info(`[bake] ${r.name} 끝: ${status.total}장`);
-  }
+    console.info(`[bake] ${name} 끝: ${status.total}장`);
+  };
+  for (const r of regions) await region(r);
   status.running = false; status.region = '';
   report();
-  // 남은 일이 없으면 화면이 찾는 것만 기다린다
-  for (;;) { await urgent(); await new Promise((res) => setTimeout(res, 500)); }
+  // 남은 일이 없으면 화면이 찾는 것만 기다린다.
+  // 달이 바뀌면 숲 색이 바뀐다: 그날 가서 다시 합치면 그동안 지도가 늦게 뜬다 → 15일이 지나면 다음 달 치를 미리 합쳐 두고, 달이 바뀌면 빠진 것을 채운다
+  let doneFor = `${new Date().getFullYear()}-${month()}`;
+  for (;;) {
+    await urgent();
+    await new Promise((res) => setTimeout(res, 500));
+    const now = new Date();
+    const target = now.getDate() >= 15 ? (month() % 12) + 1 : month();
+    const key = `${now.getFullYear()}-${target}`;
+    if (key === doneFor) continue;
+    for (const r of regions) await region(r, target);
+    doneFor = key;
+    status.running = false; status.region = '';
+    report();
+  }
 }
 
 /** 화면이 지금 기다리는 바닥 그림 수. 미리 만들기(뒤에서 하는 일)는 이것이 0 이 될 때까지 비켜 선다 */

@@ -314,9 +314,10 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
         if (document.body.dataset.mapReady !== '1' || handsOn()) return;
         const cam = viewer.camera;
         const height = Math.max(30, cam.positionCartographic.height);
-        if (height > 8000) return; // 넓게 볼 때는 조각이 크다: 옆 칸 받기로 충분하다
+        if (height > 60_000) return;
         const range = height / Math.max(0.25, Math.sin(-cam.pitch));
-        const shift = Math.min(3000, range * 1.2);
+        // 높이 떠서 넓게 볼 때도 둘레를 깔아 둔다 (전에는 8 km 위에서는 하지 않아, 산을 넓게 보며 옮기면 바닥이 뒤늦게 깔렸다)
+        const shift = Math.min(Math.max(3000, height * 0.5), range * 1.2);
         Cartesian3.multiplyByScalar(cam.directionWC, -shift, back);
         Cartesian3.add(cam.positionWC, back, back);
         wide = cam.frustum.clone().computeCullingVolume(back, cam.directionWC, cam.upWC);

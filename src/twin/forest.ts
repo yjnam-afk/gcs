@@ -314,14 +314,16 @@ export function forestTile(z: number, x: number, y: number, month: number): Prom
   }
   return job;
 }
-/** 이미 그려 둔 장만 바로 준다. 없으면 null 을 주고 뒤에서 그려 둔다 (지도가 임상도를 받느라 서 있지 않게) */
+/**
+ * 이미 그려 둔 장만 바로 준다. 없으면 null (지도가 임상도를 받느라 서 있지 않게).
+ * 여기서 그리지도 않는다: 넓은 장(줌 12·13)은 임상도 칸 4~9개(칸마다 10 MB)를 풀어 칠해야 해서, 화면에 답하는 프로세스가 그동안 다른 장도 못 준다 (재 보니 한 장 1~2.5초). 그리는 일은 미리 그리기 프로세스가 한다
+ */
 export async function forestTileNow(z: number, x: number, y: number, month: number): Promise<Uint8Array | null> {
   if (z < 12 || z > 16) return EMPTY;
   const key = `${month}_${z}_${x}_${y}`;
   const mem = drawn.get(key);
   if (mem) return mem;
   if (!drawing.has(key) && (await stat(join(TILE_DIR, `${key}.png`)).catch(() => null))) return forestTile(z, x, y, month).catch(() => null);
-  void forestTile(z, x, y, month).catch(() => undefined);
   return null;
 }
 
