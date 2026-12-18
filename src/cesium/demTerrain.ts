@@ -9,6 +9,8 @@ interface DemTile {
 /** Cesium 지형 타일 한 장의 격자 수 (가로·세로) */
 const GRID = 65;
 const CACHE_LIMIT = 320;
+/** 바닥 조각을 이 단계보다 잘게 나누지 않는다 */
+const FINEST_LEVEL = 18;
 
 /**
  * 사내 타일 서버의 DEM (Terrarium PNG, {z}/{x}/{y}) 을 읽는다.
@@ -142,5 +144,10 @@ export function createDemTerrainProvider(source: DemSource): TerrainProvider {
   // 어느 단계든 높이를 만들어 줄 수 있다(없는 단계는 위 단계를 늘려 쓴다)고 엔진에 알린다.
   // 엔진 기본값은 '모름'이라, 한 단계를 다 받아야 다음 단계로 내려갔다: 0단계에서 18단계까지 차례로 기다리느라 첫 화면의 바닥이 10초 넘게 늦었다
   provider.getTileDataAvailable = () => true;
+  // 바닥을 18단계보다 잘게 쪼개지 않는다: 18단계 한 장의 격자 간격(약 1.9 m)이 높이 원본(16단계)의 한 점 간격과 같고, 바닥 사진도 18단계까지다.
+  // 전에는 가까운 땅을 20단계까지 쪼갰다 → 새 정보는 없는데 조각 수만 늘어, 지도를 옮길 때마다 받아 펼칠 조각이 몇 배였다.
+  // 오차를 0 으로 두면 엔진이 사진 단계를 잘못 고르므로(0단계) 작게만 줄인다
+  const usualError = provider.getLevelMaximumGeometricError.bind(provider);
+  provider.getLevelMaximumGeometricError = (level: number) => (level >= FINEST_LEVEL ? usualError(level) / 8 : usualError(level));
   return provider;
 }
