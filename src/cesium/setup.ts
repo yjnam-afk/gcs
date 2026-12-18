@@ -427,7 +427,10 @@ function cityCacheMb(viewer: Viewer): number {
   const gl = viewer.canvas.getContext('webgl2');
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   const name = gl && info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
-  return /NVIDIA|GeForce|Quadro|RTX|Radeon (RX|Pro)/i.test(name) ? 2000 : 1200;
+  // 건물을 쥐고 있는 양. 많이 쥘수록 돌아왔을 때 바로 보이지만, PC 메모리가 모자라면 화면 전체가 느려진다 (16 GB PC 에서 2000 MB 는 과했다)
+  const ramGb = (navigator as Navigator & { deviceMemory?: number }).deviceMemory ?? 8;
+  if (ramGb <= 4) return 500;
+  return /NVIDIA|GeForce|Quadro|RTX|Radeon (RX|Pro)/i.test(name) ? 1300 : 800;
 }
 /**
  * 바닥 사진을 한꺼번에 몇 장까지 요청할지.

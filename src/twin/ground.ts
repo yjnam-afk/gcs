@@ -186,7 +186,7 @@ function laneHints15(x15: number, y15: number): Promise<LaneHint[]> {
     });
     hit.catch(() => laneHintCache.delete(key));
     laneHintCache.set(key, hit);
-    if (laneHintCache.size > 200) laneHintCache.delete(laneHintCache.keys().next().value as string);
+    if (laneHintCache.size > 60) laneHintCache.delete(laneHintCache.keys().next().value as string);
   }
   return hit;
 }
@@ -246,7 +246,7 @@ function features15(x15: number, y15: number): Promise<Layered[]> {
     });
     hit.catch(() => featureCache.delete(key));
     featureCache.set(key, hit);
-    if (featureCache.size > 200) featureCache.delete(featureCache.keys().next().value as string);
+    if (featureCache.size > 60) featureCache.delete(featureCache.keys().next().value as string);
   }
   return hit;
 }

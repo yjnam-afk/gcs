@@ -63,7 +63,8 @@ export function aerialTile(z: number, x: number, y: number): Promise<AerialImage
       if (!v) cache.delete(key);
     });
     cache.set(key, hit);
-    if (cache.size > 6000) cache.delete(cache.keys().next().value as string);
+    if (cache.size > 800) // 사진은 디스크에 있다: 메모리에는 방금 쓴 것만 둔다 (6000장을 두면 수백 MB 를 쥐고 있었다)
+       cache.delete(cache.keys().next().value as string);
   }
   return hit;
 }

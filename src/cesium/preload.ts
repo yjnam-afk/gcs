@@ -53,7 +53,7 @@ const OPENING_MAX_FLYING = 48;
 const SETTLE_MS = 4000;
 /** 앞길을 훑는 간격. 장면마다 훑으면 장면 하나에 5~11 ms 가 더 든다 (건물을 그리는 것만큼) */
 const PASS_MS = 120;
-const ROOMY_BYTES = 1800 * 1024 * 1024;
+const ROOMY_BYTES = 1200 * 1024 * 1024;
 
 /** nextViews: 앞으로 볼 화면들 (가까운 것부터). 빈 목록이면 쉰다. onPending: 앞길에 아직 못 받은 건물이 있는지 */
 export function preloadAhead(viewer: Viewer, nextViews: () => View[], onPending?: (pending: boolean) => void): void {

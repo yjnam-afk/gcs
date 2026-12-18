@@ -12,7 +12,14 @@ import { saveLater } from './cacheFile';
 
 const DATA_DIR = process.env.TWIN_DATA_DIR ?? 'D:/gcs-twin-data';
 const SRC_DIR = join(DATA_DIR, 'cache', 'vworld3d');
-const OUT_DIR = join(DATA_DIR, 'cache', 'area1');
+const OUT_DIR = join(DATA_DIR, 'cache', 'area2');
+/**
+ * 먼 건물이 보이게: 가장 거친 건물 조각(B_0, 오차 30~40)을 감싸는 빈 묶음들의 오차를 이만큼 키운다.
+ * 원본 값(84~)으로는 약 2.7 km 밖의 묶음이 펼쳐지지 않아, 화면 위쪽(먼 곳)에 건물이 하나도 없었다.
+ * B_0 조각은 한 장 평균 8 KB 라 멀리까지 펼쳐도 가볍다. B_0 → 고운 단계로 넘어가는 거리는 그대로다
+ */
+const FAR_K = 4;
+const FAR_FROM = 60;
 const CDN = 'https://cdn.vworld.kr/TDServer/services/map4/';
 const ROOT = 'LoDALL.json';
 const CELL = 0.02;
@@ -98,7 +105,7 @@ async function build(lon: number, lat: number): Promise<Pack> {
   const subs: Record<string, string> = {};
   const slim = (t: Tile): Tile => {
     const r = t.boundingVolume?.region;
-    const out: Tile = { boundingVolume: r ? { region: r.map((v, i) => (i < 4 ? Number(v.toFixed(9)) : Number(v.toFixed(1)))) } : t.boundingVolume, geometricError: t.geometricError };
+    const out: Tile = { boundingVolume: r ? { region: r.map((v, i) => (i < 4 ? Number(v.toFixed(9)) : Number(v.toFixed(1)))) } : t.boundingVolume, geometricError: t.geometricError >= FAR_FROM ? t.geometricError * FAR_K : t.geometricError };
     if (t.refine) out.refine = t.refine;
     if (t.transform) out.transform = t.transform;
     if (t.viewerRequestVolume) out.viewerRequestVolume = t.viewerRequestVolume;

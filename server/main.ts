@@ -62,7 +62,7 @@ function startTwin(i = 0): void {
   // 3번: 바닥을 미리 그리는 프로세스. 화면 요청을 받지 않고, 낮은 우선순위로 그리기만 한다
   const bake = i === BAKE_INDEX;
   const env = { ...process.env, TWIN_PORT: String(twinPort + i), ...(BAKE_ON ? { TWIN_BAKE_PORT: String(twinPort + BAKE_INDEX) } : {}), TWIN_MAIN_PORT: String(twinPort), ...(i === 0 ? {} : { TWIN_HDMAP_AUTO: '0', TWIN_WARM: '0' }), ...(i === 2 ? { TWIN_ROLE: 'relay' } : {}), ...(bake ? { TWIN_ROLE: 'bake' } : {}) };
-  const child = spawn(process.execPath, [...(bake ? ['--max-old-space-size=1500'] : []), join(here, 'twin-worker.ts')], { cwd: join(here, '..'), env, stdio: 'inherit' });
+  const child = spawn(process.execPath, [...(bake ? ['--max-old-space-size=900'] : []), join(here, 'twin-worker.ts')], { cwd: join(here, '..'), env, stdio: 'inherit' });
   if (bake && child.pid) { try { setPriority(child.pid, osConstants.priority.PRIORITY_BELOW_NORMAL); } catch { /* 우선순위를 못 낮춰도 돈다 */ } }
   twins[i] = child;
   child.once('exit', (code) => {
