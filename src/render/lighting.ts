@@ -2,7 +2,7 @@
  * 조명·대기 설정. 효과마다 따로 켜고 끌 수 있고, 브라우저에 저장된다.
  * GCS 기능(텔레메트리·명령·경고)과는 상관없는 화면 표현만 다룬다.
  */
-import { DynamicAtmosphereLightingType, JulianDate, ShadowMode, Tonemapper, type Viewer } from 'cesium';
+import { Cartesian3, Color, DirectionalLight, DynamicAtmosphereLightingType, JulianDate, Math as CesiumMath, ShadowMode, SunLight, Tonemapper, type Viewer } from 'cesium';
 
 export interface RenderSettings {
   /** 해 위치: 지금 시각(한국 표준시)을 따라가거나, 직접 고른 시각 */
@@ -100,10 +100,27 @@ export const PLAIN_RENDER_SETTINGS: RenderSettings = {
 
 const STORAGE_KEY = 'gcs-twin-render-4';
 const CHANGE_EVENT = 'gcs-render-settings';
-/** 낮으로 보는 시간대 (한국 표준시). 이 밖이면 nightAsDay 가 낮 조명으로 바꾼다 */
-const DAY_START_H = 8;
-const DAY_END_H = 16.5;
-const DAY_FALLBACK_H = 13.5;
+/**
+ * 해의 높이 (도, 지평선 위가 +). 날짜·시각·자리로 계산한다 (천문 근사식, 오차 1도 안쪽).
+ * 일출·일몰은 이 값이 0 을 지나는 때다: 계절과 자리에 따라 저절로 달라진다 (12월 김천 일몰 17:13쯤, 6월은 19:40쯤)
+ */
+export function sunElevationDeg(date: Date, latDeg: number, lonDeg: number): number {
+  const rad = Math.PI / 180;
+  const d = date.getTime() / 86_400_000 - 10_957.5; // 2000-01-01 12:00 UTC 부터의 날 수
+  const g = (357.529 + 0.98560028 * d) * rad;
+  const lambda = (280.459 + 0.98564736 * d + 1.915 * Math.sin(g) + 0.02 * Math.sin(2 * g)) * rad;
+  const tilt = (23.439 - 0.00000036 * d) * rad;
+  const rightAscension = Math.atan2(Math.cos(tilt) * Math.sin(lambda), Math.cos(lambda));
+  const declination = Math.asin(Math.sin(tilt) * Math.sin(lambda));
+  const siderealDeg = (18.697374558 + 24.06570982441908 * d) * 15 + lonDeg;
+  const hourAngle = siderealDeg * rad - rightAscension;
+  const lat = latDeg * rad;
+  return Math.asin(Math.sin(lat) * Math.sin(declination) + Math.cos(lat) * Math.cos(declination) * Math.cos(hourAngle)) / rad;
+}
+/** 해가 이 높이(도) 위면 완전한 낮, 그만큼 아래면 완전한 밤으로 본다 (그 사이가 해 뜰 녘 · 해 질 녘) */
+const TWILIGHT_DEG = 6;
+/** 낮의 정도: 1 = 낮, 0 = 밤 */
+export const dayness = (elevationDeg: number): number => Math.min(1, Math.max(0, (elevationDeg + TWILIGHT_DEG) / (2 * TWILIGHT_DEG)));
 
 export function loadRenderSettings(): RenderSettings {
   try {
@@ -155,20 +172,36 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
 
   // 해: 시계의 시각이 해의 위치를 정한다
   // 시계는 계속 흐르게 둔다 (기체 모델의 프로펠러 애니메이션이 시계를 따른다)
-  const hourNow = currentKstHour();
-  const night = hourNow < DAY_START_H || hourNow >= DAY_END_H;
-  const sunDate = s.sunMode === 'manual' ? kstDate(s.hourKst) : night && s.nightAsDay ? kstDate(DAY_FALLBACK_H) : new Date();
+  // 지금 시각을 그대로 따른다: 해가 지면 하늘이 어두워지고 그림자가 사라진다 (일출·일몰은 날짜와 자리로 계산한다).
+  // 「밤에도 보이게」가 켜져 있으면 땅과 건물은 어둑하게만 낮춘다 — 밤에 지도가 새까매지면 운용할 수 없다
+  const sunDate = s.sunMode === 'manual' ? kstDate(s.hourKst) : new Date();
+  const at = viewer.camera.positionCartographic;
+  const here = at && at.height < 2_000_000 ? { lat: CesiumMath.toDegrees(at.latitude), lon: CesiumMath.toDegrees(at.longitude) } : { lat: 36.5, lon: 127.8 };
+  const day = dayness(sunElevationDeg(sunDate, here.lat, here.lon));
+  const keepVisible = s.nightAsDay;
+  const sunUp = day >= 1;
   viewer.clock.currentTime = JulianDate.fromDate(sunDate);
   viewer.clock.multiplier = 1;
   viewer.clock.shouldAnimate = true;
-  scene.globe.enableLighting = s.sunLight;
+  // 해가 낮게 깔리면 햇빛 명암만으로는 땅이 검게 꺼진다 → 그때부터는 명암을 끄고 밝기를 직접 낮춘다
+  scene.globe.enableLighting = s.sunLight && (!keepVisible || sunUp);
+  if (keepVisible && !sunUp) {
+    // 건물·기체: 해 대신 위에서 내려오는 약한 빛 (밤에는 푸르스름하게)
+    const down = Cartesian3.negate(Cartesian3.normalize(viewer.camera.positionWC, new Cartesian3()), new Cartesian3());
+    scene.light = new DirectionalLight({ direction: down, color: Color.lerp(new Color(0.62, 0.7, 0.95, 1), Color.WHITE, day, new Color()), intensity: 0.8 + 1.2 * day });
+  } else {
+    if (!(scene.light instanceof SunLight)) scene.light = new SunLight();
+    scene.light.intensity = 2;
+  }
+  const nightDim = keepVisible ? 0.42 + 0.58 * day : 1;
   scene.debugShowFramesPerSecond = s.showFps;
 
   // 그림자는 지도가 다 뜬 뒤에 켠다: 받는 동안 켜 두면 건물을 장면마다 한 번 더 훑어 뜨는 시간이 늘어난다
   const mapReady = document.body.dataset.mapReady === '1';
-  viewer.shadows = s.shadows && mapReady;
-  viewer.terrainShadows = s.shadows && mapReady ? ShadowMode.RECEIVE_ONLY : ShadowMode.DISABLED;
-  if (!mapReady && s.shadows) {
+  const shadowsOn = s.shadows && (sunUp || !keepVisible);
+  viewer.shadows = shadowsOn && mapReady;
+  viewer.terrainShadows = shadowsOn && mapReady ? ShadowMode.RECEIVE_ONLY : ShadowMode.DISABLED;
+  if (!mapReady && shadowsOn) {
     window.addEventListener('gcs-map-ready', () => {
       if (viewer.isDestroyed()) return;
       viewer.shadows = true;
@@ -180,9 +213,9 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   // 위성 사진 보정
   for (let i = 0; i < viewer.imageryLayers.length; i += 1) {
     const base = viewer.imageryLayers.get(i);
-    base.brightness = s.imageryBoost ? 1.06 : 1;
+    base.brightness = (s.imageryBoost ? 1.06 : 1) * nightDim;
     base.contrast = s.imageryBoost ? 1.12 : 1;
-    base.saturation = s.imageryBoost ? 1.18 : 1;
+    base.saturation = (s.imageryBoost ? 1.18 : 1) * (keepVisible ? 0.65 + 0.35 * day : 1);
     base.gamma = s.imageryBoost ? 1.04 : 1;
   }
   const shadowMap = viewer.shadowMap;

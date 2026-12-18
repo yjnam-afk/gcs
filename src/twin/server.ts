@@ -35,6 +35,7 @@ import { weatherAt } from './weather';
 import { areaSub, areaTileset, bakeArea } from './cityArea';
 import { forestHeights, forestLabels, forestTile } from './forest';
 import { appendFile, readFile, stat } from 'node:fs/promises';
+import { constants, setPriority } from 'node:os';
 import { saveFile, saveLater } from './cacheFile';
 import { join, normalize } from 'node:path';
 
@@ -468,6 +469,8 @@ let wideQueue: Promise<void> = Promise.resolve();
 // 지도를 볼 때 그리면 처음 보는 자리마다 몇 초씩 늦는다. 그리는 일은 이 프로세스가 미리 해 두고, 화면에는 만들어 둔 것만 준다.
 const BAKE_PORT = Number(process.env.TWIN_BAKE_PORT) || 0;
 const IS_BAKE = process.env.TWIN_ROLE === 'bake';
+/** 미리 그리기: 메모리를 이만큼 쓰고 있으면 한 장씩만 그린다 (한도는 server/main.ts 의 --max-old-space-size) */
+const BAKE_HEAP_SOFT = 550 * 1024 * 1024;
 const BAKE_STATUS = join(DATA_DIR, 'cache', 'bake-status.json');
 const BAKE_LIST = join(DATA_DIR, 'bake.json');
 function askBake(what: string): void {
@@ -525,6 +528,8 @@ async function bakeWaitHdmap(z: number, x: number, y: number): Promise<void> {
   if (bakeSettled.size > 50_000) bakeSettled.clear();
 }
 if (IS_BAKE) {
+  // 미리 그리기는 남는 힘으로만 한다: 운용자가 지도를 보는 동안 CPU 를 빼앗지 않게 우선순위를 가장 낮춘다
+  try { setPriority(constants.priority.PRIORITY_LOW); } catch { /* 못 낮춰도 일은 한다 */ }
   setTimeout(() => { void bakeLoop(); }, 1500);
 }
 async function bakeLoop(): Promise<void> {
@@ -538,8 +543,17 @@ async function bakeLoop(): Promise<void> {
   const bakeStart = Date.now();
   /** 한 장은 거의 기다리는 시간(항공사진 받기·실측 차선 받기)이라 여러 장을 함께 만든다 */
   const BAKE_LANES = 6;
+  /** 지금 그리고 있는 장 수 */
+  let drawing = 0;
   const one = async (z: number, x: number, y: number): Promise<boolean> => {
     if (await has(z, x, y)) return false;
+    // 메모리가 차면 줄을 줄인다: 도심(실측 차선이 많은 곳)에서 여섯 장을 함께 그리다 메모리가 넘쳐 30초마다 죽고 다시 뜨기를 되풀이했다.
+    // 한 장은 늘 그리게 둔다 (모두 기다리면 아무도 메모리를 비우지 못한다)
+    while (drawing > 0 && process.memoryUsage().heapUsed > BAKE_HEAP_SOFT) await new Promise((res) => setTimeout(res, 300));
+    drawing += 1;
+    try { return await draw(z, x, y); } finally { drawing -= 1; }
+  };
+  const draw = async (z: number, x: number, y: number): Promise<boolean> => {
     const t0 = Date.now();
     await bakeWaitHdmap(z, x, y);
     const t1 = Date.now();

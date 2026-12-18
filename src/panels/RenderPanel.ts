@@ -53,7 +53,7 @@ export function mountRenderPanel(ctx: PanelContext, parent: HTMLElement): void {
 
   body.append(h('div', 'render-title', '해 (한국 표준시)'));
   const nowBox = check('지금 시각의 해 위치', () => settings.sunMode === 'now', (v) => { settings.sunMode = v ? 'now' : 'manual'; });
-  const nightBox = check('밤에는 낮 조명으로 보기', () => settings.nightAsDay, (v) => { settings.nightAsDay = v; });
+  const nightBox = check('밤에도 지도가 보이게 (끄면 실제처럼 깜깜)', () => settings.nightAsDay, (v) => { settings.nightAsDay = v; });
   const hourRow = h('label', 'render-row render-slider');
   const hour = h('input');
   hour.type = 'range';

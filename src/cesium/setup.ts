@@ -378,7 +378,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
     window.addEventListener(WEATHER_EVENT, applyLook);
   }
   // 해 위치가 실제 시각을 따를 때 낮·밤 전환을 놓치지 않게 가끔 다시 맞춘다
-  if (options.look !== false) window.setInterval(applyLook, 10 * 60 * 1000);
+  if (options.look !== false) window.setInterval(applyLook, 2 * 60 * 1000); // 해 뜰 녘 · 해 질 녘의 밝기가 계단지지 않게
   // 작은 화면은 일부러 초당 8장으로 그린다: 느린 것으로 잘못 알고 화질을 낮추지 않게 큰 지도만 본다
   if (options.adaptive !== false && options.interactive) watchFrameRate(viewer);
   return viewer;

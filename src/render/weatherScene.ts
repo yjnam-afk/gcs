@@ -90,7 +90,7 @@ export function applyWeather(viewer: Viewer, particles: boolean): void {
   const scene = viewer.scene;
   const cloud = Math.min(1, Math.max(0, w.cloudPct / 100));
   // 구름: 흐릴수록 햇빛이 약하고 그림자가 옅다
-  scene.light.intensity = 2 * (1 - 0.45 * cloud);
+  scene.light.intensity *= 1 - 0.45 * cloud; // 조명 설정이 방금 정한 세기(낮 2, 밤에는 더 약함)에서 줄인다
   viewer.shadowMap.darkness = 0.6 + 0.3 * cloud;
   // 시정: 10 km 아래면 그 거리에서 흐려지게 안개를 맞춘다
   if (w.visibilityM !== null && w.visibilityM < 10_000) {
