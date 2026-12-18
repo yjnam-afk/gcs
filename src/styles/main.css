@@ -284,7 +284,7 @@ body.emergency-open::after { content: ''; position: fixed; inset: 0; box-shadow:
 .mission-report.stale > :not(.mission-message) { opacity: 0.35; }
 .mission-preview { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 6px 10px; }
 .mission-preview[hidden] { display: none; }
-.mission-preview-play { white-space: nowrap; }
+.mission-preview-play { white-space: nowrap; padding: 8px 14px; text-align: center; }
 .mission-preview-bar { width: 100%; accent-color: var(--accent); }
 .mission-preview-text { grid-column: 1 / -1; font-size: 12px; opacity: 0.8; font-variant-numeric: tabular-nums; }
 /* 임무 창이 열려 있으면 지도 안내 띠와 트윈 막대를 남은 지도의 가운데로 옮긴다 (창 밑에 깔리지 않게) */
@@ -1025,10 +1025,14 @@ input { border-radius: 6px; }
 .mission-form .command.mkind.active { background: var(--accent); color: #0b0c0e; border-color: var(--accent); box-shadow: none; }
 .mission-form .command.mkind.active span { color: #0b0c0e; }
 .mission-form label.mchip { display: inline-flex; align-items: center; gap: 4px; height: 32px; padding: 0 9px; border-radius: 8px; background: #1d1f24; color: var(--muted); font-size: 12px; justify-content: flex-start; }
-.mchip-sign { font-size: 13px; width: 14px; text-align: center; }
+.mchip-sign { font-size: 12px; white-space: nowrap; }
 .mchip input, .mission-grid2 .mchip input[type='number'] { width: 46px; border: 0; background: transparent; padding: 0; text-align: right; font-weight: 700; font-size: 13px; color: var(--text); outline: none; -moz-appearance: textfield; }
 .mchip input::-webkit-outer-spin-button, .mchip input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
-.mchip-unit { font-size: 10px; }
+.mchip-unit { font-size: 12px; line-height: 22px; }
+/* 바꿀 수 있는 값이라는 것이 보이게: 숫자 자리를 눌린 칸으로 */
+.mission-form label.mchip { gap: 6px; padding: 0 10px 0 12px; cursor: text; }
+.mchip input, .mission-grid2 .mchip input[type='number'] { width: 44px; height: 22px; line-height: 22px; padding: 0 5px; border-radius: 6px; background: rgba(0, 0, 0, 0.35); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
+.mchip input:hover { box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.5); }
 .mchip:focus-within { box-shadow: inset 0 0 0 1px var(--accent); }
 .msum { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .msum.ok { color: var(--ok); }

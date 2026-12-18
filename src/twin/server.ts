@@ -14,7 +14,7 @@
  *   /twin/names?lon=&lat=&r=                     도로명·지명 (웹 지도 이름표)
  *   /twin/height?lon=&lat=                      그 지점의 지면 높이 (트윈 지형과 같은 DEM). 드론 높이 맞추기용
  *
- * lon·lat 를 빼면 시뮬레이션 기체 시작 위치(GCS_SIM_LAT/LON), 그것도 없으면 광나루 모형 비행장. r 기본 3000 m.
+ * lon·lat 를 빼면 시뮬레이션 기체 시작 위치(GCS_SIM_LAT/LON), 그것도 없으면 김천드론자격센터 활주로. r 기본 3000 m.
  * Unreal·Unity 의 Cesium 플러그인에는 tileset.json 주소를 그대로 넣는다.
  */
 import { searchPlaces } from './search';
@@ -106,7 +106,7 @@ function pointOf(url: URL): [number, number] {
 }
 
 function areaOf(url: URL): Area {
-  const [lonDeg, latDeg] = url.searchParams.has('lon') || url.searchParams.has('lat') ? pointOf(url) : [Number(process.env.GCS_SIM_LON) || 127.1192, Number(process.env.GCS_SIM_LAT) || 37.5474];
+  const [lonDeg, latDeg] = url.searchParams.has('lon') || url.searchParams.has('lat') ? pointOf(url) : [Number(process.env.GCS_SIM_LON) || 128.16238, Number(process.env.GCS_SIM_LAT) || 36.17574];
   return { lonDeg, latDeg, radiusM: Math.min(20_000, Math.max(300, Number(url.searchParams.get('r')) || 3000)) };
 }
 
@@ -484,7 +484,7 @@ function bakeAround(lon: number, lat: number): void {
   const cell = `${Math.round(lon * 50)}_${Math.round(lat * 50)}`;
   if (!(lon > 124 && lon < 132 && lat > 33 && lat < 39) || bakeAreaSeen.has(cell)) return;
   bakeAreaSeen.add(cell);
-  bakeAreas.push(tilesAround(lon, lat, [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000]]));
+  bakeAreas.push(tilesAround(lon, lat, [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000], [12, 20_000], [11, 40_000], [10, 80_000]]));
 }
 const bakeSettled = new Set<string>();
 /** 이 장 자리의 실측 차선을 0번 프로세스가 다 받을 때까지 기다린다 (최대 90초). 받기 전에 그리면 차선 없는 그림이 남는다 */
@@ -516,6 +516,9 @@ async function bakeLoop(): Promise<void> {
   };
   const status = { running: true, region: '', done: 0, total: 0, made: 0, perTileMs: 0, startedAt: new Date().toISOString(), updatedAt: '' };
   let spentMs = 0;
+  const bakeStart = Date.now();
+  /** 한 장은 거의 기다리는 시간(항공사진 받기·실측 차선 받기)이라 여러 장을 함께 만든다 */
+  const BAKE_LANES = 6;
   const one = async (z: number, x: number, y: number): Promise<boolean> => {
     if (await has(z, x, y)) return false;
     const t0 = Date.now();
@@ -524,23 +527,27 @@ async function bakeLoop(): Promise<void> {
     const paint = await paintTile(z, x, y, true).catch(() => null);
     if (paint) await mapTile(z, x, y, month(), join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => paint).catch(() => null);
     status.made += 1;
-    spentMs += Date.now() - t1;
-    status.perTileMs = Math.round(spentMs / status.made);
-    void t0;
+    void t0; void t1; void spentMs;
+    status.perTileMs = Math.round((Date.now() - bakeStart) / status.made);
     return true;
   };
   const report = (): void => { status.updatedAt = new Date().toISOString(); saveLater(BAKE_STATUS, JSON.stringify(status)); };
   /** 급한 것(화면이 방금 찾은 장, 화면이 가 있는 자리)을 먼저 */
   const urgent = async (): Promise<void> => {
-    for (;;) {
-      const t = bakeNow.pop();
-      if (t) { bakeNowSet.delete(`${t[0]}_${t[1]}_${t[2]}`); await one(t[0], t[1], t[2]); continue; }
-      const list = bakeAreas[0];
-      if (!list) return;
-      const a = list.shift();
-      if (!a) { bakeAreas.shift(); continue; }
-      await one(a[0], a[1], a[2]);
-    }
+    const pull = (): BakeTile | null => {
+      for (;;) {
+        const t = bakeNow.pop();
+        if (t) { bakeNowSet.delete(`${t[0]}_${t[1]}_${t[2]}`); return t; }
+        const list = bakeAreas[0];
+        if (!list) return null;
+        const a = list.shift();
+        if (a) return a;
+        bakeAreas.shift();
+      }
+    };
+    await Promise.all(Array.from({ length: BAKE_LANES }, async () => {
+      for (let t = pull(); t; t = pull()) await one(t[0], t[1], t[2]);
+    }));
   };
   // 지금 띄운 자리와 최근에 본 자리부터
   const simLon = Number(process.env.GCS_SIM_LON), simLat = Number(process.env.GCS_SIM_LAT);
@@ -557,13 +564,18 @@ async function bakeLoop(): Promise<void> {
     status.region = r.name; status.total = list.length; status.done = 0;
     console.info(`[bake] ${r.name}: ${list.length}장을 미리 그린다`);
     report();
-    for (const [z, x, y] of list) {
-      await urgent();
-      const fresh = await one(z, x, y);
-      status.done += 1;
-      if (fresh && status.made % 25 === 0) report();
-      if (fresh && status.made % 500 === 0) console.info(`[bake] ${r.name} ${status.done}/${status.total} · 새로 ${status.made}장 · 한 장 ${status.perTileMs} ms`);
-    }
+    let next = 0;
+    await Promise.all(Array.from({ length: BAKE_LANES }, async () => {
+      while (next < list.length) {
+        const [z, x, y] = list[next];
+        next += 1;
+        if (bakeNow.length || bakeAreas.length) await urgent();
+        const fresh = await one(z, x, y);
+        status.done += 1;
+        if (fresh && status.made % 25 === 0) report();
+        if (fresh && status.made % 500 === 0) console.info(`[bake] ${r.name} ${status.done}/${status.total} · 새로 ${status.made}장 · 한 장 ${status.perTileMs} ms`);
+      }
+    }));
     report();
     console.info(`[bake] ${r.name} 끝: ${status.total}장`);
   }

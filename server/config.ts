@@ -32,13 +32,14 @@ export interface ServerConfig {
 export type SimKind = 'quad' | 'hexa' | 'vtol';
 
 /**
- * 내장 시뮬레이터 출발 지점: 광나루 한강공원 모형 비행장의 활주로 가운데 (고도는 화면 쪽에서 지면에 맞춘다).
- * 강가라 트여 있다. 도심 한가운데(영등포)에서 시작하면 높은 건물에 둘러싸여 뜨자마자 멈추고, 임무마다 높이 상한에 걸렸다.
+ * 내장 시뮬레이터 출발 지점: 김천드론자격센터 활주로 가운데 (고도는 화면 쪽에서 지면에 맞춘다).
+ * 초경량비행장치 비행공역 UA 63(김천) 안이고, 둘레 8 km 에 막는 공역(비행금지·제한·관제권)이 없다.
+ * 전에 쓰던 광나루 모형 비행장(37.5474, 127.1192)은 500 m 밖이 바로 R75 비행제한구역이라 임무를 시험할 수 없었다. 도심 한가운데(영등포)에서 시작하면 높은 건물에 둘러싸여 뜨자마자 멈추고, 임무마다 높이 상한에 걸렸다.
  * 다른 곳에서 시작하려면 GCS_SIM_LAT / GCS_SIM_LON 환경 변수로 바꾼다. (예: 여의도 한강공원 37.5283, 126.9327)
  * simHeadingDeg 는 여러 대를 늘어놓는 방향 (활주로 방향)
  */
-const SIM_HOME: HomePosition = { latDeg: 37.5474, lonDeg: 127.1192, altMslM: 0 };
-const SIM_HEADING_DEG = 16;
+const SIM_HOME: HomePosition = { latDeg: 36.17574, lonDeg: 128.16238, altMslM: 0 };
+const SIM_HEADING_DEG = 113;
 
 export function loadConfig(env: NodeJS.ProcessEnv, sim: boolean, simCount = 1): ServerConfig {
   const numberOr = (value: string | undefined, fallback: number): number => {

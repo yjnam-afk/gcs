@@ -176,17 +176,17 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const formTitle = step(2, '경로 만들기');
   formTitle.classList.add('hide-on-pick');
   form.append(formTitle);
-  const height = numberInput(form, '↑|m|지면 위 높이', 40, 15, MAX_HEIGHT_M);
+  const height = numberInput(form, '높이|m|지면 위 높이', 40, 15, MAX_HEIGHT_M);
   height.parentElement?.classList.add('hide-on-pick');
 
   const reconBox = h('div', 'mission-kind');
   reconBox.append(h('div', 'mission-kind-title hide-on-pick', '정찰'));
   const reconGrid = h('div', 'mission-grid2 hide-on-pick');
   // 기본값은 건물이 많은 곳에서도 첫 시도에 통과하기 쉬운 작은 구역 (크게 잡으면 높은 건물을 넘느라 높이 상한에 걸린다)
-  const reconWidth = numberInput(reconGrid, '↔|m|구역 가로', 150, 60, 2000);
-  const reconLength = numberInput(reconGrid, '↕|m|구역 세로', 120, 60, 2000);
-  const reconRadius = numberInput(reconGrid, '◯|m|선회 반지름', 60, 30, 1000);
-  const reconLaps = numberInput(reconGrid, '↻|회|도는 횟수 (0 = 계속)', 3, 0, 50);
+  const reconWidth = numberInput(reconGrid, '가로|m|구역 가로', 150, 60, 2000);
+  const reconLength = numberInput(reconGrid, '세로|m|구역 세로', 120, 60, 2000);
+  const reconRadius = numberInput(reconGrid, '반지름|m|선회 반지름', 60, 30, 1000);
+  const reconLaps = numberInput(reconGrid, '횟수|회|도는 횟수 (0 = 계속)', 3, 0, 50);
   reconLaps.title = '선회 감시·경계 순찰에서 도는 횟수. 0 을 넣으면 멈출 때까지 계속 돕니다';
   const pickRow = h('div', 'mission-pick-row');
   /** 방식마다: 무엇을 하는지(누르기 전에 읽는 말) */
@@ -247,7 +247,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   on(ctx.bus, 'draft-edited', () => { uploaded = []; message = ''; if (!open) toggle(); });
   on(ctx.bus, 'path-done', () => { if (!open) toggle(); finishPath(); });
   const pickNote = h('div', 'muted mission-hint');
-  const reconRoadLen = numberInput(reconGrid, '═|m|도로 정찰 길이 (지도 오른쪽 클릭 → 도로 정찰)', 600, 100, 6000);
+  const reconRoadLen = numberInput(reconGrid, '도로|m|도로 정찰 길이 (지도 오른쪽 클릭 → 도로 정찰)', 600, 100, 6000);
   reconRoadLen.title = '도로 정찰: 고른 지점을 가운데로 이 길이만큼 도로를 따라갔다가 같은 길로 돌아옵니다';
   reconBox.append(reconGrid, pickRow, pathDone, pickNote);
   // 표적 목록: 지도에서 오른쪽 클릭 → 표적으로 표시
@@ -286,7 +286,7 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
   const eightBox = h('details', 'mission-kind hide-on-pick hide-on-draft');
   eightBox.append(h('summary', '', '시험 비행 · 이륙 지점 중심 8자'));
   const eightGrid = h('div', 'mission-grid2');
-  const radius = numberInput(eightGrid, '∞|m|8자 고리 반지름', 40, 30, 1000);
+  const radius = numberInput(eightGrid, '8자|m|8자 고리 반지름', 40, 30, 1000);
   const loopWrap = h('label', 'check', '');
   const loop = h('input');
   loop.type = 'checkbox';
