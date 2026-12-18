@@ -215,10 +215,11 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   for (let i = 0; i < viewer.imageryLayers.length; i += 1) {
     const base = viewer.imageryLayers.get(i);
     // 항공사진은 그대로 두면 물 빠진 색이다: 늘 조금 살리고, 「사진 보정」을 켜면 더 살린다
-    base.brightness = (s.imageryBoost ? 1.08 : 1.03) * nightDim;
-    base.contrast = s.imageryBoost ? 1.15 : 1.08;
-    base.saturation = (s.imageryBoost ? 1.28 : 1.16) * (keepVisible ? 0.9 + 0.1 * day : 1);
-    base.gamma = s.imageryBoost ? 1.04 : 1;
+    base.brightness = (s.imageryBoost ? 1.1 : 1.06) * nightDim;
+    base.contrast = s.imageryBoost ? 1.12 : 1.04;
+    base.saturation = (s.imageryBoost ? 1.4 : 1.3) * (keepVisible ? 0.9 + 0.1 * day : 1);
+    // 어두운 데(검은 도로 · 그늘 · 겨울 숲)를 들어 올린다: 지도가 거무튀튀해 보이는 것은 어두운 쪽이 뭉쳐서다
+    base.gamma = s.imageryBoost ? 1.32 : 1.25;
   }
   const shadowMap = viewer.shadowMap;
   shadowMap.softShadows = s.softShadows;
