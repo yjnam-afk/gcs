@@ -1192,6 +1192,8 @@ export function createMapView(ctx: PanelContext): Panel {
   }
   closeOnPressOutside(menu, () => menu.classList.contains('visible'), closeMenu);
   canvasHost.addEventListener('contextmenu', (e) => e.preventDefault());
+  // 우리 메뉴가 커서 밑에 뜨면 브라우저 메뉴가 그 위에 또 뜬다: 글 넣는 칸만 빼고 화면 전체에서 막는다
+  document.addEventListener('contextmenu', (e) => { if (!isTyping(e.target)) e.preventDefault(); });
   /** 그 지점에서 할 수 있는 일 목록을 화면 (x, y) 에 연다. 지도와 디지털 트윈 화면이 같이 쓴다 */
   function openMenu(point: GeoPoint, at: { x: number; y: number }): void {
     const event = { position: at };
