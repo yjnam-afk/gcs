@@ -1889,3 +1889,45 @@ body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.groupe
 .instrument-panel .gauge.bad .gauge-label svg { color: #ff8a84; }
 .instrument-panel .health-note:empty { display: none; }
 .instrument-panel .health-text { align-items: center; }
+
+/* 장비 명령: 종류별 카드. 자주 쓰는 것만 보이고 나머지는 접어 둔다 */
+.gear-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; align-items: start; }
+@media (max-width: 900px) { .gear-grid { grid-template-columns: 1fr; } }
+.gear-card { display: flex; flex-direction: column; gap: 9px; padding: 14px; border-radius: 18px; background: rgba(255, 255, 255, 0.06); border: 1px solid rgba(255, 255, 255, 0.08); min-width: 0; }
+.gear-card.wide { grid-column: 1 / -1; flex-direction: row; align-items: center; justify-content: space-between; }
+.gear-head { display: flex; align-items: center; gap: 9px; min-width: 0; }
+.gear-head b { font-size: 15px; font-weight: 750; white-space: nowrap; }
+.gear-sub { font-size: 11.5px; color: rgba(255, 255, 255, 0.55); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.gear-icon { flex: none; width: 32px; height: 32px; border-radius: 50%; display: grid; place-items: center; background: rgba(61, 220, 132, 0.16); color: var(--ok); }
+.gear-seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.gear-seg.two { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.gear-seg button, .gear-go { height: 36px; border: 0; border-radius: 12px; background: rgba(255, 255, 255, 0.1); color: var(--text); font-size: 13px; font-weight: 650; white-space: nowrap; cursor: pointer; transition: background-color 0.15s ease, transform 0.1s ease; }
+.gear-seg button:hover, .gear-go:hover { background: rgba(255, 255, 255, 0.2); }
+.gear-seg button:active, .gear-go:active { transform: scale(0.96); }
+.gear-seg button.warn { background: rgba(255, 173, 31, 0.2); color: #ffd591; }
+.gear-seg button.warn:hover { background: var(--warn); color: #1a1205; }
+.gear-row { display: grid; grid-template-columns: minmax(0, 1fr) 104px 76px; align-items: center; gap: 8px; font-size: 13px; color: rgba(255, 255, 255, 0.85); }
+.gear-go { padding: 0 10px; height: 34px; }
+.gear-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.gear-pair .gear-go { padding: 0; font-size: 12px; }
+.gear-field { display: flex; align-items: center; gap: 5px; height: 34px; padding: 0 9px; border-radius: 12px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.14); box-sizing: border-box; }
+.gear-field:focus-within { border-color: var(--accent); }
+.setup-pane .gear-field input { flex: 1; min-width: 0; width: 0; background: none; border: 0; padding: 0; color: var(--text); font-size: 14px; font-weight: 700; text-align: right; outline: none; font-variant-numeric: tabular-nums; -moz-appearance: textfield; }
+.gear-field input::-webkit-inner-spin-button { -webkit-appearance: none; }
+.gear-field i { font-style: normal; font-size: 11.5px; color: rgba(255, 255, 255, 0.55); white-space: nowrap; }
+.setup-pane input.gear-coord { height: 36px; border-radius: 12px; padding: 0 12px; font-size: 13px; background: rgba(0, 0, 0, 0.35); border: 1px solid rgba(255, 255, 255, 0.14); }
+.gear-more { border-top: 1px solid rgba(255, 255, 255, 0.08); padding-top: 8px; }
+.gear-more summary { cursor: pointer; font-size: 12.5px; color: rgba(255, 255, 255, 0.65); list-style: none; display: flex; align-items: center; gap: 6px; }
+.gear-more summary::-webkit-details-marker { display: none; }
+.gear-more summary::before { content: '+'; width: 18px; height: 18px; border-radius: 50%; display: grid; place-items: center; background: rgba(255, 255, 255, 0.12); font-weight: 700; }
+.gear-more[open] summary::before { content: '−'; }
+.gear-more[open] summary { margin-bottom: 8px; }
+.gear-more > div + div { margin-top: 6px; }
+.gear-card.danger { background: rgba(255, 69, 58, 0.1); border-color: rgba(255, 69, 58, 0.4); }
+.gear-card.danger .gear-icon { background: rgba(255, 69, 58, 0.24); color: #ff8a84; }
+.gear-stop { flex: none; height: 38px; padding: 0 18px; border: 0; border-radius: 999px; background: var(--bad); color: #fff; font-size: 13.5px; font-weight: 750; cursor: pointer; }
+.gear-stop:hover { filter: brightness(1.12); }
+.setup-pane input.gear-coord { width: 100%; box-sizing: border-box; flex: none; }
+.gear-card .gear-seg button { font-size: 12.5px; padding: 0 4px; letter-spacing: -0.02em; }
+/* 설정 창이 열려 있으면 알림은 그 오른쪽 빈 곳의 가운데로 비킨다 */
+@media (min-width: 1500px) { body.sheet-open .alert-top { left: calc(790px + (100vw - 790px) / 2); } }

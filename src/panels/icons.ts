@@ -2,6 +2,8 @@
 import type { ReconKind } from '../mission/recon';
 
 const ICON: Record<string, string> = {
+  box: '<path d="M4 9l8-4 8 4v8l-8 4-8-4z"/><path d="M4 9l8 4 8-4M12 13v8"/>',
+  camera: '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
   alt: '<path d="M12 19V5M6 11l6-6 6 6"/>',
   speed: '<path d="M4 12h14M13 6l6 6-6 6"/>',
   batt: '<rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3"/>',

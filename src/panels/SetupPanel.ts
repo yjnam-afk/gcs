@@ -12,6 +12,7 @@ import type { GeoPoint, VehicleCommand } from '../core/types';
 import { paramsToCopy } from '../core/paramCopy';
 import { createCalibration } from './CalibrationPane';
 import { emit, escapeHtml, h, on, setText, type PanelContext } from './Panel';
+import { svg } from './icons';
 
 interface Spec {
   name: string;
@@ -499,62 +500,66 @@ export function mountSetupPanel(ctx: PanelContext, parent: HTMLElement): void {
         <div class="setup-bar"><button class="tool-button" data-act="logs">목록 새로 고침</button><span class="setup-count">${logList ? (logList.dir ? `폴더 ${escapeHtml(logList.dir)} · ${logList.recording ? `지금 기록 중: ${escapeHtml(logList.recording)}` : '지금은 기록하지 않음'}` : '이 서버는 비행 기록을 남기지 않게 켜져 있습니다') : '받는 중…'}</span></div>
         <div class="setup-rows">${(logList?.files ?? []).map((f) => `<div class="setup-row"><span class="setup-name">${escapeHtml(f.name)}</span><span>${mb(f.bytes)} · ${new Date(f.modifiedMs).toLocaleString('ko-KR')}</span><span class="setup-files"><a class="setup-file" href="/?replay=${encodeURIComponent(f.name)}" target="_blank" rel="noopener">▶ 재생</a><a class="setup-file" href="/link/logs/${encodeURIComponent(f.name)}" download>내려받기</a></span></div>`).join('') || (logList ? '<div class="airspace-note">남은 기록이 없습니다.</div>' : '')}</div>`;
     } else {
-      pane.innerHTML = `<div class="airspace-note">기체가 그 장비를 달고 있지 않으면 "지원하지 않음" 으로 거부됩니다. 관심 지점(ROI)은 지도에서 오른쪽 클릭으로 겁니다.</div>
-        <div class="setup-group-title">좌표로 지정</div>
-        <div class="setup-bar">
-          <input type="search" data-in="coord" placeholder="위경도 · 도분초 · MGRS · UTM (예: 52S CG 28800 52500)">
-          <button class="tool-button" data-act="coord-show">지도에서 보기</button>
-          <button class="tool-button" data-act="coord-go">여기로 이동</button>
-          <button class="tool-button" data-act="coord-roi">카메라로 보기 (ROI)</button>
-        </div>
-        <div class="airspace-note">이동은 비행 중일 때만 되고, 지도에서 고른 것과 똑같이 지형·공역 점검과 확인을 거칩니다.</div>
-        <div class="setup-group-title">짐벌 · 카메라</div>
-        <div class="setup-bar">
-          <button class="tool-button" data-act="gimbal-preset" data-pitch="0">전방</button>
-          <button class="tool-button" data-act="gimbal-preset" data-pitch="-45">45° 아래</button>
-          <button class="tool-button" data-act="gimbal-preset" data-pitch="-90">바로 아래</button>
-          <label>피치 <input type="number" data-in="gp" value="-30" min="-90" max="45"></label>
-          <label>요 <input type="number" data-in="gy" value="0" min="-180" max="180"></label>
-          <button class="tool-button" data-act="gimbal">각도 보내기</button>
-          <button class="tool-button" data-act="roi-none">ROI 해제</button>
-        </div>
-        <div class="setup-bar">
-          <button class="tool-button" data-act="photo">사진 촬영</button>
-          <button class="tool-button" data-act="rec" data-on="1">녹화 시작</button>
-          <button class="tool-button" data-act="rec" data-on="0">녹화 정지</button>
-          <label>줌 % <input type="number" data-in="zoom" value="0" min="0" max="100"></label>
-          <button class="tool-button" data-act="zoom">줌 보내기</button>
-        </div>
-        <div class="setup-group-title">서보 · 릴레이 · 그리퍼</div>
-        <div class="setup-bar">
-          <label>서보 채널 <input type="number" data-in="sch" value="9" min="1" max="32"></label>
-          <label>PWM <input type="number" data-in="spwm" value="1500" min="500" max="2500" step="50"></label>
-          <button class="tool-button" data-act="servo">서보 보내기</button>
-          <label>릴레이 <input type="number" data-in="rno" value="0" min="0" max="15"></label>
-          <button class="tool-button" data-act="relay" data-on="1">켜기</button>
-          <button class="tool-button" data-act="relay" data-on="0">끄기</button>
-        </div>
-        <div class="setup-bar">
-          <button class="tool-button" data-act="grip" data-release="0">그리퍼 잡기</button>
-          <button class="tool-button warn" data-act="grip" data-release="1">투하 (놓기)</button>
-        </div>
-        <div class="setup-group-title">비행 중 변경</div>
-        <div class="setup-bar">
-          <label>속도 m/s <input type="number" data-in="spd" value="5" min="1" max="60"></label>
-          <button class="tool-button" data-act="speed">속도 변경</button>
-          <label>고도 m <input type="number" data-in="alt" value="40" min="2" max="500"></label>
-          <button class="tool-button" data-act="alt">고도 변경</button>
-          <label>임무 항목 <input type="number" data-in="seq" value="1" min="1"></label>
-          <button class="tool-button" data-act="seq">이 항목부터</button>
-        </div>
-        <div class="setup-bar">
-          <button class="tool-button" data-act="vtol" data-to="fw">고정익 전환</button>
-          <button class="tool-button" data-act="vtol" data-to="mc">멀티콥터 전환</button>
-          <button class="tool-button" data-act="goaround">착륙 중단</button>
-        </div>
-        <div class="setup-group-title">비상</div>
-        <div class="setup-bar"><button class="tool-button fail" data-act="estop">비상정지 (모터 즉시 끄기)</button></div>
-        <div class="airspace-note">비상정지는 공중에서도 모터를 끕니다. 기체는 그 자리에서 떨어집니다. 사람 위로 날아가는 것을 막아야 할 때만 씁니다.</div>`;
+      const head = (icon: string, title: string, note = ''): string => `<div class="gear-head"><span class="gear-icon">${svg(icon, 17)}</span><b>${title}</b><span class="gear-sub">${note}</span></div>`;
+      pane.innerHTML = `<div class="gear-grid">
+        <section class="gear-card">
+          ${head('camera', '카메라', '짐벌이 없으면 거부됨')}
+          <div class="gear-seg">
+            <button data-act="gimbal-preset" data-pitch="0">전방</button>
+            <button data-act="gimbal-preset" data-pitch="-45">45° 아래</button>
+            <button data-act="gimbal-preset" data-pitch="-90">바로 아래</button>
+          </div>
+          <div class="gear-seg">
+            <button data-act="photo">사진</button>
+            <button data-act="rec" data-on="1">녹화 시작</button>
+            <button data-act="rec" data-on="0">녹화 정지</button>
+          </div>
+          <div class="gear-row"><span>줌</span><span class="gear-field"><input type="number" data-in="zoom" value="0" min="0" max="100"><i>%</i></span><button class="gear-go" data-act="zoom">보내기</button></div>
+          <details class="gear-more"><summary>각도 직접 넣기</summary>
+            <div class="gear-row"><span>위아래</span><span class="gear-field"><input type="number" data-in="gp" value="-30" min="-90" max="45"><i>°</i></span><span></span></div>
+            <div class="gear-row"><span>좌우</span><span class="gear-field"><input type="number" data-in="gy" value="0" min="-180" max="180"><i>°</i></span><button class="gear-go" data-act="gimbal">보내기</button></div>
+            <div class="gear-row"><span>보던 지점 풀기</span><span></span><button class="gear-go" data-act="roi-none">풀기</button></div>
+          </details>
+        </section>
+        <section class="gear-card">
+          ${head('box', '짐 · 투하', '그리퍼가 없으면 거부됨')}
+          <div class="gear-seg two">
+            <button data-act="grip" data-release="0">잡기</button>
+            <button class="warn" data-act="grip" data-release="1">투하 (놓기)</button>
+          </div>
+          <details class="gear-more"><summary>서보 · 릴레이</summary>
+            <div class="gear-row"><span>서보 채널</span><span class="gear-field"><input type="number" data-in="sch" value="9" min="1" max="32"></span><span></span></div>
+            <div class="gear-row"><span>PWM</span><span class="gear-field"><input type="number" data-in="spwm" value="1500" min="500" max="2500" step="50"></span><button class="gear-go" data-act="servo">보내기</button></div>
+            <div class="gear-row"><span>릴레이</span><span class="gear-field"><input type="number" data-in="rno" value="0" min="0" max="15"></span><span class="gear-pair"><button class="gear-go" data-act="relay" data-on="1">켜기</button><button class="gear-go" data-act="relay" data-on="0">끄기</button></span></div>
+          </details>
+        </section>
+        <section class="gear-card">
+          ${head('speed', '비행 중 바꾸기')}
+          <div class="gear-row"><span>속도</span><span class="gear-field"><input type="number" data-in="spd" value="5" min="1" max="60"><i>m/s</i></span><button class="gear-go" data-act="speed">바꾸기</button></div>
+          <div class="gear-row"><span>고도</span><span class="gear-field"><input type="number" data-in="alt" value="40" min="2" max="500"><i>m</i></span><button class="gear-go" data-act="alt">바꾸기</button></div>
+          <div class="gear-row"><span>임무</span><span class="gear-field"><input type="number" data-in="seq" value="1" min="1"><i>번부터</i></span><button class="gear-go" data-act="seq">이어가기</button></div>
+          <details class="gear-more"><summary>수직이착륙기 · 착륙 중단</summary>
+            <div class="gear-seg">
+              <button data-act="vtol" data-to="fw">고정익 전환</button>
+              <button data-act="vtol" data-to="mc">멀티콥터 전환</button>
+              <button data-act="goaround">착륙 중단</button>
+            </div>
+          </details>
+        </section>
+        <section class="gear-card">
+          ${head('goto', '좌표로', 'MGRS · UTM 도 됨')}
+          <input class="gear-coord" type="search" data-in="coord" placeholder="예: 52S CG 28800 52500">
+          <div class="gear-seg">
+            <button data-act="coord-show">지도에서 보기</button>
+            <button data-act="coord-go">여기로 이동</button>
+            <button data-act="coord-roi">카메라로 보기</button>
+          </div>
+        </section>
+        <section class="gear-card danger wide">
+          ${head('kill', '비상정지', '공중에서도 모터가 꺼져 그 자리에서 떨어짐')}
+          <button class="gear-stop" data-act="estop">모터 즉시 끄기</button>
+        </section>
+      </div>`;
     }
   }
 
