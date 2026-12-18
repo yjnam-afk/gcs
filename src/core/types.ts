@@ -55,6 +55,14 @@ export interface TelemetryFrame {
   gpsFix: GpsFix;
   gpsSats: number;
   gpsHdop: number;
+  /** 기체가 알려 준 수평 위치 오차 (m). 알려 주지 않으면 null 또는 없음 */
+  gpsHAccM?: number | null;
+  /** 기체가 잰 바람 (m/s, 불어오는 방위 도). 알려 주지 않으면 null 또는 없음 */
+  windSpeedMs?: number | null;
+  windFromDeg?: number | null;
+  /** 진동 (m/s², 세 축 중 가장 큰 값)과 가속도계가 한계에 닿은 횟수 */
+  vibeMs2?: number | null;
+  vibeClips?: number | null;
 
   /** 수신 신호 세기. 모르면 null */
   rssiDbm: number | null;

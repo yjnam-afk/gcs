@@ -93,6 +93,14 @@ interface Vehicle {
   gpsFix: GpsFix;
   gpsSats: number;
   gpsHdop: number;
+  /** 기체가 알려 준 수평 위치 오차 (m). 알려 주지 않으면 null */
+  gpsHAccM: number | null;
+  /** 기체가 잰 바람 (m/s, 불어오는 방위 도). 알려 주지 않으면 null */
+  windSpeedMs: number | null;
+  windFromDeg: number | null;
+  /** 진동 (m/s², 세 축 중 가장 큰 값)과 가속도계가 한계에 닿은 횟수. 알려 주지 않으면 null */
+  vibeMs2: number | null;
+  vibeClips: number | null;
   rssiDbm: number | null;
   missionSeq: number;
   home: HomePosition | null;
@@ -134,6 +142,8 @@ const INTERVALS: Array<[number, number]> = [
   [74, 250_000], // VFR_HUD 4 Hz
   [1, 500_000], // SYS_STATUS 2 Hz
   [24, 500_000], // GPS_RAW_INT 2 Hz
+  [168, 1_000_000], // WIND 1 Hz (기체가 잰 바람)
+  [241, 1_000_000], // VIBRATION 1 Hz
   [245, 500_000], // EXTENDED_SYS_STATE 2 Hz (땅에 있음/떠 있음)
   [42, 1_000_000], // MISSION_CURRENT 1 Hz
   [65, 200_000], // RC_CHANNELS 5 Hz (조종기 보정 · 입력 확인)
@@ -480,7 +490,7 @@ export class VehicleLink extends EventEmitter {
       posAtMs: 0, attAtMs: 0, heartbeatAtMs: 0, rxAtMs: this.now(), bootMs: 0, askedAtMs: 0, duplicateWarnedMs: 0, landed: null, lastFrame: null,
       latDeg: 0, lonDeg: 0, altMslM: 0, altRelM: 0, vxMs: 0, vyMs: 0, vzMs: 0,
       rollDeg: 0, pitchDeg: 0, yawDeg: 0, groundSpeedMs: 0, climbRateMs: 0,
-      batteryPct: null, batteryV: 0, gpsFix: 'NO_GPS', gpsSats: 0, gpsHdop: 99.99, rssiDbm: null,
+      batteryPct: null, batteryV: 0, gpsFix: 'NO_GPS', gpsSats: 0, gpsHdop: 99.99, gpsHAccM: null, windSpeedMs: null, windFromDeg: null, vibeMs2: null, vibeClips: null, rssiDbm: null,
       missionSeq: -1, home: null, homeFromVehicle: false, mission: null,
       missionSeqOffset: autopilot === MAV.AUTOPILOT.ARDUPILOTMEGA ? 1 : 0,
       dirty: false, frameSeq: 0, lastRxSeq: -1, rxCount: 0, rxLost: 0, lossPct: 0,
@@ -657,6 +667,19 @@ export class VehicleLink extends EventEmitter {
         v.gpsSats = sats === 255 ? 0 : sats;
         const eph = num(f, 'eph');
         v.gpsHdop = eph === 65535 ? 99.99 : eph / 100;
+        const hAcc = Number(f.h_acc); // mm. 옛 형식(확장 칸 없음)이면 0 또는 없음
+        v.gpsHAccM = Number.isFinite(hAcc) && hAcc > 0 ? hAcc / 1000 : null;
+        break;
+      }
+      case 'WIND': {
+        const speed = num(f, 'speed');
+        v.windSpeedMs = Number.isFinite(speed) ? speed : null;
+        v.windFromDeg = ((num(f, 'direction') % 360) + 360) % 360;
+        break;
+      }
+      case 'VIBRATION': {
+        v.vibeMs2 = Math.max(num(f, 'vibration_x'), num(f, 'vibration_y'), num(f, 'vibration_z'));
+        v.vibeClips = num(f, 'clipping_0') + num(f, 'clipping_1') + num(f, 'clipping_2');
         break;
       }
       case 'EXTENDED_SYS_STATE': {
@@ -737,7 +760,8 @@ export class VehicleLink extends EventEmitter {
         climbRateMs: v.hasVfr ? v.climbRateMs : -v.vzMs,
         batteryPct: v.batteryPct, batteryV: v.batteryV,
         mode: modeName(v.autopilot, v.type, v.customMode), armed: v.armed, landed: v.landed,
-        gpsFix: v.gpsFix, gpsSats: v.gpsSats, gpsHdop: v.gpsHdop,
+        gpsFix: v.gpsFix, gpsSats: v.gpsSats, gpsHdop: v.gpsHdop, gpsHAccM: v.gpsHAccM,
+        windSpeedMs: v.windSpeedMs, windFromDeg: v.windFromDeg, vibeMs2: v.vibeMs2, vibeClips: v.vibeClips,
         rssiDbm: v.rssiDbm, linkLossPct: v.lossPct,
         missionSeq: v.missionSeq,
       };

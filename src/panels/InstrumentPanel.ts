@@ -6,6 +6,10 @@ import { voltText } from '../core/battery';
 import { isFlying } from '../core/flight';
 import { THRESHOLDS } from '../core/alerts';
 import { formatDistance, formatDuration, h, setText, type Panel, type PanelContext } from './Panel';
+import { svg } from './icons';
+
+const FIX_TEXT: Record<string, string> = { NO_GPS: 'GPS 없음', NO_FIX: '위치 못 잡음', '2D': '2D', '3D': '3D', DGPS: 'DGPS', RTK_FLOAT: 'RTK 부동', RTK_FIXED: 'RTK 고정' };
+const COMPASS = ['북', '북동', '동', '남동', '남', '남서', '서', '북서'];
 
 export function createInstrumentPanel(ctx: PanelContext): Panel {
   const el = h('div', 'panel card instrument-panel');
@@ -27,6 +31,26 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
   const climb = gauge('상승률');
   const home = gauge('홈 거리');
   const mission = gauge('임무');
+
+  // 상태 칸: 통신 · GPS · 바람 · 진동. 숫자 하나와 한 줄 설명, 나쁘면 색이 바뀐다
+  const health = h('div', 'health-grid');
+  el.append(health);
+  const tile = (icon: string, label: string): { root: HTMLElement; value: HTMLElement; note: HTMLElement } => {
+    const root = h('div', 'health');
+    const mark = h('span', 'health-icon');
+    mark.innerHTML = svg(icon, 16);
+    const value = h('b', 'health-value', '—');
+    const note = h('span', 'health-note', '');
+    const text = h('div', 'health-text');
+    text.append(h('span', 'health-label', label), value, note);
+    root.append(mark, text);
+    health.append(root);
+    return { root, value, note };
+  };
+  const linkTile = tile('link', '통신');
+  const gpsTile = tile('gps', 'GPS');
+  const windTile = tile('wind', '바람');
+  const vibeTile = tile('vibe', '진동');
 
   const ret = h('div', 'return-block');
   const retTitle = h('div', 'return-title', '복귀 가능 여부');
@@ -52,7 +76,7 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
     const f = entry?.frame;
     el.classList.toggle('stale', !!entry && entry.link === 'lost');
     if (!entry || !f) {
-      for (const g of [altitude, agl, speed, climb, home, mission]) {
+      for (const g of [altitude, agl, speed, climb, home, mission, linkTile, gpsTile, windTile, vibeTile]) {
         setText(g.value, '—');
         setText(g.note, '');
         level(g.root, '');
@@ -95,6 +119,33 @@ export function createInstrumentPanel(ctx: PanelContext): Panel {
       setText(mission.value, running ? `${Math.min(f.missionSeq + 1, m.items.length)} / ${m.items.length}` : `${m.items.length}개`);
       setText(mission.note, running ? '수행 중' : '대기');
     }
+
+    // 통신: 마지막으로 받은 지 몇 초, 손실률, 신호 세기
+    const ageS = Math.max(0, (performance.now() - entry.frameAtMs) / 1000);
+    const lost = entry.link === 'lost';
+    setText(linkTile.value, lost || ageS > 3 ? `${Math.round(ageS)}초 전` : `손실 ${f.linkLossPct.toFixed(0)}%`);
+    setText(linkTile.note, lost ? '끊김' : f.rssiDbm === null ? '신호 세기 모름' : `${Math.round(f.rssiDbm)} dBm`);
+    level(linkTile.root, lost ? 'bad' : entry.link !== 'ok' || f.linkLossPct > 10 || (f.rssiDbm !== null && f.rssiDbm < -95) ? 'warn' : '');
+
+    // GPS: 오차(m)를 알려 주면 그것을, 아니면 위성 수와 HDOP
+    const acc = f.gpsHAccM ?? null;
+    const noFix = f.gpsFix === 'NO_GPS' || f.gpsFix === 'NO_FIX' || f.gpsFix === '2D';
+    setText(gpsTile.value, noFix ? FIX_TEXT[f.gpsFix] : acc !== null ? `±${acc < 1 ? acc.toFixed(2) : acc.toFixed(1)} m` : `위성 ${f.gpsSats}`);
+    setText(gpsTile.note, noFix ? `위성 ${f.gpsSats}` : `${FIX_TEXT[f.gpsFix] ?? f.gpsFix} · 위성 ${f.gpsSats}`);
+    level(gpsTile.root, noFix ? 'bad' : f.gpsSats < 6 || f.gpsHdop > 2 || (acc !== null && acc > 3) ? 'warn' : '');
+
+    // 바람: 기체가 잰 값만 (예보는 날씨 표시에 따로 있다)
+    const wind = f.windSpeedMs ?? null;
+    setText(windTile.value, wind === null ? '—' : `${wind.toFixed(1)} m/s`);
+    setText(windTile.note, wind === null ? '기체 값 없음' : `${COMPASS[Math.round((f.windFromDeg ?? 0) / 45) % 8]}풍`);
+    level(windTile.root, wind !== null && wind >= 12 ? 'bad' : wind !== null && wind >= 8 ? 'warn' : '');
+
+    // 진동: 30 m/s² 를 넘으면 위치 추정이 흔들리고, 60 을 넘으면 위험 (ArduPilot 기준)
+    const vibe = f.vibeMs2 ?? null;
+    const clips = f.vibeClips ?? 0;
+    setText(vibeTile.value, vibe === null ? '—' : `${vibe.toFixed(0)} m/s²`);
+    setText(vibeTile.note, vibe === null ? '기체 값 없음' : clips > 0 ? `한계 닿음 ${clips}회` : vibe < 30 ? '정상' : '큼');
+    level(vibeTile.root, vibe !== null && (vibe >= 60 || clips > 100) ? 'bad' : vibe !== null && (vibe >= 30 || clips > 0) ? 'warn' : '');
 
     // 배터리: 전압과 "지금 돌아올 수 있는가"
     const r = entry.ret;

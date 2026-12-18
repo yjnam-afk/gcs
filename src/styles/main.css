@@ -1783,3 +1783,19 @@ body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.groupe
 .safety-body .tool-button { white-space: nowrap; text-align: center; overflow: hidden; text-overflow: ellipsis; }
 .safety-body .safety-actions { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .safety-body .safety-actions .tool-button { padding: 10px 8px; border-radius: 999px; font-weight: 700; }
+
+/* ----- 계기 창의 상태 칸: 통신 · GPS · 바람 · 진동 ----- */
+.health-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; margin-top: 8px; }
+.health { display: flex; align-items: center; gap: 9px; padding: 8px 10px; border-radius: 14px; background: rgba(255, 255, 255, 0.06); border: 1px solid transparent; min-width: 0; transition: background-color 0.3s ease, border-color 0.3s ease; }
+.health-icon { flex: none; width: 30px; height: 30px; border-radius: 50%; display: grid; place-items: center; background: rgba(61, 220, 132, 0.16); color: var(--ok); }
+.health-text { display: grid; grid-template-columns: auto 1fr; align-items: baseline; column-gap: 6px; min-width: 0; flex: 1; line-height: 1.2; }
+.health-label { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.health-value { font-size: 14.5px; font-weight: 800; font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
+.health-note { grid-column: 1 / -1; font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.health.warn { background: rgba(255, 173, 31, 0.12); border-color: rgba(255, 173, 31, 0.5); }
+.health.warn .health-icon { background: rgba(255, 173, 31, 0.2); color: var(--warn); }
+.health.warn .health-value { color: var(--warn); }
+.health.bad { background: rgba(255, 69, 58, 0.16); border-color: var(--bad); }
+.health.bad .health-icon { background: rgba(255, 69, 58, 0.24); color: #ff8a84; }
+.health.bad .health-value { color: #ff8a84; }
+.card.stale .health-value { opacity: 0.45; }

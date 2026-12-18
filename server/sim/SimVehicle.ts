@@ -901,7 +901,11 @@ export class SimVehicle {
         time_usec: boot * 1000, fix_type: now - this.rtcmAtMs < 5000 ? 6 : 3, lat: Math.round(pos.latDeg * 1e7), lon: Math.round(pos.lonDeg * 1e7),
         alt: Math.round((this.home.altMslM + rel) * 1000), eph: 90, epv: 140, vel: Math.round(groundSpeed * 100),
         cog: Math.round(this.yawDeg * 100) % 36000, satellites_visible: 14,
+        h_acc: now - this.rtcmAtMs < 5000 ? 20 : 900, v_acc: 1400,
       });
+      // 모의 기체의 진동: 모터가 돌 때만 (바람은 모의 기체가 재지 않는다 → 보내지 않는다)
+      const shake = this.armed ? 6 + 3 * Math.sin(now / 900) + Math.min(6, groundSpeed * 0.4) : 0.2;
+      this.send('VIBRATION', { time_usec: boot * 1000, vibration_x: shake, vibration_y: shake * 0.9, vibration_z: shake * 1.3, clipping_0: 0, clipping_1: 0, clipping_2: 0 });
     }
     if (now - this.acc.hb >= 1000) {
       this.acc.hb = now;
