@@ -188,7 +188,7 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   if (keepVisible && !sunUp) {
     // 건물·기체: 해 대신 위에서 내려오는 약한 빛 (밤에는 푸르스름하게)
     const down = Cartesian3.negate(Cartesian3.normalize(viewer.camera.positionWC, new Cartesian3()), new Cartesian3());
-    scene.light = new DirectionalLight({ direction: down, color: Color.lerp(new Color(0.62, 0.7, 0.95, 1), Color.WHITE, day, new Color()), intensity: 0.8 + 1.2 * day });
+    scene.light = new DirectionalLight({ direction: down, color: Color.lerp(new Color(0.62, 0.7, 0.95, 1), Color.WHITE, day, new Color()), intensity: 0.4 + 1.6 * day });
   } else {
     if (!(scene.light instanceof SunLight)) scene.light = new SunLight();
     scene.light.intensity = 2;
@@ -226,7 +226,14 @@ export function applyRenderSettings(viewer: Viewer, s: RenderSettings): void {
   shadowMap.normalOffset = true;
 
   // 대기 산란
-  if (scene.skyAtmosphere) scene.skyAtmosphere.show = s.atmosphere;
+  if (scene.skyAtmosphere) {
+    scene.skyAtmosphere.show = s.atmosphere;
+    // 「밤에도 보이게」에서는 땅의 햇빛 명암을 끄는데, 그러면 하늘이 해와 상관없이 늘 한낮 색으로 그려진다
+    // → 하늘은 해 높이에 맞춰 직접 어둡게 한다 (땅은 어둑한데 하늘만 환하지 않게)
+    const dark = keepVisible && !sunUp ? 1 - day : 0;
+    scene.skyAtmosphere.brightnessShift = -0.92 * dark;
+    scene.skyAtmosphere.saturationShift = -0.35 * dark;
+  }
   // 땅에 대기색을 덧입히면 항공사진이 청록으로 물든다: 사진 색 그대로 둔다
   scene.globe.showGroundAtmosphere = false;
   scene.globe.dynamicAtmosphereLighting = s.atmosphere;
