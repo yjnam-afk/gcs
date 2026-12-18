@@ -16,6 +16,7 @@ import {
 } from 'cesium';
 import { displayPose } from '../core/interp';
 import { groupMembers, saveTargets, vehicleName, type VehicleEntry } from '../core/store';
+import { obstaclesAround, pointName } from '../core/obstacles';
 import { swathSpacingM } from '../mission/recon';
 import { loadRenderSettings, onRenderSettingsChange } from '../render/lighting';
 import type { GeoPoint, HomePosition, Mission } from '../core/types';
@@ -761,6 +762,7 @@ export function createMapView(ctx: PanelContext): Panel {
       Object.values(state.vehicles).map((v) => `${v.info.sysId}:${v.mission?.createdAtMs ?? ''}:${v.mission?.items.length ?? 0}`).join(','),
       home?.latDeg, home?.lonDeg, home?.altMslM, offset.toFixed(1),
     ].join('|');
+    showObstacles(home);
     if (key !== missionKey) {
       missionKey = key;
       for (const e of missionEntities) viewer.entities.remove(e);
@@ -938,6 +940,38 @@ export function createMapView(ctx: PanelContext): Panel {
 
   // ----- 공간분석 서버가 계산한 가시권 (GeoJSON, 지면에 붙여 그린다) -----
   let viewshedEntities: Entity[] = [];
+  // 건물·지형 자료에 없는 장애물: 송전선(점선)과 철탑·굴뚝(점). 높이는 자료에 없어 땅에 붙여 자리만 보인다
+  let obstacleEntities: Entity[] = [];
+  let obstacleKey = '';
+  const HAZARD = Color.fromCssColorString('#ff6a3d');
+  function showObstacles(home: GeoPoint | null): void {
+    const key = home ? `${Math.round(home.lonDeg * 50)}_${Math.round(home.latDeg * 50)}` : '';
+    if (key === obstacleKey) return;
+    obstacleKey = key;
+    if (!home) return;
+    void obstaclesAround(home).then((o) => {
+      if (key !== obstacleKey || viewer.isDestroyed()) return;
+      for (const e of obstacleEntities) viewer.entities.remove(e);
+      obstacleEntities = [];
+      for (const l of o.lines) {
+        obstacleEntities.push(viewer.entities.add({
+          polyline: { positions: Cartesian3.fromDegreesArray(l.p), clampToGround: true, width: 3, material: new PolylineDashMaterialProperty({ color: HAZARD, dashLength: 12 }) },
+        }));
+      }
+      for (const p of o.points) {
+        obstacleEntities.push(viewer.entities.add({
+          position: Cartesian3.fromDegrees(p.x, p.y),
+          point: { pixelSize: 8, color: HAZARD, outlineColor: Color.BLACK, outlineWidth: 1, heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY, scaleByDistance: new NearFarScalar(500, 1, 6000, 0.4) },
+          label: {
+            text: pointName(p), font: '11px "Segoe UI", "Malgun Gothic", sans-serif', fillColor: HAZARD, outlineColor: Color.BLACK, outlineWidth: 3, style: LabelStyle.FILL_AND_OUTLINE,
+            pixelOffset: new Cartesian2(0, -12), heightReference: HeightReference.CLAMP_TO_GROUND, disableDepthTestDistance: Number.POSITIVE_INFINITY,
+            translucencyByDistance: new NearFarScalar(900, 1, 1400, 0),
+          },
+        }));
+      }
+      viewer.scene.requestRender();
+    });
+  }
   // 디지털 트윈과 같은 자리 보기: 지금 카메라 자세를 알려 주고, 트윈에서 돌아올 때는 그쪽 자세로 맞춘다
   on<(pose: MapPose) => void>(ctx.bus, 'map-pose-request', (reply) => {
     const c = viewer.camera.positionCartographic;

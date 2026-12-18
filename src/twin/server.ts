@@ -30,6 +30,7 @@ import { railsIn } from './rails';
 import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdmap } from './hdmapAuto';
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
+import { obstaclesNear } from './obstacles';
 import { areaSub, areaTileset, bakeArea } from './cityArea';
 import { forestHeights, forestLabels, forestTile } from './forest';
 import { readFile, stat } from 'node:fs/promises';
@@ -224,6 +225,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         if (ar) { bakeAround(Number(ar[1]), Number(ar[2])); return sendJson(res, { ok: true }); }
       }
       if (path === 'airspace') return sendJson(res, await nationalAirspace(...pointOf(url)));
+      if (path === 'obstacles') return sendJson(res, await obstaclesNear(...pointOf(url), Math.min(20_000, Math.max(200, Number(url.searchParams.get('r')) || 6000))));
       // 임상도: 나무 높이(점 여러 개) · 둘레 숲 이름표 · 계절 색 타일
       if (path === 'forest-height') {
         const pts = (url.searchParams.get('pts') ?? '').split(';').map((t) => t.split(',').map(Number) as [number, number]).filter((p) => Number.isFinite(p[0]) && Number.isFinite(p[1])).slice(0, 400);

@@ -14,8 +14,9 @@ import { distanceM, offsetM } from '../core/geo';
 const DROP_GAP_M = 12;
 import { profileOf } from '../core/profiles';
 import type { GeoPoint, Mission } from '../core/types';
-import { buildFigureEight, checkMission, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
+import { buildFigureEight, checkMission, flightLegs, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
 import { roofRevision, roofsUnknown } from '../core/roofs';
+import { obstaclesAround, routeHazards } from '../core/obstacles';
 import { nationalUnknown } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { reconSvg } from './icons';
@@ -425,6 +426,14 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
     const s = ctx.store.state;
     const rtl = entry?.tuned?.RTL_ALT; // cm
     const result = await checkMission(mission, entry?.info.home ?? null, ctx.session.samplerFor(entry?.info.sysId ?? null), s.terrain === 'world', s.airspace, s.national, typeof rtl === 'number' ? rtl / 100 : null);
+    // 건물·지형 자료에 없는 것: 송전선·철탑·굴뚝 (높이가 없어 막지는 않고 알린다)
+    const home = entry?.info.home;
+    if (home) {
+      const obstacles = await obstaclesAround(home);
+      const legs = flightLegs(mission, home).flatMap((l, i) => (i ? [l.b] : [l.a, l.b]));
+      if (!obstacles.have) result.notes.push('송전선·철탑 자료가 없음. 직접 확인');
+      else result.notes.push(...routeHazards(legs, obstacles));
+    }
     if (roofsUnknown(missionPath(mission))) result.notes.push('실사 건물 모형을 받지 못한 구간이 있음. 건물 대장 높이로 계산함 (옥탑·난간은 빠질 수 있음)');
     if (nationalUnknown(missionPath(mission), ctx.store.state.nationalCells)) result.notes.push('국가 공역 자료를 받지 못한 구간이 있음. 비행금지·관제권인지 직접 확인');
     return result;
