@@ -1,7 +1,7 @@
 /**
  * 임상도 (사내 공간정보 서버 forest 층, 산림청 1:5,000 임상도): 숲 조각마다 임상(침엽·활엽·혼효)·수종·임분고(나무 높이 m)·밀도.
  *  - 나무 높이: 지형 높이에 더해 산의 '최종 높이'(나무 꼭대기)를 구한다 → 비행 안전 점검이 쓴다
- *  - 계절 색: 임상·수종은 자료 값이고, 달마다의 색은 규칙이다 (활엽수·낙엽송은 가을에 물들고 겨울에 잎이 진다, 상록 침엽수는 그대로).
+ *  - 계절 색: 임상·수종은 자료 값이고, 달마다의 색은 수종 무리마다 적어 둔 규칙이다 (참나무는 갈색 잎이 남고, 낙엽송은 황금빛으로 물든 뒤 앙상해지고, 소나무·잣나무는 푸르다).
  *    항공사진은 잎이 무성한 때의 것이므로 그 위에 반투명으로 덧입힌다. 여름에는 아무것도 덧입히지 않는다
  * 0.04° 칸 단위로 받아 디스크에 30일 둔다.
  */
@@ -97,7 +97,7 @@ function cell(cx: number, cy: number): Promise<Stand[]> {
     })();
     hit.catch(() => cells.delete(key));
     cells.set(key, hit);
-    if (cells.size > 24) cells.delete(cells.keys().next().value as string);
+    if (cells.size > 12) cells.delete(cells.keys().next().value as string);
   }
   return hit;
 }
@@ -194,34 +194,138 @@ export async function forestLabels(lon: number, lat: number, radiusM: number): P
 }
 
 type Tint = [number, number, number, number]; // r g b a(0~1)
-/** 잎이 지는 숲(활엽수·낙엽송)의 달별 덧입힘 색. 여름(6~8월)은 사진 그대로 */
-const DECIDUOUS: Record<number, Tint | null> = {
-  1: [124, 110, 94, 0.5], 2: [124, 110, 94, 0.5], 3: [130, 116, 92, 0.44],
-  4: [156, 184, 96, 0.34], 5: [128, 176, 84, 0.22],
-  6: null, 7: null, 8: null,
-  9: [150, 160, 70, 0.14], 10: [196, 122, 48, 0.46], 11: [156, 100, 58, 0.54],
-  12: [124, 110, 94, 0.5],
+type Year = Partial<Record<number, Tint>>;
+/**
+ * 수종 무리마다의 달별 덧입힘 색. 수종은 임상도의 값(koftr_nm)이고, 색은 그 나무의 한 해살이를 적은 규칙이다.
+ * 적지 않은 달은 사진 그대로다 (항공사진은 잎이 무성한 때의 것).
+ * bare: 겨울에 잎이 다 져 앙상한 나무 (가지 사이로 바닥이 비쳐 보인다 → 얼룩지게 그린다)
+ */
+interface Habit { bare: boolean; year: Year }
+const winter = (t: Tint, march?: Tint): Year => ({ 12: t, 1: t, 2: t, 3: march ?? [t[0], t[1], t[2], t[3] * 0.88] });
+const LEAF_OUT: Year = { 4: [158, 188, 100, 0.34], 5: [128, 178, 86, 0.22], 9: [154, 162, 72, 0.14] };
+const HABITS: Record<string, Habit> = {
+  // 참나무류: 가을에 갈색으로 물들고, 마른 잎이 겨울에도 가지에 남아 산이 붉은 갈색을 띤다
+  oak: { bare: true, year: { ...LEAF_OUT, ...winter([132, 98, 66, 0.58]), 4: [150, 176, 92, 0.32], 10: [176, 108, 46, 0.48], 11: [150, 96, 56, 0.56] } },
+  // 그 밖의 활엽수: 잎이 다 져 잿빛 갈색
+  broad: { bare: true, year: { ...LEAF_OUT, ...winter([124, 114, 102, 0.58]), 10: [200, 128, 52, 0.46], 11: [148, 110, 78, 0.54] } },
+  // 낙엽송: 봄에 연두, 가을에 황금빛, 겨울에는 잎이 져 밝은 황갈색
+  larch: { bare: true, year: { ...winter([156, 132, 96, 0.6]), 4: [150, 200, 110, 0.4], 5: [120, 186, 96, 0.24], 10: [214, 170, 60, 0.5], 11: [196, 146, 62, 0.58] } },
+  // 아까시나무: 잎이 늦게 나고(5월 흰 꽃) 일찍 진다
+  acacia: { bare: true, year: { ...winter([102, 96, 92, 0.58]), 4: [112, 106, 92, 0.42], 5: [214, 220, 190, 0.28], 9: [170, 170, 80, 0.18], 10: [196, 176, 70, 0.42], 11: [108, 100, 92, 0.54] } },
+  // 자작나무: 흰 줄기라 겨울 숲이 밝다
+  birch: { bare: true, year: { ...LEAF_OUT, ...winter([178, 172, 162, 0.52]), 10: [220, 190, 70, 0.48], 11: [178, 168, 152, 0.5] } },
+  // 포플러·백합나무: 가을에 노랗다
+  poplar: { bare: true, year: { ...LEAF_OUT, ...winter([136, 130, 118, 0.56]), 10: [216, 186, 66, 0.46], 11: [142, 128, 106, 0.52] } },
+  // 밤나무: 6월에 누런 꽃이 숲을 덮는다
+  chestnut: { bare: true, year: { ...LEAF_OUT, ...winter([126, 106, 86, 0.56]), 6: [204, 204, 144, 0.22], 10: [186, 140, 56, 0.44], 11: [140, 104, 70, 0.54] } },
+  // 벚나무: 4월 꽃, 가을 붉은 단풍
+  cherry: { bare: true, year: { ...LEAF_OUT, ...winter([120, 104, 100, 0.56]), 4: [236, 206, 214, 0.46], 10: [196, 92, 52, 0.46], 11: [150, 96, 70, 0.52] } },
+  // 고로쇠(단풍나무류)·느티나무: 붉게 물든다
+  maple: { bare: true, year: { ...LEAF_OUT, ...winter([122, 108, 100, 0.58]), 10: [204, 86, 44, 0.5], 11: [164, 84, 52, 0.54] } },
+  // 은행나무: 늦가을까지 샛노랗다 (임상도에는 침엽수림으로 적혀 있지만 잎이 진다)
+  ginkgo: { bare: true, year: { ...LEAF_OUT, ...winter([126, 116, 104, 0.56]), 10: [226, 196, 52, 0.5], 11: [222, 190, 60, 0.5] } },
+  // 늘푸른 활엽수 (후박·가시·황칠): 겨울에도 짙은 녹색
+  evergreenBroad: { bare: false, year: { 12: [40, 72, 48, 0.14], 1: [40, 72, 48, 0.14], 2: [40, 72, 48, 0.14] } },
+  // 소나무: 겨울에 누런 기가 도는 녹색
+  pine: { bare: false, year: { 12: [74, 88, 50, 0.2], 1: [74, 88, 50, 0.2], 2: [74, 88, 50, 0.2] } },
+  // 곰솔: 검푸르다
+  blackPine: { bare: false, year: { 12: [36, 58, 48, 0.24], 1: [36, 58, 48, 0.24], 2: [36, 58, 48, 0.24] } },
+  // 잣나무: 푸른 기가 도는 짙은 녹색
+  koreanPine: { bare: false, year: { 12: [30, 64, 66, 0.26], 1: [30, 64, 66, 0.26], 2: [30, 64, 66, 0.26] } },
+  // 리기다소나무: 탁한 올리브색
+  pitchPine: { bare: false, year: { 12: [86, 86, 54, 0.24], 1: [86, 86, 54, 0.24], 2: [86, 86, 54, 0.24] } },
+  // 전나무·그 밖의 침엽수: 어두운 녹색
+  fir: { bare: false, year: { 12: [34, 60, 48, 0.24], 1: [34, 60, 48, 0.24], 2: [34, 60, 48, 0.24] } },
+  // 편백: 겨울에 누런 녹색
+  cypress: { bare: false, year: { 12: [92, 92, 50, 0.26], 1: [92, 92, 50, 0.26], 2: [92, 92, 50, 0.26] } },
+  // 삼나무: 겨울에 잎이 적갈색으로 변한다
+  cedar: { bare: false, year: { 12: [116, 84, 52, 0.32], 1: [116, 84, 52, 0.32], 2: [116, 84, 52, 0.32] } },
+  // 대나무: 겨울에도 밝은 연두
+  bamboo: { bare: false, year: { 12: [140, 162, 80, 0.2], 1: [140, 162, 80, 0.2], 2: [140, 162, 80, 0.2] } },
+  // 관목덤불·나무가 서지 않은 땅(미립목지): 겨울에 마른 풀빛
+  shrub: { bare: true, year: { 12: [140, 124, 96, 0.4], 1: [140, 124, 96, 0.4], 2: [140, 124, 96, 0.4], 3: [140, 126, 96, 0.32], 11: [150, 128, 90, 0.34] } },
+  grass: { bare: false, year: { 12: [154, 140, 104, 0.36], 1: [154, 140, 104, 0.36], 2: [154, 140, 104, 0.36], 3: [152, 142, 104, 0.28], 11: [158, 142, 100, 0.3] } },
 };
-/** 상록 침엽수: 겨울에 조금 어둡고 탁해질 뿐이다 */
-const CONIFER: Record<number, Tint | null> = { 12: [52, 70, 54, 0.16], 1: [52, 70, 54, 0.16], 2: [52, 70, 54, 0.16] };
-
-function tintOf(kind: ForestKind, month: number): Tint | null {
-  if (kind === 'd') return DECIDUOUS[month] ?? null;
-  if (kind === 'c') return CONIFER[month] ?? null;
-  if (kind === 'm') {
-    const d = DECIDUOUS[month];
-    return d ? [d[0], d[1], d[2], d[3] * 0.55] : null;
+const BY_NAME: Array<[RegExp, string]> = [
+  [/낙엽송|잎갈/, 'larch'], [/참나무|신갈|상수리|굴참|갈참|졸참|떡갈/, 'oak'], [/아까시|아카시/, 'acacia'], [/자작|박달/, 'birch'],
+  [/포플러|백합나무|사시/, 'poplar'], [/밤나무/, 'chestnut'], [/벚/, 'cherry'], [/고로쇠|단풍|느티/, 'maple'], [/은행/, 'ginkgo'],
+  [/상록활엽|후박|가시나무|황칠|동백/, 'evergreenBroad'], [/리기다/, 'pitchPine'], [/곰솔|해송/, 'blackPine'], [/잣나무/, 'koreanPine'],
+  [/소나무/, 'pine'], [/편백|화백/, 'cypress'], [/삼나무/, 'cedar'], [/전나무|분비|비자|가문비|침엽수/, 'fir'], [/죽림|대나무/, 'bamboo'],
+  [/관목|덤불/, 'shrub'], [/미립목/, 'grass'],
+];
+const habitCache = new Map<string, string | null>();
+/** 이 숲 조각의 수종 무리. 수종 이름으로 먼저, 이름으로 모르면 임상(침엽·활엽)으로 */
+export function habitOf(kind: ForestKind, sp: string): string | null {
+  const key = `${kind}|${sp}`;
+  let hit = habitCache.get(key);
+  if (hit === undefined) {
+    hit = BY_NAME.find(([re]) => re.test(sp))?.[1] ?? (kind === 'c' ? 'fir' : kind === 'd' ? 'broad' : kind === 'b' ? 'bamboo' : kind === 'm' ? 'mixed' : null);
+    habitCache.set(key, hit);
   }
-  return null;
+  return hit;
+}
+/** 섞어 그리는 칸의 고르기 (지도 전체에서 이어지게 전체 화소 자리로 정한다) */
+function hash(x: number, y: number): number {
+  let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
+/** 부드럽게 이어지는 얼룩 (0~1). cell: 얼룩 하나의 크기 (줌 15 화소) */
+function cloud(x: number, y: number, cell: number): number {
+  const fx = x / cell, fy = y / cell;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const sx = tx * tx * (3 - 2 * tx), sy = ty * ty * (3 - 2 * ty);
+  const a = hash(x0, y0), b = hash(x0 + 1, y0), c = hash(x0, y0 + 1), d = hash(x0 + 1, y0 + 1);
+  return a + (b - a) * sx + (c - a + (a - b + d - c) * sx) * sy;
 }
 
 const SIZE = 256;
 const EMPTY = encodePng(new Uint8Array(4), 1, 1);
+const TILE_DIR = join(DATA_DIR, 'cache', 'forestTile2');
+const drawn = new Map<string, Uint8Array>();
+const drawing = new Map<string, Promise<Uint8Array>>();
 
-/** 계절 색 타일 (투명 바탕). 줌 12~16 만 그린다 */
-export async function forestTile(z: number, x: number, y: number, month: number): Promise<Uint8Array> {
-  if (z < 12 || z > 16 || !(month >= 1 && month <= 12)) return EMPTY;
-  if (!DECIDUOUS[month] && !CONIFER[month]) return EMPTY;
+/**
+ * 계절 색 타일 (투명 바탕). 줌 12~16 만 그린다.
+ * 한 번 그린 장은 디스크에 둔다: 바닥 한 장(줌 18)을 합칠 때마다 숲 조각 수천 개를 다시 칠하지 않게.
+ * 자료를 받지 못하면 던진다 (빈 장을 주면 '숲 없음'으로 남는다)
+ */
+export function forestTile(z: number, x: number, y: number, month: number): Promise<Uint8Array> {
+  if (z < 12 || z > 16 || !(month >= 1 && month <= 12)) return Promise.resolve(EMPTY);
+  const key = `${month}_${z}_${x}_${y}`;
+  const mem = drawn.get(key);
+  if (mem) return Promise.resolve(mem);
+  let job = drawing.get(key);
+  if (!job) {
+    job = (async () => {
+      const file = join(TILE_DIR, `${key}.png`);
+      let png: Uint8Array | null = await readFile(file).catch(() => null);
+      if (!png?.length) {
+        png = await drawForest(z, x, y, month);
+        saveLater(file, png);
+      }
+      drawn.set(key, png);
+      if (drawn.size > 600) drawn.delete(drawn.keys().next().value as string);
+      return png;
+    })().finally(() => drawing.delete(key));
+    drawing.set(key, job);
+  }
+  return job;
+}
+/** 이미 그려 둔 장만 바로 준다. 없으면 null 을 주고 뒤에서 그려 둔다 (지도가 임상도를 받느라 서 있지 않게) */
+export async function forestTileNow(z: number, x: number, y: number, month: number): Promise<Uint8Array | null> {
+  if (z < 12 || z > 16) return EMPTY;
+  const key = `${month}_${z}_${x}_${y}`;
+  const mem = drawn.get(key);
+  if (mem) return mem;
+  if (!drawing.has(key) && (await stat(join(TILE_DIR, `${key}.png`)).catch(() => null))) return forestTile(z, x, y, month).catch(() => null);
+  void forestTile(z, x, y, month).catch(() => undefined);
+  return null;
+}
+
+async function drawForest(z: number, x: number, y: number, month: number): Promise<Uint8Array> {
   const b = tileBounds(z, x, y);
   const stands = await standsIn(b.west, b.south, b.east, b.north);
   if (!stands.length) return EMPTY;
@@ -234,11 +338,21 @@ export async function forestTile(z: number, x: number, y: number, month: number)
   const out = new Uint8Array(SIZE * SIZE * 4);
   let any = false;
   const xs: number[] = [];
+  // 얼룩의 크기: 줌 15 에서 한 화소(약 5 m)가 나무 한두 그루
+  const grain = 2 ** (15 - z);
+  const gx = x * SIZE, gy = y * SIZE;
+  const mixA = HABITS.broad.year[month], mixB = HABITS.pine.year[month];
+  const mixT: Tint = [0, 0, 0, 0];
   for (const s of stands) {
-    const tint = tintOf(s.kind, month);
+    const name = habitOf(s.kind, s.sp);
+    if (!name) continue;
+    const mixed = name === 'mixed';
+    const habit = mixed ? HABITS.broad : HABITS[name];
+    const tint = mixed ? (mixA ?? mixB) : habit.year[month];
     if (!tint) continue;
     // 나무가 성긴 숲은 바닥이 더 보인다: 덧입힘도 옅게
-    const a = Math.round(255 * tint[3] * (s.dn === '소' ? 0.6 : s.dn === '중' ? 0.85 : 1));
+    const thin = s.dn === '소' ? 0.6 : s.dn === '중' ? 0.85 : 1;
+    const bare = habit.bare && (month === 12 || month <= 3);
     for (const poly of s.polys) {
       const rings = poly.map((ring) => ring.map(([lon, lat]) => [px(lon), py(lat)] as [number, number]));
       let minY = Infinity, maxY = -Infinity;
@@ -259,8 +373,29 @@ export async function forestTile(z: number, x: number, y: number, month: number)
           const from = Math.max(0, Math.ceil(xs[k] - 0.5)), to = Math.min(SIZE - 1, Math.floor(xs[k + 1] - 0.5));
           for (let col = from; col <= to; col += 1) {
             const i = (row * SIZE + col) * 4;
-            if (out[i + 3] >= a) continue; // 겹친 조각은 진한 쪽 하나만
-            out[i] = tint[0]; out[i + 1] = tint[1]; out[i + 2] = tint[2]; out[i + 3] = a;
+            let t = tint, a = tint[3] * thin, lift = 0;
+            const wx = (gx + col) * grain, wy = (gy + row) * grain;
+            let leafless = bare;
+            if (mixed) {
+              // 혼효림: 침엽수와 활엽수가 무리 지어 섞여 있다 (20~40 m 무리가 부드럽게 이어진다)
+              const w = Math.min(1, Math.max(0, (cloud(wx, wy, 5) * 0.65 + cloud(wx + 91, wy + 37, 11) * 0.35 - 0.36) / 0.28));
+              // 침엽수 쪽에 덧입힐 색이 없는 달(봄·가을)에는 그 무리는 사진 그대로 둔다
+              const p = mixA ?? mixB;
+              if (!p) continue;
+              const q = mixB ?? [p[0], p[1], p[2], 0];
+              mixT[0] = p[0] + (q[0] - p[0]) * w; mixT[1] = p[1] + (q[1] - p[1]) * w; mixT[2] = p[2] + (q[2] - p[2]) * w;
+              t = mixT; a = (p[3] + (q[3] - p[3]) * w) * thin;
+              leafless = bare && w < 0.5;
+            }
+            if (leafless) {
+              // 앙상한 숲: 가지 사이로 바닥이 비친다 (고운 얼룩 + 큰 얼룩)
+              const r = hash(Math.floor(wx), Math.floor(wy)) * 0.5 + cloud(wx + 13, wy + 57, 6) * 0.5;
+              a *= 0.86 + r * 0.24;
+              lift = (r - 0.5) * 18;
+            }
+            const alpha = Math.round(255 * Math.min(0.8, a));
+            if (out[i + 3] >= alpha) continue; // 겹친 조각은 진한 쪽 하나만
+            out[i] = Math.max(0, Math.min(255, t[0] + lift)); out[i + 1] = Math.max(0, Math.min(255, t[1] + lift)); out[i + 2] = Math.max(0, Math.min(255, t[2] + lift)); out[i + 3] = alpha;
             any = true;
           }
         }

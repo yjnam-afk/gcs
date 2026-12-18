@@ -166,7 +166,7 @@ export function createViewer(container: HTMLElement, options: { interactive: boo
   const layGround = (): void => {
     if (viewer.isDestroyed() || !photo) return;
     const old = paint;
-    paint = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/map/{z}/{x}/{y}.jpg?m=${seasonMonth()}&v=2`, minimumLevel: 6, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39), credit: new Credit('철도 선로 © OpenStreetMap contributors', true) })), {});
+    paint = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/map/{z}/{x}/{y}.jpg?m=${seasonMonth()}&v=3`, minimumLevel: 6, maximumLevel: 18, rectangle: Rectangle.fromDegrees(124, 33, 132, 39), credit: new Credit('철도 선로 © OpenStreetMap contributors', true) })), {});
     paint.show = old?.show ?? true;
     viewer.imageryLayers.add(paint, 1);
     if (old) viewer.imageryLayers.remove(old, true);

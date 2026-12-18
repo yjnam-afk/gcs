@@ -96,10 +96,10 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
   where.append(whereBox);
   where.classList.add('more');
   status.append(where);
-  const more = h('button', 'dock-more', '⋯');
+  const more = h('button', 'dock-more', '더보기 ▾');
   more.title = '속도 · 이륙 지점 거리 · GPS · 바람 · 위치 펼치기';
   more.setAttribute('aria-label', '상태 더 보기');
-  more.addEventListener('click', () => { more.classList.toggle('on', status.classList.toggle('expanded')); closePop(); });
+  more.addEventListener('click', () => { const open = status.classList.toggle('expanded'); more.classList.toggle('on', open); more.textContent = open ? '접기 ▴' : '더보기 ▾'; closePop(); });
   status.append(more);
   // 상태 줄의 아래 끝: 설정 창·점검 창이 그 아래에서 시작한다 (줄이 바뀌어 높아져도 가리지 않게)
   new ResizeObserver(() => document.documentElement.style.setProperty('--status-bottom', `${status.offsetTop + status.offsetHeight}px`)).observe(status);

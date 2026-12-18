@@ -255,12 +255,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         const [z, x, y] = ft.slice(1).map(Number);
         const m = Math.round(Number(url.searchParams.get('m')));
         // 한 번 그린 장은 디스크에 둔다 (자료는 30일에 한 번 바뀐다)
-        const file = join(DATA_DIR, 'cache', 'forestTile1', `${m}_${z}_${x}_${y}.png`);
-        let png: Uint8Array | null = await readFile(file).catch(() => null);
-        if (!png) {
-          png = await forestTile(z, x, y, m); // 못 받으면 던진다: 빈 장을 주면 화면이 한 달 동안 '숲 없음'으로 기억한다
-          saveLater(file, png);
-        }
+        const png = await forestTile(z, x, y, m); // 못 받으면 던진다: 빈 장을 주면 화면이 한 달 동안 '숲 없음'으로 기억한다
         res.writeHead(200, { ...CORS, 'Content-Type': 'image/png', 'Cache-Control': 'public, max-age=2592000, immutable' }).end(Buffer.from(png.buffer, png.byteOffset, png.byteLength));
         return;
       }
@@ -305,7 +300,9 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
           settled = hdmapSettled(tb.west, tb.south, tb.east, tb.north);
           if (!settled) wantHdmap(tb.west, tb.south, tb.east, tb.north);
         }
-        const made = await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => (await paintFor(z, x, y)) ?? { png: null, keep: false });
+        // 보는 자리를 따라가며 그 둘레(가는 쪽 앞)를 미리 만들어 둔다: 지도는 이어서 움직이므로 다음에 볼 곳은 지금 보는 곳 옆이다
+        if (z >= 13) followView(z, x, y);
+        const made = await mapTile(z, x, y, month, join(PAINT_DIR, `${z}_${x}_${y}.png`), async () => (await paintFor(z, x, y)) ?? { png: null, keep: false }, !BAKE_PORT || IS_BAKE);
         res.writeHead(200, { ...CORS, 'Content-Type': 'image/jpeg', 'Cache-Control': made.keep && settled ? 'public, max-age=2592000, immutable' : 'no-store' });
         res.end(made.body);
         return;
@@ -506,7 +503,9 @@ function bakeAround(lon: number, lat: number): void {
   const cell = `${Math.round(lon * 50)}_${Math.round(lat * 50)}`;
   if (!(lon > 124 && lon < 132 && lat > 33 && lat < 39) || bakeAreaSeen.has(cell)) return;
   bakeAreaSeen.add(cell);
-  bakeAreas.push(tilesAround(lon, lat, [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000], [12, 20_000], [11, 40_000], [10, 80_000]]));
+  // 방금 본 자리가 먼저다 (운용자는 이미 다른 데로 가 있다). 밀린 자리는 버린다: 다시 보면 다시 청한다
+  bakeAreas.unshift(Object.assign(tilesAround(lon, lat, [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000], [12, 20_000], [11, 40_000], [10, 80_000]]), { cell }));
+  while (bakeAreas.length > 24) { const gone = bakeAreas.pop() as BakeTile[] & { cell?: string }; if (gone.cell) bakeAreaSeen.delete(gone.cell); }
 }
 const bakeSettled = new Set<string>();
 /** 이 장 자리의 실측 차선을 0번 프로세스가 다 받을 때까지 기다린다 (최대 90초). 받기 전에 그리면 차선 없는 그림이 남는다 */
@@ -535,7 +534,7 @@ if (IS_BAKE) {
 async function bakeLoop(): Promise<void> {
   const month = (): number => new Date().getMonth() + 1;
   const has = async (z: number, x: number, y: number): Promise<boolean> => {
-    const [a, b] = await Promise.all([stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null), stat(join(DATA_DIR, 'cache', 'mapTile1', `${z}_${x}_${y}_${month()}.jpg`)).catch(() => null)]);
+    const [a, b] = await Promise.all([stat(join(PAINT_DIR, `${z}_${x}_${y}.png`)).catch(() => null), stat(join(DATA_DIR, 'cache', 'mapTile2', `${z}_${x}_${y}_${month()}.jpg`)).catch(() => null)]);
     return !!a && !!b && a.mtimeMs <= b.mtimeMs;
   };
   const status = { running: true, region: '', done: 0, total: 0, made: 0, perTileMs: 0, startedAt: new Date().toISOString(), updatedAt: '' };
@@ -575,7 +574,8 @@ async function bakeLoop(): Promise<void> {
         if (!list) return null;
         const a = list.shift();
         if (a) return a;
-        bakeAreas.shift();
+        const at = bakeAreas.indexOf(list);
+        if (at >= 0) bakeAreas.splice(at, 1);
       }
     };
     await Promise.all(Array.from({ length: BAKE_LANES }, async () => {
@@ -669,7 +669,20 @@ function paintJob(z: number, x: number, y: number, key: string, gate: (() => Pro
  * 운용 구역의 바닥 그림을 미리 만든다 (처음 가는 곳은 그 자리에서 만드느라 맨바닥이 한참 보인다).
  * 넓은 단계부터, 가운데에서 가까운 장부터, 한 번에 한 장씩. 이미 있는 장은 건너뛴다.
  */
-const warmed = new Set<string>();
+const warmed = new Map<string, number>();
+/** 같은 칸은 이만큼 지나야 다시 청한다 */
+const WARM_AGAIN_MS = 10 * 60_000;
+let followed = '';
+/** 화면이 방금 받아 간 장의 둘레 칸들(약 2 km 칸 3×3)을 미리 만들게 한다. 가운데 칸을 가장 먼저 */
+function followView(z: number, x: number, y: number): void {
+  const b = tileBounds(z, x, y);
+  const lon = (b.west + b.east) / 2, lat = (b.south + b.north) / 2;
+  const cx = Math.round(lon * 50), cy = Math.round(lat * 50);
+  if (followed === `${cx}_${cy}`) return;
+  followed = `${cx}_${cy}`;
+  for (let dx = -1; dx <= 1; dx += 1) for (let dy = -1; dy <= 1; dy += 1) if (dx || dy) warmPaint((cx + dx) / 50, (cy + dy) / 50, false);
+  warmPaint(cx / 50, cy / 50, false);
+}
 /** 최근에 본 운용 구역 (디스크에 기억). 서버를 켜면 화면이 열리기 전에 이 자리들의 바닥 그림부터 만들어 둔다 */
 const AREAS_FILE = join(DATA_DIR, 'cache', 'areas.json');
 let areas: Array<[number, number]> = [];
@@ -700,17 +713,18 @@ if (process.env.TWIN_WARM !== '0') {
   }, 3000);
 }
 let warming: Promise<void> = Promise.resolve();
-function warmPaint(lon: number, lat: number): void {
+function warmPaint(lon: number, lat: number, remember = true): void {
   const cell = `${Math.round(lon * 50)}_${Math.round(lat * 50)}`; // 약 2 km 칸에 한 번
   if (BAKE_PORT && !IS_BAKE) {
-    if (warmed.has(cell)) return;
-    warmed.add(cell);
-    rememberArea(lon, lat);
+    if (Date.now() - (warmed.get(cell) ?? 0) < WARM_AGAIN_MS) return;
+    warmed.set(cell, Date.now());
+    if (warmed.size > 5000) warmed.clear();
+    if (remember) rememberArea(lon, lat);
     askBake(`area/${lon.toFixed(4)}/${lat.toFixed(4)}`);
     return;
   }
   if (warmed.has(cell) || process.env.TWIN_WARM === '0') return;
-  warmed.add(cell);
+  warmed.set(cell, Date.now());
   if (!IS_BAKE) rememberArea(lon, lat);
   const todo: Array<[number, number, number, number]> = [];
   for (const [z, radiusM] of [[15, 4000], [16, 3000], [17, 2200], [18, 1200], [14, 5000], [13, 6000]] as const) {

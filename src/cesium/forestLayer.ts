@@ -47,7 +47,7 @@ export function attachForest(viewer: Viewer): { setVisible: (on: boolean) => voi
     if (!wanted) { viewer.scene.requestRender(); return; }
     const m = seasonMonth();
     if (m >= 6 && m <= 8) { viewer.scene.requestRender(); return; } // 여름: 사진 그대로
-    layer = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/forest/{z}/{x}/{y}.png?m=${m}`, maximumLevel: 15, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {});
+    layer = ImageryLayer.fromProviderAsync(channel(21, 60).then((side) => new UrlTemplateImageryProvider({ url: `${side}/twin/forest/{z}/{x}/{y}.png?m=${m}&v=2`, maximumLevel: 15, rectangle: Rectangle.fromDegrees(124, 33, 132, 39) })), {});
     viewer.imageryLayers.add(layer);
     viewer.scene.requestRender();
   };
