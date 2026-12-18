@@ -6,6 +6,7 @@
  * 계기·알림 기록·임무 표 같은 자세한 것은 「자세히」를 눌렀을 때만 오른쪽에 나온다.
  */
 import { groupMembers, vehicleName, type VehicleEntry } from '../core/store';
+import { weatherAround, weatherLevel, weatherLine, type Weather } from '../core/weather';
 import { batteryLevel } from '../core/alerts';
 import { voltText } from '../core/battery';
 import { formatDms, formatLatLon, toMgrs, type LatLon } from '../core/coords';
@@ -56,6 +57,8 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
   const batt = stat('batt', '배터리 전압');
   const home = stat('home', '이륙 지점까지 거리');
   const gps = stat('gps', 'GPS 위성 수');
+  const wind = stat('wind', '기상 예보');
+  let wx: { key: string; w: Weather | null } | null = null;
 
   // ----- 고른 기체의 현재 위치: 동 이름과 좌표 -----
   type WhereAs = 'deg' | 'mgrs' | 'dms';
@@ -426,6 +429,12 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
     if (entry && f && !where.hidden) {
       const here = { latDeg: f.latDeg, lonDeg: f.lonDeg };
       if (entry.link !== 'lost') askName(entry.info.sysId, here);
+      // 기상: 고른 기체가 있는 곳의 예보 (10분마다 새로)
+      const wxKey = `${Math.round(here.lonDeg * 20)}_${Math.round(here.latDeg * 20)}_${Math.floor(Date.now() / 600_000)}`;
+      if (wx?.key !== wxKey) {
+        wx = { key: wxKey, w: wx?.w ?? null };
+        void weatherAround(here).then((w) => { if (wx?.key === wxKey) { wx.w = w; ctx.store.update(() => undefined); } });
+      }
       const mine = named?.id === entry.info.sysId ? named : null;
       // 시·도는 빼고 시군구부터 (전체 이름은 올려 두면 보인다)
       // 지도가 아니라 고른 기체가 있는 곳이라, 기체 이름을 앞에 붙인다
@@ -434,6 +443,14 @@ export function mountDock(ctx: PanelContext, root: HTMLElement): void {
       where.title = `${mine?.full ? `${mine.full} · ` : ''}고른 기체의 현재 위치 · 누르면 좌표 복사`;
     }
     setText(home, entry && entry.homeDistanceM !== null ? formatDistance(entry.homeDistanceM) : '—');
+    const w = wx?.w ?? null;
+    setText(wind, w ? `${w.windMs.toFixed(0)}/${w.gustMs.toFixed(0)} m/s` : '—');
+    if (wind.parentElement) {
+      wind.parentElement.title = w ? `기상 예보 · 바람/돌풍\n${weatherLine(w)}\n기온 ${w.tempC.toFixed(0)}° · 구름 ${w.cloudPct.toFixed(0)}%\n${w.at.replace('T', ' ')} · ${w.source}` : '기상 예보를 받지 못함';
+      const lv = w ? weatherLevel(w) : 'ok';
+      wind.parentElement.classList.toggle('warn', lv === 'warn');
+      wind.parentElement.classList.toggle('bad', lv === 'bad');
+    }
     // 명령 창이 제 버튼을 켜고 끈 다음에 따라 한다
     queueMicrotask(sync);
     if (fleet.classList.contains('open')) drawFleet();

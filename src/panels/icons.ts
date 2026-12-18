@@ -6,6 +6,7 @@ const ICON: Record<string, string> = {
   speed: '<path d="M4 12h14M13 6l6 6-6 6"/>',
   batt: '<rect x="3" y="8" width="16" height="9" rx="2"/><path d="M21 11v3"/>',
   home: '<path d="M4 11l8-7 8 7M6 10v9h12v-9"/>',
+  wind: '<path d="M3 9h11a3 3 0 1 0-3-3M3 14h15a3 3 0 1 1-3 3M3 19h7"/>',
   gps: '<circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
   takeoff: '<path d="M12 20V6M6 12l6-6 6 6M5 22h14"/>',
   hold: '<path d="M9 5v14M15 5v14"/>',

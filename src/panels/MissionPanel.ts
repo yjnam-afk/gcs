@@ -17,6 +17,7 @@ import type { GeoPoint, Mission } from '../core/types';
 import { buildFigureEight, checkMission, flightLegs, missionPath, type MissionCheck, type TerrainSampler } from '../mission/plan';
 import { roofRevision, roofsUnknown } from '../core/roofs';
 import { obstaclesAround, routeHazards } from '../core/obstacles';
+import { weatherAround, weatherLevel, weatherLine } from '../core/weather';
 import { nationalUnknown } from '../core/airspace';
 import { isFlying } from '../core/flight';
 import { reconSvg } from './icons';
@@ -433,6 +434,11 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
       const legs = flightLegs(mission, home).flatMap((l, i) => (i ? [l.b] : [l.a, l.b]));
       if (!obstacles.have) result.notes.push('송전선·철탑 자료가 없음. 직접 확인');
       else result.notes.push(...routeHazards(legs, obstacles));
+    }
+    if (home) {
+      const w = await weatherAround(home);
+      if (!w) result.notes.push('기상 예보를 받지 못함. 바람·비 직접 확인');
+      else result.notes.push(`${weatherLevel(w) === 'ok' ? '기상' : '기상 주의'}: ${weatherLine(w)}`);
     }
     if (roofsUnknown(missionPath(mission))) result.notes.push('실사 건물 모형을 받지 못한 구간이 있음. 건물 대장 높이로 계산함 (옥탑·난간은 빠질 수 있음)');
     if (nationalUnknown(missionPath(mission), ctx.store.state.nationalCells)) result.notes.push('국가 공역 자료를 받지 못한 구간이 있음. 비행금지·관제권인지 직접 확인');

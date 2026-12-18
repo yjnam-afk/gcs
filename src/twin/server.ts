@@ -31,6 +31,7 @@ import { GLB_DIR, hdmapAutoStatus, hdmapSettled, PAINT_DIR, paintEpoch, wantHdma
 import { encodePng, groundTile } from './ground';
 import { nationalAirspace } from './airspace';
 import { obstaclesNear } from './obstacles';
+import { weatherAt } from './weather';
 import { areaSub, areaTileset, bakeArea } from './cityArea';
 import { forestHeights, forestLabels, forestTile } from './forest';
 import { readFile, stat } from 'node:fs/promises';
@@ -225,6 +226,7 @@ export function handleTwin(req: IncomingMessage, res: ServerResponse): boolean {
         if (ar) { bakeAround(Number(ar[1]), Number(ar[2])); return sendJson(res, { ok: true }); }
       }
       if (path === 'airspace') return sendJson(res, await nationalAirspace(...pointOf(url)));
+      if (path === 'weather') return sendJson(res, { weather: await weatherAt(...pointOf(url)) });
       if (path === 'obstacles') return sendJson(res, await obstaclesNear(...pointOf(url), Math.min(20_000, Math.max(200, Number(url.searchParams.get('r')) || 6000))));
       // 임상도: 나무 높이(점 여러 개) · 둘레 숲 이름표 · 계절 색 타일
       if (path === 'forest-height') {

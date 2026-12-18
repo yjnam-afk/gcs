@@ -765,7 +765,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .link-field input { height: 34px; box-sizing: border-box; width: 100%; font-size: 13px; }
 .link-form .tool-button { min-height: 34px; justify-content: center; text-align: center; }
 .link-row.none, .link-form.none, .link-row .none { display: none; }
-@media (max-width: 760px) { .link-form { grid-template-columns: 1fr 1fr; } }
+@media (max-width: 0px) { .link-form { grid-template-columns: 1fr 1fr; } }
 .setup-count { color: var(--muted); font-size: 11.5px; }
 .setup-rows { display: flex; flex-direction: column; gap: 2px; }
 .setup-row { display: grid; grid-template-columns: 190px 140px 1fr; gap: 8px; align-items: center; font-size: 12px; padding: 1px 0; }
@@ -808,7 +808,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 }
 /* 휴대전화 · 세로로 든 작은 화면: 지도가 화면 전체, 계기·명령은 아래 서랍 */
 .drawer-toggle { display: none; }
-@media (max-width: 760px) {
+@media (max-width: 0px) {
   .layout.has-right { grid-template-columns: 1fr; }
   .slot-top { padding: 6px 6px 0; }
   .top-bar { height: 48px; gap: 6px; padding: 0 6px 0 8px; }
@@ -843,7 +843,7 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .pick-input { width: 250px; border: 0; border-radius: 16px; padding: 7px 12px; background: rgba(4, 21, 28, 0.9); color: #fff; font: inherit; font-weight: 600; font-size: 13px; outline: none; }
 .pick-input::placeholder { color: #8fa3b8; font-weight: 500; }
 .pick-input.bad { box-shadow: 0 0 0 2px var(--bad); }
-@media (max-width: 760px) { .pick-input { width: 150px; } }
+@media (max-width: 0px) { .pick-input { width: 150px; } }
 
 /* =====================================================================
    겉모습 2: 평평하고 또렷하게. 유리·번짐·빛 번짐·그라데이션을 걷어 낸다.
@@ -873,11 +873,11 @@ input:focus, select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px r
 .card { padding: 10px 12px; }
 .card-title { font-size: 10px; letter-spacing: 0.04em; font-weight: 600; margin-bottom: 6px; color: #666a72; }
 .map-tools { gap: 6px; }
-@media (min-width: 761px) { .map-tools { left: 10px; top: 64px; } }
+@media (min-width: 1px) { .map-tools { left: 10px; top: 64px; } }
 .tool-button { background: var(--glass); border-color: var(--stroke); border-radius: 7px; padding: 6px 11px; font-size: 12px; }
 .tool-button:hover { border-color: var(--stroke-strong); background: #1c1e23; }
 .tool-button.active { background: var(--text); color: #0b0c0e; border-color: var(--text); box-shadow: none; }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   .safety-panel { top: 104px; left: 10px; }
   .twin-panel { top: 140px; left: 10px; }
   .sim-panel, .airspace-panel { left: 150px; top: 64px; }
@@ -934,7 +934,7 @@ input { border-radius: 6px; }
    지도만 + 아래 한 줄. 오른쪽 카드들은 「자세히」를 눌렀을 때만 나온다.
    ===================================================================== */
 .dock { display: none; }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   .dock { position: fixed; left: 50%; bottom: 10px; transform: translateX(-50%); z-index: 46; display: flex; align-items: center; gap: 4px; height: 54px; padding: 0 6px; background: var(--glass); border: 1px solid var(--stroke); border-radius: 14px; max-width: calc(100vw - 20px); }
   .dock-who { display: flex; align-items: center; gap: 7px; height: 40px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--text); color: #0b0c0e; }
   .dock-who b { font-size: 17px; font-weight: 800; font-variant-numeric: tabular-nums; }
@@ -1018,7 +1018,7 @@ input { border-radius: 6px; }
    임무 만들기: 방식 그림 → 지도 찍기 → 한 줄 결과 → 올리기 → 시작. 단계 번호·설명문 없음.
    ===================================================================== */
 .mission-panel { width: 440px; border-radius: 14px; background: var(--glass-strong); }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   /* 지도 가운데를 가리지 않게 오른쪽 가장자리에 둔다 (찍을 곳이 창 밑에 깔리고, 창 위에서는 지도가 확대·축소되지 않는다) */
   body.lean .mission-panel { right: 14px; left: auto; top: 76px; bottom: auto; transform: none; width: clamp(290px, 27vw, 380px); max-height: calc(100vh - 170px); }
   body.lean .mission-panel .mission-header { background: rgba(20, 24, 22, 0.92); }
@@ -1091,7 +1091,7 @@ details.mission-more .mission-grid2 { display: flex; flex-wrap: wrap; gap: 6px; 
 .mission-path-done { flex: 1 0 100%; padding: 11px !important; border-radius: 9px; }
 
 /* 도크: 모드 · 높이 · 속도를 눌러서 바로 바꾼다 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   .dock-modebtn { height: 40px; padding: 0 11px; border: 0; border-radius: 9px; background: #1d1f24; color: var(--muted); font-size: 11px; font-weight: 800; letter-spacing: 0.05em; }
   .dock-modebtn.armed { color: var(--ok); }
   .dock-modebtn:hover, .dock-stat.tap:hover { background: #2a2d33; }
@@ -1207,7 +1207,7 @@ body.lean .manual-bar { bottom: 86px; }
 .dock-act:active:not(:disabled), .dock-who:active, .dock-modebtn:active, .chip:active, .tool-button:active, .mkind:active, .dock-mode:active, .dock-step:active { transform: scale(0.93); }
 @keyframes lg-rise { from { opacity: 0; transform: translate(-50%, 12px) scale(0.96); } to { opacity: 1; transform: translate(-50%, 0) scale(1); } }
 @keyframes lg-pop { from { opacity: 0; transform: translateY(-8px) scale(0.97); } to { opacity: 1; transform: none; } }
-@media (min-width: 761px) and (prefers-reduced-motion: no-preference) {
+@media (min-width: 1px) and (prefers-reduced-motion: no-preference) {
   body.lean .mission-panel.open { animation: mission-in 0.26s var(--lg-ease); }
   .dock-pop.open, .dock-note.open, body.lean:not(.detail-open) .slot-right > .command-panel.confirming { animation: lg-rise 0.32s var(--lg-ease); }
   .palette-shade.open .palette, .top-bar.fleet-open .fleet-grid { animation: lg-pop 0.28s var(--lg-ease); }
@@ -1240,7 +1240,7 @@ body.lean:not(.detail-open) .message-panel .alert-card.warning, body.lean:not(.d
 .alert-card.resolved { border-style: solid !important; opacity: 0.5; }
 
 /* 지도 위에 따로 떠 있던 단추(기체 수·따라가기·점검·트윈·설정)는 모두 아래 한 줄로 들어갔다 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean:not(.detail-open) .top-bar { display: none; }
   body.lean .docked { display: none !important; }
   body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; }
@@ -1269,7 +1269,7 @@ body.outdoor .dock-stat, body.outdoor .alert-detail, body.outdoor .settings-note
 body.outdoor .dock { height: 60px; }
 
 /* ===== 줄 맞춤: 설정 창은 모두 같은 자리 · 같은 격자 ===== */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean .airspace-panel, body.lean .render-panel, body.lean .setup-panel, body.lean .sim-panel { left: 12px; top: 12px; }
   body.lean .render-body, body.lean .setup-body { left: 12px; top: 12px; }
   body.lean .airspace-body, body.lean .render-body { width: 340px; max-height: calc(100vh - 110px); padding: 16px; }
@@ -1299,7 +1299,7 @@ body.outdoor .dock { height: 60px; }
 .safety-param { display: grid; grid-template-columns: minmax(0, 1fr) 150px; }
 .safety-param select, .safety-param input { width: 100%; box-sizing: border-box; height: 30px; }
 /* 설정 메뉴: 이름 | 설명 두 줄 고정 높이 */
-@media (min-width: 761px) { body.lean .airspace-body, body.lean .safety-body { position: fixed; left: 12px; top: 12px; } }
+@media (min-width: 1px) { body.lean .airspace-body, body.lean .safety-body { position: fixed; left: 12px; top: 12px; } }
 .airspace-field { grid-template-columns: 54px minmax(0, 1fr) 14px; }
 
 /* ===== 설정 창 하나: 왼쪽 갈래 | 오른쪽 내용 ===== */
@@ -1321,7 +1321,7 @@ body.outdoor .dock { height: 60px; }
 .settings-knob::after { content: ''; position: absolute; left: 2px; top: 2px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform 0.18s; }
 .settings-switch.on .settings-knob { background: #30d158; }
 .settings-switch.on .settings-knob::after { transform: translateX(16px); }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   /* 갈래의 내용(원래 따로 뜨던 창)을 오른쪽 칸 자리에 놓는다 */
   body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body {
     position: fixed; z-index: 59; left: 188px; top: 12px; width: min(584px, calc(100vw - 200px)); height: calc(100vh - 100px); max-height: none; box-sizing: border-box;
@@ -1340,15 +1340,15 @@ body.outdoor .dock { height: 60px; }
   .dock-kill.holding { color: #fff; }
   .dock-kill.holding .dock-kill-fill { transform: scaleX(1); transition: transform 1s linear; }
 }
-@media (max-width: 760px) {
+@media (max-width: 0px) {
   .settings-sheet { top: 56px; height: auto; width: 200px; left: auto; right: 8px; }
   .settings-rail { position: static; width: auto; border: 0; }
 }
-@media (min-width: 761px) { body.lean .airspace-panel, body.lean .render-panel, body.lean .setup-panel, body.lean .sim-panel { z-index: 59; } }
+@media (min-width: 1px) { body.lean .airspace-panel, body.lean .render-panel, body.lean .setup-panel, body.lean .sim-panel { z-index: 59; } }
 
 /* ===== 쓰임에 따라 자리를 나눈다: 위 왼쪽 = 보는 것 · 아래 가운데 = 지금 할 일 · 아래 오른쪽 = 가끔 ===== */
 .dock-status, .dock-corner { display: none; }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   .dock-status { position: fixed; left: 12px; top: 12px; z-index: 46; display: flex; align-items: center; gap: 4px; height: 54px; padding: 0 6px; border-radius: 999px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 10px 30px rgba(0, 0, 0, 0.28); }
   .dock-status.lost .dock-stats { opacity: 0.35; }
   .dock-status .dock-pop { bottom: auto; top: 64px; }
@@ -1377,7 +1377,7 @@ body.outdoor .dock { height: 60px; }
 .mission-footer .command.mission-upload-only { flex: none; background: rgba(255, 255, 255, 0.1) !important; color: #fff !important; font-weight: 500; }
 
 /* 비행 전 점검: 누른 단추 바로 위에, 결론 한 줄 + 점검표 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean .safety-panel { left: 0; top: 0; }
   body.lean .safety-body { left: 0; right: 0; margin: 0 auto; top: auto; bottom: 84px; width: 440px; max-height: calc(100vh - 180px); min-height: 0; padding: 16px 18px; gap: 12px; border-radius: 26px; background: var(--glass); border: 1px solid rgba(255, 255, 255, 0.16); -webkit-backdrop-filter: var(--lg-blur); backdrop-filter: var(--lg-blur); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 18px 50px rgba(0, 0, 0, 0.35); }
 }
@@ -1392,7 +1392,7 @@ body.outdoor .dock { height: 60px; }
 .safety-more[open] { display: flex; flex-direction: column; gap: 10px; }
 
 /* 「자세히」 창: 동작 단추는 아래 가운데에 이미 있다 → 명령 창은 다시 보여 주지 않는다 (확인·결과만 아래 줄 위에 뜬다) */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean.detail-open .slot-right > .command-panel { display: none; }
   body.lean.detail-open .slot-right > .command-panel.confirming,
   body.lean.detail-open .slot-right > .command-panel:has(.command-result.visible) { display: block; position: fixed; left: 50%; bottom: 84px; transform: translateX(-50%); width: 360px; z-index: 47; pointer-events: auto; border-radius: 28px; }
@@ -1402,7 +1402,7 @@ body.outdoor .dock { height: 60px; }
 }
 
 /* 알림은 눈에 들어와야 한다: 유리가 아니라 불투명. 경고 = 검정 바탕 + 노란 표시, 비상 = 빨간 바탕 전체. 화면 위 가운데 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; left: 50%; right: auto; transform: translateX(-50%); width: 460px; }
 }
 .alert-card, .alert-layer .alert-card, body.lean:not(.detail-open) .message-panel .alert-card,
@@ -1433,7 +1433,7 @@ body.outdoor .dock { height: 60px; }
 .alert-card.acked.emergency { padding: 8px 12px 8px 44px; }
 
 /* 알림 세기를 단계에 맞춘다: 경고는 한 줄 알약(올리면 펼쳐짐), 비상만 크게 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean:not(.detail-open) .message-panel .alert-list { align-items: center; overflow: visible; }
   body.lean:not(.detail-open) .message-panel .alert-card.warning:not(.emergency) { width: auto; max-width: 440px; padding: 8px 16px 8px 40px !important; border-radius: 20px; border-width: 1px !important; box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4); }
   body.lean:not(.detail-open) .message-panel .alert-card.warning::before { left: 10px !important; top: 8px !important; width: 20px !important; height: 20px; font-size: 13px; }
@@ -1446,7 +1446,7 @@ body.outdoor .dock { height: 60px; }
 }
 
 /* 알림이 화면을 가리지 않게: 오른쪽 위 구석, 한 번에 두 개까지. 나머지와 확인한 것은 접어 두고 올리면 펼친다 */
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   body.lean:not(.detail-open) .slot-right > .message-panel { top: 12px; left: auto; right: 12px; transform: none; width: 340px; }
   body.lean:not(.detail-open) .message-panel .alert-list { align-items: flex-end; gap: 6px; max-height: none; }
   body.lean:not(.detail-open) .message-panel .alert-list:not(:hover) .alert-card:nth-child(n+3),
@@ -1555,7 +1555,7 @@ body.outdoor .dock { height: 60px; }
 /* ===== 크기별 점검에서 나온 겹침 ===== */
 /* 막힌 단추는 눌리는 것처럼 보이지 않게 */
 .mission-footer .command:disabled, .mission-footer .command.mission-upload-only:disabled { background: rgba(255, 255, 255, 0.06) !important; color: rgba(255, 255, 255, 0.35) !important; box-shadow: none !important; }
-@media (min-width: 761px) {
+@media (min-width: 1px) {
   /* 「자세히」: 위 띠의 내용은 왼쪽 위 상태 줄에 이미 있다. 오른쪽 아래 단추 자리는 비워 둔다 */
   body.lean.detail-open .top-bar { display: none; }
   body.lean.detail-open .slot-right { grid-row: 1 / 3; padding-bottom: 66px; }
@@ -1564,7 +1564,7 @@ body.outdoor .dock { height: 60px; }
   .slot-main > .panel .gimbal-bar { top: auto; bottom: 66px; right: 12px; flex-direction: column; }
   .slot-main > .panel .gimbal-btn { padding: 9px 12px; font-size: 12.5px; border-radius: 14px; }
 }
-@media (max-width: 760px) {
+@media (max-width: 0px) {
   .slot-main > .panel .gimbal-bar { top: 64px; }
   .map-zoom { bottom: 120px; }
   /* 좁은 화면의 설정: 위에 갈래 한 줄, 그 아래 내용 */
@@ -1586,7 +1586,7 @@ body:has(.mission-panel.open) .slot-right:has(> .command-panel.confirming), body
 body.lean:has(.mission-panel.open) .slot-right > .command-panel.confirming { background: rgba(16, 18, 22, 0.94); }
 body.lean:has(.mission-panel.open) .slot-right > .command-panel:not(.confirming):has(.command-result.visible) { top: 84px; bottom: auto; }
 /* 휴대폰: 서랍이 닫혀 있어도 확인할 것이 있거나 명령이 거부되면 서랍이 올라온다 (드론 메뉴에서 눌러도 확인 창이 보이게) */
-@media (max-width: 760px) {
+@media (max-width: 0px) {
   body.drawer-closed .slot-right:has(> .command-panel.confirming), body.drawer-closed .slot-right:has(> .command-panel .command-result.visible.fail) { transform: none; }
   body.drawer-closed:has(.command-panel.confirming) .drawer-toggle, body.drawer-closed:has(.command-panel .command-result.visible.fail) .drawer-toggle { visibility: hidden; }
 }
@@ -1644,7 +1644,7 @@ body.replay .dock, body.replay .drone-menu, body.replay .manual-bar, body.replay
 .replay-note { display: none; flex: 1; text-align: center; font-size: 14px; font-weight: 600; }
 .replay-bar.loading > :not(.replay-note) { display: none; }
 .replay-bar.loading .replay-note { display: block; }
-@media (max-width: 760px) { .replay-charts { width: calc(100vw - 16px); bottom: 136px; } .replay-bar { width: calc(100vw - 16px); bottom: 70px; } .replay-time.end { display: none; } }
+@media (max-width: 0px) { .replay-charts { width: calc(100vw - 16px); bottom: 136px; } .replay-bar { width: calc(100vw - 16px); bottom: 70px; } .replay-time.end { display: none; } }
 
 /* 휴대폰 폭: 임무 창은 아래에서 올라오는 판. 화면 폭에 맞추고, 지도가 위쪽에 남게 높이를 반으로 막는다 */
 @media (max-width: 760px) {
@@ -1663,4 +1663,45 @@ body.replay .dock, body.replay .drone-menu, body.replay .manual-bar, body.replay
 /* 눕힌 휴대폰처럼 낮은 화면: 창을 아래 끝까지 쓴다 */
 @media (min-width: 761px) and (max-height: 480px) {
   body.lean .mission-panel { top: 60px; max-height: calc(100vh - 68px); }
+}
+
+/* 좁은 화면도 큰 화면과 같은 배치를 쓴다. 자리가 모자란 만큼만 줄이고 줄을 바꾼다 (겹치거나 화면 밖으로 나가지 않게) */
+@media (max-width: 880px) {
+  .dock-status { left: 8px; top: 8px; max-width: calc(100vw - 16px); box-sizing: border-box; height: auto; min-height: 48px; flex-wrap: wrap; row-gap: 0; padding: 3px 6px; border-radius: 26px; }
+  .dock-status .dock-stats { display: contents; }
+  .dock-status .dock-stat { padding: 0 7px; height: 42px; }
+  .dock-status .dock-value { font-size: 15px; }
+  .dock-status .dock-where { height: 38px; padding: 0 10px; max-width: 100%; min-width: 0; }
+  .dock-status .dock-where-text { min-width: 0; overflow: hidden; }
+  .dock-status .dock-where-name, .dock-status .dock-where-at { overflow: hidden; text-overflow: ellipsis; }
+  .settings-sheet { top: 108px; height: calc(100vh - 196px); }
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: 108px; height: calc(100vh - 196px); }
+  body.lean .safety-panel, body.lean .safety-body { top: 108px; }
+}
+@media (max-width: 760px) {
+  /* 아래: 가운데 명령 줄, 그 위 왼쪽에 기체 화면, 오른쪽에 가끔 쓰는 단추와 확대 단추 */
+  .dock { bottom: 10px; max-width: calc(100vw - 16px); box-sizing: border-box; }
+  .dock-corner { right: 8px; bottom: 80px; }
+  .slot-pip, body.lean .slot-pip { left: 8px; bottom: 80px; width: 132px; border-radius: 16px; }
+  .map-zoom { right: 8px; bottom: 134px; }
+  body.lean .manual-bar { bottom: 164px; max-width: calc(100vw - 16px); }
+  body.lean.detail-open .map-zoom { right: 8px; }
+  /* 설정: 같은 두 칸. 왼쪽 갈래는 이름만 남긴다 */
+  .settings-sheet { left: 8px; width: calc(100vw - 16px); border-radius: 22px; }
+  .settings-rail { width: 104px; padding: 10px 6px; }
+  .settings-title { padding: 0 2px 0 6px; font-size: 15px; }
+  .settings-tab .settings-note { display: none; }
+  .settings-tab { height: 42px; }
+  .settings-switch { grid-template-columns: 1fr; height: auto; row-gap: 4px; padding-top: 6px; padding-bottom: 6px; }
+  .settings-label { white-space: nowrap; }
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { left: 112px; width: calc(100vw - 120px); padding: 12px 10px; }
+  body:has(.settings-sheet.open) .map-zoom, body:has(.settings-sheet.open) .slot-pip, body:has(.settings-sheet.open) .dock-corner, body:has(.settings-sheet.open) .manual-bar,
+  body:has(.mission-panel.open) .map-zoom, body:has(.mission-panel.open) .slot-pip, body:has(.mission-panel.open) .dock-corner, body:has(.mission-panel.open) .manual-bar { visibility: hidden; }
+  .mission-panel, body.lean .mission-panel { top: auto; bottom: 78px; max-height: calc(100vh - 200px); }
+}
+/* 아주 좁으면 상태 줄이 세 줄이 된다 → 그 아래에서 시작 */
+@media (max-width: 480px) {
+  .settings-sheet { top: 146px; height: calc(100vh - 234px); }
+  body.lean .setup-body, body.lean .render-body, body.lean .airspace-body, body.lean .sim-body { top: 146px; height: calc(100vh - 234px); }
+  body.lean .safety-panel, body.lean .safety-body { top: 146px; }
 }
