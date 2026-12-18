@@ -181,6 +181,21 @@ export function createMissionPanel(ctx: PanelContext): { el: HTMLElement; toggle
         render();
       });
       whoRow.append(all);
+      // 대수로 고르기: 하나씩 누르지 않고 앞 번호부터 N대
+      for (const n of [3, 5, 10, 20]) {
+        if (n >= live.length) continue;
+        const ids = live.map((v) => v.info.sysId).sort((a, b) => a - b).slice(0, n);
+        const b = h('button', `chip mission-target mission-count${now.length === n && ids.every((id) => now.includes(id)) ? ' selected' : ''}`, `${n}대`);
+        b.disabled = working;
+        b.title = `${ids[0]}번부터 ${ids[n - 1]}번까지 ${n}대`;
+        b.addEventListener('click', () => {
+          clearDrafts();
+          if (document.body.classList.contains('lean')) ctx.session.selectGroup(ids);
+          else { picked.clear(); for (const id of ids) picked.add(id); syncScope(); }
+          render();
+        });
+        whoRow.append(b);
+      }
     }
     setText(whoNote, !live.length ? '연결된 기체가 없습니다.'
       : now.length > 1 ? `군집 ${now.length}대: 정찰 구역을 나눠 맡기고, 높이를 ${SWARM_ALT_STEP_M} m 씩 벌립니다.`

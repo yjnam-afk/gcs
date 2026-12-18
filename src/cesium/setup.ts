@@ -745,11 +745,14 @@ class CityLayer {
   }
 
   /** 새 벌을 뒤에서 받아 바꿔 끼운다. 1분 안에 다 오지 않으면 그만두고 지금 것을 그대로 둔다 */
-  async swap(url: string): Promise<boolean> {
+  async swap(url: string, hideOld = false): Promise<boolean> {
     if (this.swapping || this.viewer.isDestroyed()) return false;
     this.swapping = true;
     let next: Cesium3DTileset | null = null;
+    const old = this.current;
+    const oldShown = old?.show ?? false;
     try {
+      if (hideOld && old) { old.show = false; old.preloadWhenHidden = false; }
       next = await this.open(url);
       if (this.viewer.isDestroyed()) return false;
       next.preloadWhenHidden = true;
@@ -776,6 +779,8 @@ class CityLayer {
       if (next && !this.viewer.isDestroyed()) this.close(next);
       return false;
     } finally {
+      // 바꾸지 못했으면 숨겨 둔 옛 것을 다시 보인다
+      if (hideOld && old && this.current === old && !this.viewer.isDestroyed()) old.show = oldShown;
       this.swapping = false;
     }
   }
@@ -853,8 +858,10 @@ function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) 
     // 자리는 주소의 길에 적는다. ?lon= 으로 적으면 엔진이 그 꼬리를 건물 조각 주소마다 붙여, 자리를 옮길 때마다 저장해 둔 조각을 두고 새로 받는다
     const at = lastPlace() ?? await Promise.race([firstPlace, new Promise<null>((r) => window.setTimeout(() => r(null), 2500))]);
     const areaBase = at ? `${base}area/${at.lonDeg.toFixed(2)}_${at.latDeg.toFixed(2)}/` : null;
-    const askRev = (ms: number): Promise<string | null> => areaBase
-      ? fetch(`${areaBase}area-rev`, { signal: AbortSignal.timeout(ms) }).then((r) => r.json() as Promise<{ rev: string | null }>).then((r) => r.rev, () => null)
+    // 지금 쓰는 합친 목록의 자리. 보는 곳이 멀어지면 그 자리 것으로 바꿔 끼운다 (아래 followCity)
+    let areaNow = areaBase;
+    const askRev = (ms: number): Promise<string | null> => areaNow
+      ? fetch(`${areaNow}area-rev`, { signal: AbortSignal.timeout(ms) }).then((r) => r.json() as Promise<{ rev: string | null }>).then((r) => r.rev, () => null)
       : Promise.resolve(null);
     // 미리 합쳐 둔 구역 목록이 있으면 그것으로 연다 (원본은 목록 수백 개·조각 10만 개를 매번 다시 읽어야 한다)
     let rev = await askRev(3000);
@@ -894,18 +901,41 @@ function addCityTiles(viewer: Viewer, onBuildings?: (t: Cesium3DTileset | null) 
       if (!ok) centre = before; // 다음에 다시
     };
     void follow(at ?? lookingAt(viewer));
+    // 합쳐 둔 건물 목록은 한 자리 둘레 8 km 뿐이다. 전에는 처음 연 자리 것만 계속 써서, 10 km 만 옮겨도 원본 목록을
+    // 한 단계씩 따라 내려가며 받느라 건물이 15~20초 동안 하나씩 튀어나왔다 → 옮긴 자리의 합친 목록을 뒤에서 다 받아 한 번에 바꿔 끼운다
+    let cityAt: GeoPoint | null = rev ? at : null;
+    let cityBusy = false;
+    const followCity = async (p: GeoPoint | null): Promise<void> => {
+      if (!p || !inKorea(p) || cityBusy || !city.current) return;
+      const far = cityAt ? distanceM(cityAt, p) : Number.POSITIVE_INFINITY;
+      if (far < 5000) return;
+      cityBusy = true;
+      try {
+        const next = `${base}area/${p.lonDeg.toFixed(2)}_${p.latDeg.toFixed(2)}/`;
+        const r = await fetch(`${next}area-rev`, { signal: AbortSignal.timeout(5000) }).then((x) => x.json() as Promise<{ rev: string | null }>).then((x) => x.rev, () => null);
+        if (!r) return; // 그 자리 목록을 서버가 아직 합치는 중: 다음 번에 다시 묻는다
+        // 아주 멀리 옮겼으면 옛 자리 건물은 어차피 화면에 없다: 하나씩 차오르지 않게 숨겨 두고 다 되면 한 번에 보인다
+        if (await city.swap(`${next}area-${r}.json`, cityAt !== null && far > 8000)) { cityAt = p; areaNow = next; rev = r; }
+      } finally {
+        cityBusy = false;
+      }
+    };
+    // 옮기기를 멈추면 바로 살핀다 (4초마다 도는 것만 기다리면 그동안 옛 목록으로 하나씩 차오른다)
+    viewer.camera.moveEnd.addEventListener(() => { if (!viewer.isDestroyed()) void followCity(lookingAt(viewer)); });
     const timer = window.setInterval(() => {
       if (viewer.isDestroyed()) { window.clearInterval(timer); return; }
       if (document.hidden) return;
       void follow(lookingAt(viewer));
+      void followCity(lookingAt(viewer));
       for (const l of layers) void l.heal();
     }, 4000);
 
     // 원본 건물이 바뀌면 열려 있는 화면에도 반영한다 (바뀌지 않은 조각은 저장된 것을 쓴다)
-    if (rev && onBuildings) window.setInterval(() => {
-      if (viewer.isDestroyed() || document.hidden) return;
+    if (onBuildings) window.setInterval(() => {
+      if (viewer.isDestroyed() || document.hidden || !rev || !areaNow || cityBusy) return;
+      const asked = areaNow;
       void askRev(10_000).then(async (now) => {
-        if (!now || now === rev || !(await city.swap(`${areaBase}area-${now}.json`))) return;
+        if (!now || now === rev || asked !== areaNow || !(await city.swap(`${asked}area-${now}.json`))) return;
         rev = now;
         console.info('[화면] 바뀐 건물을 반영했습니다');
       });

@@ -1931,3 +1931,5 @@ body.lean:not(.detail-open) .message-panel .alert-list.spread .alert-card.groupe
 .gear-card .gear-seg button { font-size: 12.5px; padding: 0 4px; letter-spacing: -0.02em; }
 /* 설정 창이 열려 있으면 알림은 그 오른쪽 빈 곳의 가운데로 비킨다 */
 @media (min-width: 1500px) { body.sheet-open .alert-top { left: calc(790px + (100vw - 790px) / 2); } }
+/* 임무 대상: 대수로 고르는 칩은 번호 칩과 구분되게 */
+.mission-targets .mission-count { border-style: dashed; padding-left: 10px; padding-right: 10px; }
